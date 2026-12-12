@@ -63,12 +63,11 @@ const dashboard = guided
       readAsOwner(api, Astro.request, `/auth/inbox?limit=${rowsShown}`, InboxPage)
         .then((page) => showItems(api, Astro.request, page?.items ?? []))
         .catch(() => undefined),
-      activeProjects(api, Astro.request, agentsPage.projects),
-    ]).then(([awaiting, items, projects]) => ({
+    ]).then(([awaiting, items]) => ({
       awaiting,
       items,
-      projects,
-      agents: agentsAtWork(agentsPage.agents, projects),
+      projects: activeProjects(agentsPage.projects),
+      agents: agentsAtWork(agentsPage.agents),
     }));
 const firstName = owner.name.trim().split(/\s+/)[0] ?? "";
 ---
@@ -293,11 +292,9 @@ const firstName = owner.name.trim().split(/\s+/)[0] ?? "";
                           </Badge>
                         )}
                         <span class="text-xs text-muted-foreground">
-                          {project.sessions === undefined
-                            ? "Activity not read"
-                            : project.lastActivityAt === undefined
-                              ? "No Session active"
-                              : `Active ${shownTime(project.lastActivityAt)}`}
+                          {project.lastActivityAt === null
+                            ? "No activity yet"
+                            : `Active ${shownTime(project.lastActivityAt)}`}
                         </span>
                       </a>
                     </li>

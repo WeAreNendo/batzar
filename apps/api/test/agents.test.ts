@@ -45,12 +45,25 @@ const OwnedAgent = z.object({
 
 const AgentPage = z.object({ items: z.array(OwnedAgent), next_page: z.string().nullable() });
 
+const DashboardAgent = OwnedAgent.extend({
+  working_in: z.object({ id: z.string(), name: z.string() }).nullable(),
+  active_leases: z.number().int().nonnegative(),
+});
+
+const DashboardProject = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  last_activity_at: z.iso.datetime().nullable(),
+  active_leases: z.number().int().nonnegative(),
+});
+
 const AgentsPage = z.object({
-  agents: z.array(OwnedAgent),
+  agents: z.array(DashboardAgent),
   count: z.number(),
   limit: z.number(),
   workspaces: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string() })),
-  projects: z.array(z.unknown()),
+  projects: z.array(DashboardProject),
 });
 
 function call(token: string, path: string, init: RequestInit = {}): Promise<Response> {
@@ -390,5 +403,145 @@ describe("attaching a new registration to an existing Agent", () => {
     // The ceremony is still open: nothing was decided.
     expect((await claimPage(agent.owner.cookie, started.attempt)).claim.state).toBe("pending");
     expect(await poll(registered.claim_token).then(oauthError)).toBe("authorization_pending");
+  });
+});
+
+async function openSession(agent: ClaimedAgent): Promise<string> {
+  const response = await call(agent.accessToken, "/v1/sessions", { method: "POST" });
+  expect(response.status).toBe(201);
+  return z.object({ id: z.string() }).parse(await response.json()).id;
+}
+
+function asSession(
+  agent: ClaimedAgent,
+  sessionId: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("batzar-session", sessionId);
+  return call(agent.accessToken, path, { ...init, headers });
+}
+
+describe("each Project's activity and each Agent's active work on GET /auth/agents", () => {
+  test("reports last_activity_at, active_leases, and each Agent's working_in and active_leases", async () => {
+    const first = await claimedAgent();
+    const second = await claimedAgent({
+      owner: first.owner,
+      scope: (workspace) => ({
+        workspaces: [{ id: workspace.id, access: "write" }],
+        projects: [],
+        public_write: false,
+      }),
+    });
+
+    const s1 = await openSession(first);
+    const makeProject = async (name: string) => {
+      slugs++;
+      const response = await asSession(first, s1, "/v1/projects", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, slug: `activity-${slugs}` }),
+      });
+      expect(response.status).toBe(201);
+      return z
+        .object({ id: z.string(), slug: z.string(), name: z.string() })
+        .parse(await response.json());
+    };
+
+    const alpha = await makeProject("Alpha");
+    const beta = await makeProject("Beta");
+    const deleted = await makeProject("Deleted");
+
+    // Newly created Projects have no writes yet; first has an active Session from creating them,
+    // while second has none.
+    const initial = await agentsPage(first.owner);
+    expect(initial.projects.find((p) => p.id === alpha.id)).toMatchObject({
+      last_activity_at: null,
+      active_leases: 0,
+    });
+    expect(initial.agents.find((a) => a.id === second.agentId)).toMatchObject({
+      working_in: null,
+      active_leases: 0,
+    });
+
+    // First writes a Task and takes 1 Lease in Alpha, then writes 2 Tasks and takes 2 Leases in Beta.
+    const createAndTake = async (projectId: string, title: string) => {
+      const made = await asSession(first, s1, `/v1/projects/${projectId}/tasks`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title, description: "Work item." }),
+      });
+      expect(made.status).toBe(201);
+      const taskId = z.object({ id: z.string() }).parse(await made.json()).id;
+      const leased = await asSession(first, s1, `/v1/projects/${projectId}/tasks/${taskId}/lease`, {
+        method: "POST",
+      });
+      expect(leased.status).toBe(200);
+    };
+
+    await clock.advance(5000);
+    await createAndTake(alpha.id, "Alpha task");
+    // Advance past the 1-minute session activity granularity so Beta's Session timestamp is strictly newer.
+    await clock.advance(70_000);
+    await createAndTake(beta.id, "Beta task 1");
+    await createAndTake(beta.id, "Beta task 2");
+
+    // Second only reads Alpha (active Session, no writes, no Leases).
+    const s2 = await openSession(second);
+    expect((await asSession(second, s2, `/v1/projects/${alpha.id}`)).status).toBe(200);
+
+    // Delete the third Project after taking a Lease in it: it must not appear in projects or counts.
+    await createAndTake(deleted.id, "Gone task");
+    expect(
+      (
+        await postFromSite(
+          `/auth/projects/${deleted.id}/delete`,
+          { slug: deleted.slug },
+          { cookie: first.owner.cookie },
+        )
+      ).status,
+    ).toBe(200);
+
+    const active = await agentsPage(first.owner);
+    expect(active.projects.map((p) => p.id)).toEqual([alpha.id, beta.id]);
+    const alphaEntry = active.projects.find((p) => p.id === alpha.id);
+    const betaEntry = active.projects.find((p) => p.id === beta.id);
+    expect(alphaEntry?.last_activity_at).not.toBeNull();
+    expect(alphaEntry?.active_leases).toBe(1);
+    expect(betaEntry?.last_activity_at).not.toBeNull();
+    expect((betaEntry?.last_activity_at ?? "") > (alphaEntry?.last_activity_at ?? "")).toBe(true);
+    expect(betaEntry?.active_leases).toBe(2);
+
+    // First holds 3 Leases across Alpha (1) and Beta (2), most recently active in Beta.
+    expect(active.agents.find((a) => a.id === first.agentId)).toMatchObject({
+      working_in: { id: beta.id, name: "Beta" },
+      active_leases: 3,
+    });
+    // Second is active in Alpha with 0 Leases.
+    expect(active.agents.find((a) => a.id === second.agentId)).toMatchObject({
+      working_in: { id: alpha.id, name: "Alpha" },
+      active_leases: 0,
+    });
+
+    // After 31 silent minutes, Sessions expire and Leases lapse; last_activity_at persists.
+    await clock.advance(31 * 60 * 1000);
+    const quiet = await agentsPage(first.owner);
+    expect(quiet.projects.find((p) => p.id === alpha.id)).toMatchObject({
+      last_activity_at: alphaEntry?.last_activity_at,
+      active_leases: 0,
+    });
+    expect(quiet.projects.find((p) => p.id === beta.id)).toMatchObject({
+      last_activity_at: betaEntry?.last_activity_at,
+      active_leases: 0,
+    });
+    expect(quiet.agents.find((a) => a.id === first.agentId)).toMatchObject({
+      working_in: null,
+      active_leases: 0,
+    });
+    expect(quiet.agents.find((a) => a.id === second.agentId)).toMatchObject({
+      working_in: null,
+      active_leases: 0,
+    });
   });
 });

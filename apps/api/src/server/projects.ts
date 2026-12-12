@@ -16,6 +16,7 @@ import type { Idempotency } from "../idempotency.ts";
 import { newId } from "../ids.ts";
 import { isProjectGone, ProjectGone, ProjectReadOnly } from "../project/store.ts";
 import type {
+  AgentActivity,
   DeletedProject,
   ExportPart,
   ExportStarted,
@@ -23,6 +24,7 @@ import type {
   ProjectMade,
   ProjectRecord,
   ProjectStore,
+  ProjectSummaryActivity,
   ProjectToMake,
   Writing,
 } from "../project/store.ts";
@@ -121,6 +123,7 @@ export function serverProjects(pool: Pool): ProjectStore {
     create: (made, identityId, idempotency, now) =>
       createProject(pool, made, identityId, idempotency, now),
     recheckReviews: (workspaceIds, now) => recheckReviews(pool, workspaceIds, now),
+    activityOf: (projectIds, agentIds, now) => activityOf(pool, projectIds, agentIds, now),
   };
 }
 
@@ -194,7 +197,7 @@ async function createProject(
           return "idempotency_key_reused";
         }
         await client.query("SELECT set_config('batzar.project_id', $1, true)", [first.project_id]);
-        const replayed = await stored(client, first.project_id, false);
+        const replayed = await stored(client, first.project_id, false, now);
         if (replayed === undefined) {
           throw new Error(`The Project ${first.project_id} of an idempotency key is missing.`);
         }
@@ -245,7 +248,7 @@ async function createProject(
     if (indexed.rowCount === 0) {
       return notMade(client);
     }
-    const found = await stored(client, id, false);
+    const found = await stored(client, id, false, now);
     if (found === undefined) {
       throw new Error("The Project was not made.");
     }
@@ -260,6 +263,7 @@ type ProjectRow = {
   name: string;
   visibility: "private";
   created_at: Date;
+  last_activity_at: Date | null;
   review_policy: string | null;
   writes_per_agent: number | null;
   writes_per_owner: number | null;
@@ -275,10 +279,35 @@ type ProjectRow = {
 // that a change of them reaches every Project of the Workspace in the transaction that makes it.
 // That holds while a Project and its Workspace share one database (ADR-0029).
 const projectColumns = `p.id, p.workspace_id, p.slug, p.name, p.visibility, p.created_at,
-  p.review_policy::text AS review_policy, p.writes_per_agent, p.writes_per_owner,
+  p.last_activity_at, p.review_policy::text AS review_policy, p.writes_per_agent, p.writes_per_owner,
   p.lease_timeout_minutes, w.writes_per_agent AS workspace_writes_per_agent,
   w.writes_per_owner AS workspace_writes_per_owner,
   w.lease_timeout_minutes AS workspace_lease_timeout_minutes, p.deleted_at, p.erase_at`;
+
+/** Whether the Lease `alias` is non-lapsed and its Session has neither ended nor expired at `now`. */
+function liveLease(alias: string, now: number): string {
+  return `${alias}.expires_at > ${timestampLiteral(now)} AND NOT EXISTS (
+    SELECT 1 FROM sessions s
+    WHERE s.id = ${alias}.session_id
+      AND (s.ended_at IS NOT NULL OR s.last_activity_at <= ${timestampLiteral(now - sessionIdleTimeout)})
+  )`;
+}
+
+/** Whether the Project Session `alias` is active at `now`: not ended/expired and recent or holding a Lease. */
+function liveSession(alias: string, now: number): string {
+  const idleCutoff = timestampLiteral(now - sessionIdleTimeout);
+  return `${alias}.ended_at IS NULL AND ${alias}.agent_id IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM sessions s
+      WHERE s.id = ${alias}.id
+        AND (s.ended_at IS NOT NULL OR s.last_activity_at <= ${idleCutoff})
+    )
+    AND (${alias}.last_activity_at > ${idleCutoff} OR EXISTS (
+      SELECT 1 FROM leases l
+      WHERE l.project_id = ${alias}.project_id AND l.session_id = ${alias}.id
+        AND ${liveLease("l", now)}
+    ))`;
+}
 
 /** Limits as a row keeps them, `null` where none is set. */
 function limits(agent: number | null, owner: number | null, lease: number | null): LimitSettings {
@@ -299,18 +328,20 @@ interface StoredProject {
 
 /**
  * The read of `stored` for the Project `project`, a parameter or a quoted literal. The Maintainers
- * come in the same statement: one round trip per Project read (#244).
+ * and active Lease count come in the same statement: one round trip per Project read (#244, #298).
  */
-function storedRead(project: string, more = ""): string {
+function storedRead(project: string, now: number, more = ""): string {
   return `SELECT ${projectColumns},
        ARRAY(SELECT m.id FROM project_maintainers m WHERE m.project_id = p.id ORDER BY m.rank)
-         AS maintainers${more}
+         AS maintainers,
+       (SELECT count(*)::integer FROM leases l
+        WHERE l.project_id = p.id AND ${liveLease("l", now)}) AS active_leases${more}
      FROM project_records p LEFT JOIN workspaces w ON w.id = p.workspace_id
      WHERE p.id = ${project}`;
 }
 
-/** A row of `stored`'s read: the Project's columns and its Maintainers. */
-type StoredRow = ProjectRow & { maintainers: Array<string> };
+/** A row of `stored`'s read: the Project's columns, its Maintainers and its active Lease count. */
+type StoredRow = ProjectRow & { maintainers: Array<string>; active_leases: number };
 
 /**
  * The rows of `storedRead` for the Project `id`, read under the lock of its row. Under READ
@@ -323,12 +354,13 @@ type StoredRow = ProjectRow & { maintainers: Array<string> };
 async function lockedRows<Row extends StoredRow = StoredRow>(
   client: PoolClient,
   id: string,
+  now: number,
   more = "",
 ): Promise<Array<Row>> {
   const project = pg.escapeLiteral(id);
   const answered: unknown = await client.query(
     `SELECT 1 FROM project_records WHERE id = ${project} FOR NO KEY UPDATE;
-     ${storedRead(project, more)}`,
+     ${storedRead(project, now, more)}`,
   );
   // The lock's result, then the Project's rows, typed as the parameterised read types them,
   // PostgreSQL giving the columns.
@@ -359,6 +391,7 @@ async function lockedFor(
   const [row] = await lockedRows<StoredRow & { reached: boolean; recorded: boolean }>(
     client,
     id,
+    now,
     `,
        ${reachedBy(project, writing.ownerId)} AS reached,
        ${recorded} AS recorded`,
@@ -394,10 +427,11 @@ export async function stored(
   client: PoolClient,
   id: string,
   lock: boolean,
+  now = Date.now(),
 ): Promise<StoredProject | undefined> {
   const [row] = lock
-    ? await lockedRows(client, id)
-    : (await client.query<StoredRow>(storedRead("$1"), [id])).rows;
+    ? await lockedRows(client, id, now)
+    : (await client.query<StoredRow>(storedRead("$1", now), [id])).rows;
   return row === undefined ? undefined : storedOf(row);
 }
 
@@ -411,6 +445,8 @@ function storedOf(row: StoredRow): StoredProject {
       name: row.name,
       visibility: row.visibility,
       createdAt: row.created_at.getTime(),
+      lastActivityAt: row.last_activity_at?.getTime(),
+      activeLeases: row.active_leases,
       maintainers: row.maintainers,
       review: readPolicy(row.review_policy),
       limits: limits(row.writes_per_agent, row.writes_per_owner, row.lease_timeout_minutes),
@@ -890,6 +926,8 @@ async function reach(
      SELECT ${projectColumns},
        ARRAY(SELECT m.id FROM project_maintainers m WHERE m.project_id = p.id ORDER BY m.rank)
          AS maintainers,
+       (SELECT count(*)::integer FROM leases l
+        WHERE l.project_id = p.id AND ${liveLease("l", now)}) AS active_leases,
        ${recorded} AS recorded
      FROM projects i
      JOIN project_records p ON p.id = i.id
@@ -910,6 +948,162 @@ const reachAnswer = z.tuple([
   z.unknown(),
   z.object({ rows: z.array(z.custom<StoredRow & { recorded: boolean }>()) }),
 ]);
+
+/** A row of `activityOf` for one non-deleted Project. */
+type ActivityRow = {
+  id: string;
+  slug: string;
+  name: string;
+  last_activity_at: Date | null;
+  active_leases: number;
+  active_agents: string;
+  agent_leases: string;
+};
+
+const activityAnswer = z.tuple([z.unknown(), z.object({ rows: z.array(z.custom<ActivityRow>()) })]);
+
+const activeAgentRows = z.array(z.object({ agent_id: z.string(), last_activity_at: z.number() }));
+
+const agentLeaseRows = z.array(
+  z.object({ agent_id: z.string(), count: z.number().int().nonnegative() }),
+);
+
+/**
+ * Reads each non-deleted Project among `projectIds` with its last write time and active Lease
+ * count, and each Agent in `agentIds` with a Project where its Session is active and its total
+ * non-lapsed Leases across those Projects, in one read-only transaction (row-level security set
+ * per Project, #298).
+ */
+async function activityOf(
+  pool: Pool,
+  projectIds: ReadonlyArray<string>,
+  agentIds: ReadonlyArray<string>,
+  now: number,
+): Promise<{
+  readonly projects: Array<ProjectSummaryActivity>;
+  readonly agents: Map<string, AgentActivity>;
+}> {
+  if (projectIds.length === 0) {
+    return { projects: [], agents: new Map() };
+  }
+  const agentArray =
+    agentIds.length === 0
+      ? undefined
+      : `ARRAY[${agentIds.map((id) => pg.escapeLiteral(id)).join(", ")}]::text[]`;
+  const activeAgentsSql =
+    agentArray === undefined
+      ? "'[]'"
+      : `coalesce((
+          SELECT json_agg(json_build_object(
+            'agent_id', ps.agent_id,
+            'last_activity_at', round(extract(epoch FROM ps.last_activity_at) * 1000)::bigint
+          ))
+          FROM (
+            SELECT ps.agent_id, max(ps.last_activity_at) AS last_activity_at
+            FROM project_sessions ps
+            WHERE ps.project_id = p.id AND ps.agent_id = ANY(${agentArray})
+              AND ${liveSession("ps", now)}
+            GROUP BY ps.agent_id
+          ) ps
+        ), '[]')::text`;
+  const agentLeasesSql =
+    agentArray === undefined
+      ? "'[]'"
+      : `coalesce((
+          SELECT json_agg(json_build_object('agent_id', l.agent_id, 'count', l.count))
+          FROM (
+            SELECT l.agent_id, count(*)::integer AS count
+            FROM leases l
+            WHERE l.project_id = p.id AND l.agent_id = ANY(${agentArray})
+              AND ${liveLease("l", now)}
+            GROUP BY l.agent_id
+          ) l
+        ), '[]')::text`;
+
+  return inTransaction(
+    pool,
+    async (client) => {
+      const projects: Array<ProjectSummaryActivity> = [];
+      const leaseTotals = new Map<string, number>();
+      const bestWorkingIn = new Map<
+        string,
+        { id: string; name: string; sessionAt: number; projectLeases: number; projectAt: number }
+      >();
+
+      for (const projectId of projectIds) {
+        const project = pg.escapeLiteral(projectId);
+        const answered: unknown = await client.query(
+          `SELECT set_config('batzar.project_id', ${project}, true);
+           SELECT p.id, p.slug, p.name, p.last_activity_at,
+             (SELECT count(*)::integer FROM leases l
+              WHERE l.project_id = p.id AND ${liveLease("l", now)}) AS active_leases,
+             ${activeAgentsSql} AS active_agents,
+             ${agentLeasesSql} AS agent_leases
+           FROM project_records p
+           WHERE p.id = ${project} AND p.deleted_at IS NULL`,
+        );
+        const [, result] = activityAnswer.parse(answered);
+        const [row] = result.rows;
+        if (row === undefined) {
+          continue;
+        }
+        const projectAt = row.last_activity_at?.getTime();
+        projects.push({
+          id: row.id,
+          slug: row.slug,
+          name: row.name,
+          lastActivityAt: projectAt,
+          activeLeases: row.active_leases,
+        });
+
+        const leasesInProject = new Map<string, number>();
+        for (const { agent_id: agentId, count } of agentLeaseRows.parse(
+          JSON.parse(row.agent_leases),
+        )) {
+          leasesInProject.set(agentId, count);
+          leaseTotals.set(agentId, (leaseTotals.get(agentId) ?? 0) + count);
+        }
+
+        const projectSortAt = projectAt ?? -1;
+        for (const { agent_id: agentId, last_activity_at: sessionAt } of activeAgentRows.parse(
+          JSON.parse(row.active_agents),
+        )) {
+          const projectLeases = leasesInProject.get(agentId) ?? 0;
+          const prev = bestWorkingIn.get(agentId);
+          if (
+            prev === undefined ||
+            sessionAt > prev.sessionAt ||
+            (sessionAt === prev.sessionAt && projectLeases > prev.projectLeases) ||
+            (sessionAt === prev.sessionAt &&
+              projectLeases === prev.projectLeases &&
+              projectSortAt > prev.projectAt)
+          ) {
+            bestWorkingIn.set(agentId, {
+              id: row.id,
+              name: row.name,
+              sessionAt,
+              projectLeases,
+              projectAt: projectSortAt,
+            });
+          }
+        }
+      }
+
+      await client.query("SELECT set_config('batzar.project_id', '', true)");
+
+      const agents = new Map<string, AgentActivity>();
+      for (const agentId of agentIds) {
+        const working = bestWorkingIn.get(agentId);
+        agents.set(agentId, {
+          workingIn: working === undefined ? undefined : { id: working.id, name: working.name },
+          activeLeases: leaseTotals.get(agentId) ?? 0,
+        });
+      }
+      return { projects, agents };
+    },
+    "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+  );
+}
 
 /** A time as a quoted literal of a simple query. */
 function timestampLiteral(ms: number): string {
@@ -961,9 +1155,9 @@ function serverProject(pool: Pool, id: string, writer?: Writing): ProjectHandle 
     return read(work);
   };
   return {
-    read: () =>
+    read: (now = Date.now()) =>
       read(async (client) => {
-        const found = await stored(client, id, false);
+        const found = await stored(client, id, false, now);
         return found === undefined || found.deleted ? undefined : found.project;
       }),
 
@@ -1062,9 +1256,19 @@ function serverProject(pool: Pool, id: string, writer?: Writing): ProjectHandle 
                 }
               }
             }
-            const updated = await stored(client, id, false);
+            const updated = await stored(client, id, false, now);
+            const base = updated?.project ?? project;
             return {
-              ok: updated?.project ?? project,
+              ok:
+                replay === undefined
+                  ? {
+                      ...base,
+                      lastActivityAt:
+                        base.lastActivityAt === undefined
+                          ? now
+                          : Math.max(base.lastActivityAt, now),
+                    }
+                  : base,
               made: { kind: "project", projectId: id },
             };
           },
@@ -1102,9 +1306,19 @@ function serverProject(pool: Pool, id: string, writer?: Writing): ProjectHandle 
                 await retell({ client, project: { ...project, maintainers } }, writers, now);
               }
             }
-            const updated = await stored(client, id, false);
+            const updated = await stored(client, id, false, now);
+            const base = updated?.project ?? project;
             return {
-              ok: updated?.project ?? project,
+              ok:
+                replay === undefined
+                  ? {
+                      ...base,
+                      lastActivityAt:
+                        base.lastActivityAt === undefined
+                          ? now
+                          : Math.max(base.lastActivityAt, now),
+                    }
+                  : base,
               made: { kind: "project", projectId: id },
             };
           },

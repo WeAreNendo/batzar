@@ -71,6 +71,10 @@ export interface ProjectRecord {
   readonly name: string;
   readonly visibility: "private";
   readonly createdAt: number;
+  /** When the last write in the Project happened, `undefined` before any write. */
+  readonly lastActivityAt: number | undefined;
+  /** Currently held, non-lapsed Leases in the Project. */
+  readonly activeLeases: number;
   /** Owners and Agents, by identifier, in the order they became Maintainers. */
   readonly maintainers: ReadonlyArray<string>;
   /** Who reviews the results of its Tasks, and how (ADR-0019). */
@@ -219,7 +223,7 @@ export interface CatchUpRecord {
  */
 export interface ProjectHandle {
   /** The Project, if it was made and is not deleted. */
-  read(): Promise<ProjectRecord | undefined>;
+  read(now?: number): Promise<ProjectRecord | undefined>;
   /** The Project if it is deleted, with when it is erased (ADR-0017). */
   deletion(): Promise<DeletedProject | undefined>;
   /** Deletes the Project for `ownerId`, one of its Maintainers, until `eraseAt` (ADR-0017). */
@@ -546,8 +550,29 @@ export interface ProjectHandle {
 /** A Project to make: what its first creator says of it, and its first Maintainers. */
 export type ProjectToMake = Omit<
   ProjectRecord,
-  "id" | "visibility" | "createdAt" | "limits" | "workspaceLimits"
+  | "id"
+  | "visibility"
+  | "createdAt"
+  | "lastActivityAt"
+  | "activeLeases"
+  | "limits"
+  | "workspaceLimits"
 >;
+
+/** A Project with its last write time and active Lease count, for `GET /auth/agents` (#298). */
+export interface ProjectSummaryActivity {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+  readonly lastActivityAt: number | undefined;
+  readonly activeLeases: number;
+}
+
+/** An Agent's active work across an Owner's Projects, for `GET /auth/agents` (#298). */
+export interface AgentActivity {
+  readonly workingIn: { readonly id: string; readonly name: string } | undefined;
+  readonly activeLeases: number;
+}
 
 /**
  * What making a Project came to: the Project, made or replayed from its idempotency key, or why
@@ -581,4 +606,17 @@ export interface ProjectStore {
    * review a result, its Project's Maintainers are told with `review_unmet` (ADR-0019, #156).
    */
   readonly recheckReviews: (workspaceIds: ReadonlyArray<string>, now: number) => Promise<void>;
+  /**
+   * Reads each non-deleted Project among `projectIds` with its last write time and active Lease
+   * count, and for each Agent in `agentIds`, a Project where one of its Sessions is active and how
+   * many non-lapsed Leases it holds across those Projects, at `now` (#298).
+   */
+  readonly activityOf: (
+    projectIds: ReadonlyArray<string>,
+    agentIds: ReadonlyArray<string>,
+    now: number,
+  ) => Promise<{
+    readonly projects: Array<ProjectSummaryActivity>;
+    readonly agents: Map<string, AgentActivity>;
+  }>;
 }

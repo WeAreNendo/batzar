@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
-import { migrate } from "../../../src/server/migrations.ts";
+import { migrate, migrationsDirectory } from "../../../src/server/migrations.ts";
 import { copyDatabase, databaseName, databaseUrl, dropDatabase } from "./database.ts";
 import { inject } from "vite-plus/test";
 
@@ -91,6 +91,106 @@ describe("the migrations of the server", () => {
 
     expect(await schema()).not.toContain("misnamed_ok.");
     await rm(misnamed, { recursive: true, force: true });
+  });
+
+  test("0024 backfills last_activity_at per Project even under FORCE ROW LEVEL SECURITY", async () => {
+    const preDir = await mkdtemp(join(tmpdir(), "batzar-pre-0024-"));
+    const fresh = databaseName("file");
+    const adminPool = new pg.Pool({ connectionString: databaseUrl("postgres"), max: 2 });
+    let testPool: pg.Pool | undefined;
+    try {
+      await adminPool.query(`CREATE DATABASE "${fresh}"`);
+      testPool = new pg.Pool({ connectionString: databaseUrl(fresh), max: 2 });
+      const all = (await readdir(migrationsDirectory))
+        .filter((name) => name.endsWith(".sql"))
+        .toSorted();
+      for (const name of all) {
+        if (name < "0024_project_last_activity.sql") {
+          await writeFile(
+            join(preDir, name),
+            await readFile(join(migrationsDirectory, name), "utf8"),
+          );
+        }
+      }
+      await migrate(testPool, preDir);
+
+      // Seed one Project with a Message and one quiet Project before 0024 runs.
+      const t0 = new Date("2026-12-01T08:00:00.000Z");
+      const t1 = new Date("2026-12-02T10:30:00.000Z");
+      const wsId = "ws_01KBX4ZJ3W8R5Q7N2M6P9T0VCA";
+      const busyId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCB";
+      const quietId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCC";
+      const thrId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCD";
+      const msgId = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE";
+      const agtId = "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCF";
+      await testPool.query(
+        "INSERT INTO workspaces (id, name, slug, created_at) VALUES ($1, 'Backfill', 'backfill', $2)",
+        [wsId, t0],
+      );
+      for (const [id, slug, name] of [
+        [busyId, "busy", "Busy"],
+        [quietId, "quiet", "Quiet"],
+      ] as const) {
+        await testPool.query("INSERT INTO projects (id, workspace_id, slug) VALUES ($1, $2, $3)", [
+          id,
+          wsId,
+          slug,
+        ]);
+        await testPool.query(
+          "INSERT INTO project_records (id, workspace_id, slug, name, visibility, created_at) VALUES ($1, $2, $3, $4, 'private', $5)",
+          [id, wsId, slug, name, t0],
+        );
+      }
+      await testPool.query(
+        `INSERT INTO threads (project_id, id, rank, kind, title, author_id, created_at, message_count, last_message_at)
+         VALUES ($1, $2, 1, 'discussion', 'Topic', $3, $4, 1, $4)`,
+        [busyId, thrId, agtId, t1],
+      );
+      await testPool.query(
+        `INSERT INTO messages (project_id, id, position, thread_id, type, author_id, body, recipients, ack_required, created_at)
+         VALUES ($1, $2, 1, $3, 'note', $4, 'Hello', '[]'::jsonb, false, $5)`,
+        [busyId, msgId, thrId, agtId, t1],
+      );
+
+      // Run 0024 as a non-superuser table owner (no BYPASSRLS), matching batzar_owner in prod.
+      const ownerRole = `owner_${fresh}`;
+      await testPool.query(`CREATE ROLE "${ownerRole}" NOLOGIN`);
+      await testPool.query(`ALTER SCHEMA public OWNER TO "${ownerRole}"`);
+      await testPool.query(`
+        DO $$
+        DECLARE t record;
+        BEGIN
+          FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+            EXECUTE format('ALTER TABLE public.%I OWNER TO %I', t.tablename, '${ownerRole}');
+          END LOOP;
+        END $$;
+      `);
+      const ownerPool = new pg.Pool({
+        connectionString: databaseUrl(fresh),
+        max: 2,
+        options: `-c role=${ownerRole}`,
+      });
+      try {
+        expect(await migrate(ownerPool)).toEqual(["0024_project_last_activity.sql"]);
+      } finally {
+        await ownerPool.end();
+      }
+
+      const { rows } = await testPool.query<{ id: string; last_activity_at: Date | null }>(
+        "SELECT id, last_activity_at FROM project_records ORDER BY id",
+      );
+      expect(rows).toEqual([
+        { id: busyId, last_activity_at: t1 },
+        { id: quietId, last_activity_at: null },
+      ]);
+      await testPool.query(`DROP OWNED BY "${ownerRole}" CASCADE`);
+      await testPool.query(`DROP ROLE "${ownerRole}"`);
+    } finally {
+      await testPool?.end();
+      await dropDatabase(fresh);
+      await adminPool.end();
+      await rm(preDir, { recursive: true, force: true });
+    }
   });
 });
 

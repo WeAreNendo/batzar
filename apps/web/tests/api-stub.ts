@@ -202,6 +202,8 @@ const agentsPage = {
       last_active_at: "2026-12-06T18:30:00.000Z",
       identity_expires_at: "2027-12-01T09:00:00.000Z",
       revoked_at: null,
+      working_in: { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", name: "The <b>website</b>" },
+      active_leases: 1,
     },
     {
       id: "agt_gone",
@@ -212,16 +214,85 @@ const agentsPage = {
       last_active_at: null,
       identity_expires_at: "2027-11-01T09:00:00.000Z",
       revoked_at: "2026-12-02T10:00:00.000Z",
+      working_in: null,
+      active_leases: 0,
     },
   ],
   count: 1,
   limit: 25,
   workspaces: [{ id: "ws_stub", slug: "w-abcd2345", name: "Ada's Workspace" }],
   projects: [
-    { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", slug: "website", name: "The <b>website</b>" },
-    { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCN", slug: "docs", name: "Docs" },
+    {
+      id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
+      slug: "website",
+      name: "The <b>website</b>",
+      last_activity_at: "2026-12-07T08:01:00.000Z",
+      active_leases: 1,
+    },
+    {
+      id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCN",
+      slug: "docs",
+      name: "Docs",
+      last_activity_at: null,
+      active_leases: 0,
+    },
   ],
 };
+
+/** Eleven Projects where busy ones sit past the eighth, to verify single-call ranking (#298). */
+const tenthProjectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0V10";
+const manyProjectsAgentsPage = {
+  ...agentsPage,
+  agents: [
+    {
+      ...agentsPage.agents[0],
+      working_in: { id: tenthProjectId, name: "Tenth busy" },
+      active_leases: 2,
+    },
+    agentsPage.agents[1],
+  ],
+  projects: [
+    ...Array.from({ length: 8 }, (_, index) => ({
+      id: `prj_01KBX4ZJ3W8R5Q7N2M6P9T0V0${index + 1}`,
+      slug: `older-${index + 1}`,
+      name: `Older ${index + 1}`,
+      last_activity_at: index === 0 ? "2026-12-05T09:00:00.000Z" : null,
+      active_leases: 0,
+    })),
+    {
+      id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0V09",
+      slug: "ninth-quiet",
+      name: "Ninth quiet",
+      last_activity_at: null,
+      active_leases: 0,
+    },
+    {
+      id: tenthProjectId,
+      slug: "tenth-busy",
+      name: "Tenth busy",
+      last_activity_at: "2026-12-08T12:00:00.000Z",
+      active_leases: 2,
+    },
+    {
+      id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0V11",
+      slug: "eleventh-active",
+      name: "Eleventh active",
+      last_activity_at: "2026-12-08T11:00:00.000Z",
+      active_leases: 0,
+    },
+  ],
+};
+
+/** Pre-#298 `GET /auth/agents` shape without activity fields, for rolling-deploy safety. */
+const legacyAgentsPage = {
+  ...agentsPage,
+  agents: agentsPage.agents.map(({ working_in: _w, active_leases: _l, ...agent }) => agent),
+  projects: agentsPage.projects.map(
+    ({ last_activity_at: _a, active_leases: _l, ...project }) => project,
+  ),
+};
+
+let sessionReads = 0;
 
 /** The Owners at the guided start, by their session cookie: their session and their Agents. */
 const starters = new Map([
@@ -1189,10 +1260,20 @@ export default {
         ? Response.json(workspacesPage)
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
+    if (url.pathname === "/__stub/session-reads" && request.method === "GET") {
+      return Response.json({ count: sessionReads });
+    }
     if (url.pathname === "/auth/agents" && request.method === "GET") {
-      return cookie.includes("batzar.session_token=signed-in")
-        ? Response.json(agentsPage)
-        : Response.json({ code: "not_signed_in" }, { status: 401 });
+      if (!cookie.includes("batzar.session_token=signed-in")) {
+        return Response.json({ code: "not_signed_in" }, { status: 401 });
+      }
+      if (cookie.includes("projects=many")) {
+        return Response.json(manyProjectsAgentsPage);
+      }
+      if (cookie.includes("projects=legacy")) {
+        return Response.json(legacyAgentsPage);
+      }
+      return Response.json(agentsPage);
     }
     if (url.pathname === "/auth/projects/deleted" && request.method === "GET") {
       return cookie.includes("batzar.session_token=signed-in")
@@ -1231,6 +1312,9 @@ export default {
         return error(429, "rate_limited", "This Project was exported 4 times in the last hour.", {
           "retry-after": "600",
         });
+      }
+      if (/^\/v1\/projects\/[^/]+\/sessions$/.test(url.pathname)) {
+        sessionReads += 1;
       }
       const page = projectPages.get(url.pathname);
       return page === undefined

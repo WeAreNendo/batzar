@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import type { Api, ApiEnv } from "../app.ts";
 import { currentOwner } from "../owners/routes.ts";
-import { projectsOfOwner } from "../project/projects.ts";
+import { ownerActivity } from "../project/projects.ts";
 import { ownedAgent } from "../routes/agents.ts";
 import { agentsOfOwner, changeScope, countAgents, findAgent, revokeAgent } from "./agents.ts";
 import {
@@ -47,14 +47,37 @@ export function registerOwnerAgents(api: Api): void {
       c.header("Set-Cookie", header, { append: true });
     }
     const home = c.env.STORES;
+    const now = Date.now();
     const { items } = await agentsOfOwner(home, owner.ownerId);
+    const activity = await ownerActivity(
+      home,
+      owner.ownerId,
+      items.map((agent) => agent.id),
+      now,
+    );
     c.header("Cache-Control", "no-store");
     return c.json({
-      agents: items.map((agent) => ownedAgent(agent)),
+      agents: items.map((agent) => {
+        const work = activity.agents.get(agent.id);
+        return {
+          ...ownedAgent(agent),
+          working_in: work?.workingIn ?? null,
+          active_leases: work?.activeLeases ?? 0,
+        };
+      }),
       count: await countAgents(home, owner.ownerId),
       limit: agentsPerOwner,
       workspaces: await workspacesOf(home, owner.ownerId),
-      projects: await projectsOfOwner(c.env, home, owner.ownerId),
+      projects: activity.projects.map((project) => ({
+        id: project.id,
+        slug: project.slug,
+        name: project.name,
+        last_activity_at:
+          project.lastActivityAt === undefined
+            ? null
+            : new Date(project.lastActivityAt).toISOString(),
+        active_leases: project.activeLeases,
+      })),
     });
   });
 
