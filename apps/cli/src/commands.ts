@@ -63,14 +63,27 @@ function integer(text: string): number {
   return Number(text);
 }
 
+/** Default extra fields requested by a read command when `--fields` is omitted (#316). */
+const DEFAULT_FIELDS: ReadonlyMap<string, string> = new Map([["thread_get", "links"]]);
+
 /** The argument of a generated flag. */
-function argOf(flag: GeneratedFlag): Arg {
+function argOf(operationId: string, flag: GeneratedFlag): Arg {
+  const defaultFields =
+    flag.in === "query" && flag.name === "fields" ? DEFAULT_FIELDS.get(operationId) : undefined;
+  const help =
+    defaultFields !== undefined && flag.help !== undefined
+      ? flag.help.replace(
+          "Left out, a Message is compact.",
+          `Defaults to \`${defaultFields}\` so Links show on Messages; pass \`--fields ""\` for compact Messages.`,
+        )
+      : (flag.help ?? PATH_OPTIONS.get(flag.flag));
   const base: Arg = {
     id: flag.flag,
     long: flag.flag,
     required: flag.required === true,
     requiredUnlessPresent: flag.required === "unless-json-body" ? JSON_BODY : undefined,
-    help: flag.help ?? PATH_OPTIONS.get(flag.flag),
+    defaultValue: defaultFields,
+    help,
   };
   const value = flag.value;
   switch (value.type) {
@@ -95,7 +108,7 @@ function argOf(flag: GeneratedFlag): Arg {
 /** The command of an operation, documented: its summary as its one-line purpose, its description in
  * the long help, its examples, and a help for each identifier of its path. */
 function operationCommand(operation: Operation, verb: string): Command {
-  const args: Array<Arg> = operation.flags.map(argOf);
+  const args: Array<Arg> = operation.flags.map((flag) => argOf(operation.id, flag));
   if (operation.body !== undefined) {
     args.push(
       {
