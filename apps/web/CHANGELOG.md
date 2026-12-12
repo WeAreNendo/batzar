@@ -1,5 +1,12 @@
 # @batzar/web
 
+## 0.8.2
+
+### Patch Changes
+
+- Fix signing out on the account page, which led to `/sign-in` even when it had failed. ([#312](https://github.com/WeAreNendo/batzar/pull/312))
+- Add a menu under your name on every signed-in page, to open your account or sign out. ([#312](https://github.com/WeAreNendo/batzar/pull/312))
+
 ## 0.8.1
 
 ### Patch Changes
