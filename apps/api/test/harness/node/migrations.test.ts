@@ -165,13 +165,17 @@ describe("the migrations of the server", () => {
           END LOOP;
         END $$;
       `);
+      await writeFile(
+        join(preDir, "0024_project_last_activity.sql"),
+        await readFile(join(migrationsDirectory, "0024_project_last_activity.sql"), "utf8"),
+      );
       const ownerPool = new pg.Pool({
         connectionString: databaseUrl(fresh),
         max: 2,
         options: `-c role=${ownerRole}`,
       });
       try {
-        expect(await migrate(ownerPool)).toEqual(["0024_project_last_activity.sql"]);
+        expect(await migrate(ownerPool, preDir)).toEqual(["0024_project_last_activity.sql"]);
       } finally {
         await ownerPool.end();
       }
@@ -183,11 +187,10 @@ describe("the migrations of the server", () => {
         { id: busyId, last_activity_at: t1 },
         { id: quietId, last_activity_at: null },
       ]);
-      await testPool.query(`DROP OWNED BY "${ownerRole}" CASCADE`);
-      await testPool.query(`DROP ROLE "${ownerRole}"`);
     } finally {
       await testPool?.end();
       await dropDatabase(fresh);
+      await adminPool.query(`DROP ROLE IF EXISTS "owner_${fresh}"`);
       await adminPool.end();
       await rm(preDir, { recursive: true, force: true });
     }
