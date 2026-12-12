@@ -106,6 +106,15 @@ const ProjectSummary = z
     access: Access.openapi({
       description: "What the caller may do in the Project: `read`, or `write` too.",
     }),
+    last_activity_at: z.string().nullable().openapi({
+      description:
+        "When the last write in the Project happened (ISO 8601). `null` if no write has happened yet.",
+      example: "2026-12-06T08:05:00.000Z",
+    }),
+    active_leases: z.number().int().nonnegative().openapi({
+      description: "How many currently held, non-lapsed Leases the Project has.",
+      example: 1,
+    }),
   })
   .openapi("ProjectSummary");
 
@@ -474,6 +483,9 @@ function summary({ project, access }: ReachedProject) {
     name: project.name,
     visibility: project.visibility,
     access,
+    last_activity_at:
+      project.lastActivityAt === undefined ? null : new Date(project.lastActivityAt).toISOString(),
+    active_leases: project.activeLeases,
   };
 }
 
@@ -524,14 +536,15 @@ async function projectsForReader(
   env: Env,
   reader: Reader,
   page: { after?: string; limit: number },
+  now: number,
 ): Promise<{ items: Array<ReachedProject>; more: boolean; last: string | undefined }> {
   if (reader.kind === "owner") {
-    return projectsForOwner(env, env.STORES, reader.ownerId, page);
+    return projectsForOwner(env, env.STORES, reader.ownerId, page, now);
   }
   const caller = await claimedCaller(env, reader.caller);
   return caller === undefined
     ? { items: [], more: false, last: undefined }
-    : projectsForAgent(env, caller.home, caller.agent, page);
+    : projectsForAgent(env, caller.home, caller.agent, page, now);
 }
 
 /**
@@ -690,7 +703,7 @@ export function registerProjects(api: Api): void {
     if (token !== undefined && after === undefined) {
       return c.json(invalidPageToken(), 400);
     }
-    const page = await projectsForReader(c.env, c.get("reader"), { after, limit });
+    const page = await projectsForReader(c.env, c.get("reader"), { after, limit }, Date.now());
     return c.json(
       {
         items: page.items.map(summary),

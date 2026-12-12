@@ -1,8 +1,4 @@
-import type { ActiveSession } from "./projects.ts";
-import { SessionPage, readAsOwner } from "./projects.ts";
 import type { OwnedAgent, AgentsPage } from "./agents.ts";
-import type { Api } from "../api.ts";
-import type { z } from "zod";
 
 /**
  * The Owner's home: the guided start while a step is left, then the dashboard (user story 112).
@@ -39,16 +35,14 @@ export function guidedStartOf(page: AgentsPage): GuidedStart {
   };
 }
 
-/** A Project on the dashboard, with the Sessions active in it. */
+/** A Project on the dashboard, with its last write time and currently held Leases. */
 export interface ActiveProject {
   readonly id: string;
   readonly slug: string;
   readonly name: string;
-  /** The Sessions active in it, `undefined` when they were not read or the API could not say. */
-  readonly sessions: ReadonlyArray<z.infer<typeof ActiveSession>> | undefined;
-  /** The latest call of a Session in it, if one is active. */
-  readonly lastActivityAt: string | undefined;
-  /** How many Leases its active Sessions hold. */
+  /** When the last write in the Project happened, `null` when none has happened yet. */
+  readonly lastActivityAt: string | null;
+  /** How many non-lapsed Leases are currently held in the Project. */
   readonly leases: number;
 }
 
@@ -60,63 +54,25 @@ export interface AgentAtWork {
   readonly leases: number;
 }
 
-/**
- * How many Projects the dashboard asks about their Sessions, the first ones the API lists; past
- * them, a Project shows that its activity was not read. The API allows an Owner's
- * session 300 calls a minute (`requestsPerToken`), shared between its processes: with the session,
- * the Agents, the Inbox and its items, one load of the home stays near 20 calls, so that an Owner
- * may reload it.
- */
-export const projectsAsked = 8;
-
 /** How many rows each part of the dashboard shows before it leads to its page. */
 export const rowsShown = 5;
 
-/** The time of the latest call among `sessions`, if any. */
-function latest(sessions: ReadonlyArray<z.infer<typeof ActiveSession>>): string | undefined {
-  return sessions.reduce<string | undefined>(
-    (found, { last_activity_at: at }) => (found === undefined || at > found ? at : found),
-    undefined,
-  );
-}
-
 /**
- * The Owner's Projects, the most recently active first, as their active Sessions tell (a Session
- * is active while it called within the last 30 minutes or holds a Lease). The Projects with no
- * active Session follow in the API's order.
+ * The Owner's Projects, the most recently written to first, from the single `GET /auth/agents`
+ * read (#298). Projects with no write yet follow in the API's order.
  */
-export async function activeProjects(
-  api: Api,
-  request: Request,
-  projects: AgentsPage["projects"],
-): Promise<Array<ActiveProject>> {
-  const read = await Promise.all(
-    projects.map(async (project, index): Promise<ActiveProject> => {
-      let sessions: ActiveProject["sessions"];
-      if (index < projectsAsked) {
-        try {
-          sessions = (
-            await readAsOwner(
-              api,
-              request,
-              `/v1/projects/${encodeURIComponent(project.id)}/sessions?limit=100`,
-              SessionPage,
-            )
-          )?.items;
-        } catch {
-          sessions = undefined;
-        }
-      }
-      return {
-        ...project,
-        sessions,
-        lastActivityAt: sessions === undefined ? undefined : latest(sessions),
-        leases: (sessions ?? []).reduce((count, session) => count + session.leases.length, 0),
-      };
-    }),
-  );
-  return read
-    .map((project, index) => ({ project, index }))
+export function activeProjects(projects: AgentsPage["projects"]): Array<ActiveProject> {
+  return projects
+    .map((project, index) => ({
+      project: {
+        id: project.id,
+        slug: project.slug,
+        name: project.name,
+        lastActivityAt: project.last_activity_at ?? null,
+        leases: project.active_leases ?? 0,
+      },
+      index,
+    }))
     .sort(
       (a, b) =>
         (b.project.lastActivityAt ?? "").localeCompare(a.project.lastActivityAt ?? "") ||
@@ -127,31 +83,15 @@ export async function activeProjects(
 
 /**
  * The Owner's Agents not revoked, the most recently active first, each with a Project where one of
- * its Sessions is active.
+ * its Sessions is active and how many Leases it holds across the Owner's Projects.
  */
-export function agentsAtWork(
-  agents: ReadonlyArray<OwnedAgent>,
-  projects: ReadonlyArray<ActiveProject>,
-): Array<AgentAtWork> {
+export function agentsAtWork(agents: ReadonlyArray<OwnedAgent>): Array<AgentAtWork> {
   return agents
     .filter((agent) => agent.revoked_at === null)
     .sort((a, b) => (b.last_active_at ?? "").localeCompare(a.last_active_at ?? ""))
-    .map((agent) => {
-      const working = projects.filter((project) =>
-        (project.sessions ?? []).some((session) => session.agent_id === agent.id),
-      );
-      const first = working[0];
-      return {
-        agent,
-        workingIn: first === undefined ? undefined : { id: first.id, name: first.name },
-        leases: working.reduce(
-          (count, project) =>
-            count +
-            (project.sessions ?? [])
-              .filter((session) => session.agent_id === agent.id)
-              .reduce((held, session) => held + session.leases.length, 0),
-          0,
-        ),
-      };
-    });
+    .map((agent) => ({
+      agent,
+      workingIn: agent.working_in ?? undefined,
+      leases: agent.active_leases ?? 0,
+    }));
 }

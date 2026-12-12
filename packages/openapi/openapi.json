@@ -531,6 +531,18 @@
               "write"
             ],
             "description": "What the caller may do in the Project: `read`, or `write` too."
+          },
+          "last_activity_at": {
+            "type": "string",
+            "nullable": true,
+            "description": "When the last write in the Project happened (ISO 8601). `null` if no write has happened yet.",
+            "example": "2026-12-06T08:05:00.000Z"
+          },
+          "active_leases": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many currently held, non-lapsed Leases the Project has.",
+            "example": 1
           }
         },
         "required": [
@@ -539,7 +551,9 @@
           "slug",
           "name",
           "visibility",
-          "access"
+          "access",
+          "last_activity_at",
+          "active_leases"
         ]
       },
       "NewProject": {

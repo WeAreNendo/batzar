@@ -480,6 +480,10 @@ export async function keyed<T, K extends MadeKind>(
        SELECT $1, $2, $3, $4 FROM generate_series(1, $5)`,
       [project.id, writer.id, writer.ownerId, new Date(now), weight],
     );
+    await client.query(
+      "UPDATE project_records SET last_activity_at = greatest(last_activity_at, $2) WHERE id = $1",
+      [project.id, new Date(now)],
+    );
     if (idempotency !== undefined) {
       const stored = pointers[kind].columns(result.made);
       await client.query(

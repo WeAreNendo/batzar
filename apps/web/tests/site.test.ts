@@ -6,6 +6,7 @@ import cloudflare from "@astrojs/cloudflare";
 import { build } from "astro";
 import { experimental_readRawConfig, unstable_startWorker } from "wrangler";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
+import { z } from "zod";
 
 // The site is built, then served by workerd as it would be deployed: pages rendered by the
 // Worker and static files from the assets binding.
@@ -616,13 +617,22 @@ describe("the website, before the public launch", () => {
 
 describe("the sign-in area", () => {
   let site: Site;
+  let apiOrigin: string;
   let stopSite: () => Promise<void>;
   let stopApi: () => Promise<void>;
   beforeAll(async () => {
     const api = await startApi();
+    apiOrigin = api.origin;
     stopApi = api.stop;
     ({ site, stop: stopSite } = await startSite(undefined, api.origin));
   });
+
+  async function sessionReadCount(): Promise<number> {
+    const body = z
+      .object({ count: z.number() })
+      .parse(await (await fetch(`${apiOrigin}/__stub/session-reads`)).json());
+    return body.count;
+  }
   afterAll(async () => {
     await stopSite();
     await stopApi();
@@ -915,16 +925,19 @@ describe("the sign-in area", () => {
   });
 
   test("shows an Owner with an Agent and a Project the dashboard: the Inbox, the Projects most recently active and the Agents", async () => {
+    const sessionsBefore = await sessionReadCount();
     const response = await get(site, "/home", { headers: signedIn });
     expect(response.status).toBe(200);
+    expect(await sessionReadCount()).toBe(sessionsBefore);
     const html = await response.text();
     expect(html).not.toContain("Welcome");
+    expect(html).not.toContain("Activity not read");
     expect(html).toContain("6 items await you across your Projects.");
     expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
     const inbox = html.slice(html.indexOf('<ul class="inbox'), html.indexOf('id="projects-title"'));
     expect(inbox).toContain("To acknowledge");
     expect(inbox).toContain(`href="/projects/${projectId}/threads/${discussionId}#`);
-    // The Project with an active Session first, with its Lease; the quiet one after it.
+    // The Project with recent activity first, with its Lease; the quiet one after it.
     const projects = html.slice(
       html.indexOf('<ul class="projects'),
       html.indexOf('id="agents-title"'),
@@ -934,15 +947,56 @@ describe("the sign-in area", () => {
     );
     expect(projects).toContain("1 Lease");
     expect(projects).toContain("Active 2026-12-07 08:01 UTC");
-    expect(projects).toContain("No Session active");
+    expect(projects).toContain("No activity yet");
     expect(html).toMatch(/<a href="\/projects"[^>]*>All Projects/);
-    // The Agents not revoked, with their last activity and where they work.
+    // The Agents not revoked, with their last activity, active Project and Leases.
     const agents = html.slice(html.indexOf('<ul class="agents'));
     expect(agents).toContain("build-bot");
     expect(agents).toContain("Last active 2026-12-06 18:30 UTC");
     expect(agents).toContain("At work in");
+    expect(agents).toContain("holding 1 Lease");
     expect(agents).not.toContain("old-bot");
     expect(html).toMatch(/<a href="\/agents"[^>]*>All Agents/);
+  });
+
+  test("ranks busy Projects past the eighth on /home with zero per-Project /sessions reads", async () => {
+    const sessionsBefore = await sessionReadCount();
+    const response = await get(site, "/home", {
+      headers: { cookie: "batzar.session_token=signed-in; projects=many" },
+    });
+    expect(response.status).toBe(200);
+    expect(await sessionReadCount()).toBe(sessionsBefore);
+    const html = await response.text();
+    expect(html).not.toContain("Activity not read");
+
+    const projects = html.slice(
+      html.indexOf('<ul class="projects'),
+      html.indexOf('id="agents-title"'),
+    );
+    const tenthPos = projects.indexOf("Tenth busy");
+    const eleventhPos = projects.indexOf("Eleventh active");
+    const olderPos = projects.indexOf("Older 1");
+    expect(tenthPos).toBeGreaterThan(-1);
+    expect(eleventhPos).toBeGreaterThan(tenthPos);
+    expect(olderPos).toBeGreaterThan(eleventhPos);
+    expect(projects).toContain("2 Leases");
+    expect(projects).toContain("Active 2026-12-08 12:00 UTC");
+    expect(projects).toContain("Active 2026-12-08 11:00 UTC");
+
+    const agents = html.slice(html.indexOf('<ul class="agents'));
+    expect(agents).toContain("Tenth busy");
+    expect(agents).toContain("holding 2 Leases");
+  });
+
+  test("renders /home cleanly when an older API omits activity fields during a rolling deploy", async () => {
+    const response = await get(site, "/home", {
+      headers: { cookie: "batzar.session_token=signed-in; projects=legacy" },
+    });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("The &lt;b&gt;website&lt;/b&gt;");
+    expect(html).toContain("No activity yet");
+    expect(html).not.toContain("Activity not read");
   });
 
   test("tells an Owner past the API's calls a minute to wait, with 429 and when to try again", async () => {

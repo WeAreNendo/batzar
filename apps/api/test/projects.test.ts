@@ -6,11 +6,13 @@ import {
   claimPage,
   form,
   fromAgent,
+  fromSite,
   jwtBearer,
   register,
   startClaim,
 } from "./ceremony.ts";
 import type { ClaimedAgent } from "./ceremony.ts";
+import { clock } from "./harness/index.ts";
 
 // Projects, as a claimed Agent creates, lists and reads them through the API (docs/spec.md, user
 // stories 24, 28, 32 and 82; ADR-0002 and ADR-0008).
@@ -22,6 +24,8 @@ const Project = z.object({
   name: z.string(),
   visibility: z.literal("private"),
   access: z.enum(["read", "write"]),
+  last_activity_at: z.iso.datetime().nullable(),
+  active_leases: z.number().int().nonnegative(),
   maintainers: z.array(z.string()),
   created_at: z.iso.datetime(),
 });
@@ -336,5 +340,130 @@ describe("an idempotency key on the creation of a Project", () => {
     // The same request again is refused again, rather than replayed as a success.
     expect((await createWithKey(agent, body, "retry")).status).toBe(409);
     expect((await createWithKey(agent, { ...body, slug: freshSlug() }, "retry")).status).toBe(201);
+  });
+});
+
+async function openSession(agent: Pick<ClaimedAgent, "accessToken">): Promise<string> {
+  const response = await call(agent.accessToken, "/v1/sessions", { method: "POST" });
+  expect(response.status).toBe(201);
+  return z.object({ id: z.string() }).parse(await response.json()).id;
+}
+
+describe("each Project's last activity and active Leases", () => {
+  test("start at null and 0, stay null on reads, and advance on writes and Leases", async () => {
+    const agent = await claimedAgent();
+    const session = await openSession(agent);
+    const inSession = (path: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set("batzar-session", session);
+      return call(agent.accessToken, path, { ...init, headers });
+    };
+
+    const project = await created(agent, { name: "Activity" });
+    const quiet = await created(agent, { name: "Quiet" });
+    expect(project.last_activity_at).toBeNull();
+    expect(project.active_leases).toBe(0);
+
+    // Reads do not count as a write in the Project.
+    expect((await inSession(`/v1/projects/${project.id}`)).status).toBe(200);
+    expect((await inSession(`/v1/projects/${project.id}/threads`)).status).toBe(200);
+    const beforeWrite = await list(agent);
+    expect(beforeWrite.items.find((item) => item.id === project.id)).toMatchObject({
+      last_activity_at: null,
+      active_leases: 0,
+    });
+    expect(beforeWrite.items.find((item) => item.id === quiet.id)).toMatchObject({
+      last_activity_at: null,
+      active_leases: 0,
+    });
+
+    // Creating a Task is a write in the Project.
+    await clock.advance(5000);
+    const createdTask = await inSession(`/v1/projects/${project.id}/tasks`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "Ship feature", description: "Implement it." }),
+    });
+    expect(createdTask.status).toBe(201);
+    const taskId = z.object({ id: z.string() }).parse(await createdTask.json()).id;
+
+    const afterTask = (await list(agent)).items.find((item) => item.id === project.id);
+    expect(afterTask?.last_activity_at).not.toBeNull();
+    expect(afterTask?.active_leases).toBe(0);
+    const firstWriteAt = afterTask?.last_activity_at ?? "";
+
+    // Taking a Lease updates last_activity_at and increments active_leases.
+    await clock.advance(10_000);
+    const taken = await inSession(`/v1/projects/${project.id}/tasks/${taskId}/lease`, {
+      method: "POST",
+    });
+    expect(taken.status).toBe(200);
+
+    const afterLease = (await list(agent)).items.find((item) => item.id === project.id);
+    expect(afterLease?.active_leases).toBe(1);
+    expect((afterLease?.last_activity_at ?? "") > firstWriteAt).toBe(true);
+    const leaseWriteAt = afterLease?.last_activity_at ?? "";
+
+    // An Owner reading GET /v1/projects sees the same activity and active Lease count.
+    const ownerList = Page.parse(
+      await (await fromSite("/v1/projects", { cookie: agent.owner.cookie })).json(),
+    );
+    expect(ownerList.items.find((item) => item.id === project.id)).toMatchObject({
+      last_activity_at: leaseWriteAt,
+      active_leases: 1,
+    });
+    expect(ownerList.items.find((item) => item.id === quiet.id)).toMatchObject({
+      last_activity_at: null,
+      active_leases: 0,
+    });
+
+    // Releasing the Lease decrements active_leases and advances last_activity_at.
+    await clock.advance(10_000);
+    const released = await inSession(`/v1/projects/${project.id}/tasks/${taskId}/lease/release`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ body: "Handing off." }),
+    });
+    expect(released.status).toBe(200);
+    const afterRelease = (await list(agent)).items.find((item) => item.id === project.id);
+    expect(afterRelease?.active_leases).toBe(0);
+    expect((afterRelease?.last_activity_at ?? "") > leaseWriteAt).toBe(true);
+
+    // Taking the Lease again, then advancing past the 30-minute Lease timeout drops active_leases
+    // back to 0 while keeping last_activity_at at the last write.
+    await clock.advance(10_000);
+    expect(
+      (await inSession(`/v1/projects/${project.id}/tasks/${taskId}/lease`, { method: "POST" }))
+        .status,
+    ).toBe(200);
+    const beforeLapse = (await list(agent)).items.find((item) => item.id === project.id);
+    expect(beforeLapse?.active_leases).toBe(1);
+
+    await clock.advance(31 * 60 * 1000);
+    // Open a fresh Session after 31 silent minutes to read project_list.
+    const secondSession = await openSession(agent);
+    const inSecond = (path: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set("batzar-session", secondSession);
+      return call(agent.accessToken, path, { ...init, headers });
+    };
+    const afterLapsePage = Page.parse(await (await inSecond("/v1/projects")).json());
+    const afterLapse = afterLapsePage.items.find((item) => item.id === project.id);
+    expect(afterLapse?.active_leases).toBe(0);
+    expect(afterLapse?.last_activity_at).toBe(beforeLapse?.last_activity_at);
+
+    // Ending a Session clears its Leases from active_leases immediately.
+    expect(
+      (await inSecond(`/v1/projects/${project.id}/tasks/${taskId}/lease`, { method: "POST" }))
+        .status,
+    ).toBe(200);
+    const heldSecond = Page.parse(await (await inSecond("/v1/projects")).json());
+    expect(heldSecond.items.find((item) => item.id === project.id)?.active_leases).toBe(1);
+
+    expect((await inSecond("/v1/sessions/current", { method: "DELETE" })).status).toBe(200);
+    const afterEnd = Page.parse(
+      await (await fromSite("/v1/projects", { cookie: agent.owner.cookie })).json(),
+    );
+    expect(afterEnd.items.find((item) => item.id === project.id)?.active_leases).toBe(0);
   });
 });

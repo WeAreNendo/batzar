@@ -2,7 +2,7 @@ import type { Stores } from "../stores.ts";
 import type { IndexedProject } from "../accounts/store.ts";
 import type { Agent } from "../identity/agents.ts";
 import type { Access, AgentScope } from "../identity/scope.ts";
-import type { ProjectRecord } from "./store.ts";
+import type { AgentActivity, ProjectRecord, ProjectSummaryActivity } from "./store.ts";
 import type { Env } from "../env.ts";
 
 /**
@@ -74,9 +74,10 @@ export async function indexed(
 async function read(
   env: Env,
   entries: ReadonlyArray<IndexedProject>,
+  now?: number,
 ): Promise<Array<ProjectRecord>> {
   const projects = await Promise.all(
-    entries.map((entry) => env.STORES.projects.of(entry.id).read()),
+    entries.map((entry) => env.STORES.projects.of(entry.id).read(now)),
   );
   return projects.filter((project) => project !== undefined);
 }
@@ -86,8 +87,9 @@ async function reach(
   env: Env,
   agent: Agent,
   entries: ReadonlyArray<IndexedProject>,
+  now?: number,
 ): Promise<Array<ReachedProject>> {
-  return (await read(env, entries)).flatMap((project) => {
+  return (await read(env, entries, now)).flatMap((project) => {
     const access = accessTo(agent.scope, project);
     return access === undefined ? [] : [{ project, access }];
   });
@@ -102,6 +104,7 @@ export async function projectsForAgent(
   home: Stores,
   agent: Agent,
   page: { after?: string; limit: number },
+  now?: number,
 ): Promise<{ items: Array<ReachedProject>; more: boolean; last: string | undefined }> {
   const entries = await indexed(home, agent.ownerId, {
     scope: agent.scope,
@@ -110,7 +113,7 @@ export async function projectsForAgent(
   });
   const shown = entries.slice(0, page.limit);
   return {
-    items: await reach(env, agent, shown),
+    items: await reach(env, agent, shown, now),
     more: entries.length > page.limit,
     last: shown.at(-1)?.id,
   };
@@ -143,11 +146,12 @@ export async function projectsForOwner(
   home: Stores,
   ownerId: string,
   page: { after?: string; limit: number },
+  now?: number,
 ): Promise<{ items: Array<ReachedProject>; more: boolean; last: string | undefined }> {
   const entries = await indexed(home, ownerId, { after: page.after, limit: page.limit + 1 });
   const shown = entries.slice(0, page.limit);
   return {
-    items: (await read(env, shown)).map((project) => ({ project, access: "read" })),
+    items: (await read(env, shown, now)).map((project) => ({ project, access: "read" })),
     more: entries.length > page.limit,
     last: shown.at(-1)?.id,
   };
@@ -179,6 +183,23 @@ export async function projectsOfOwner(
     slug,
     name,
   }));
+}
+
+/**
+ * The Projects of an Owner's Workspaces with their last write time and active Lease count, and the
+ * active work of `agentIds` across them, for `GET /auth/agents` (#298).
+ */
+export async function ownerActivity(
+  home: Stores,
+  ownerId: string,
+  agentIds: ReadonlyArray<string>,
+  now: number,
+): Promise<{
+  readonly projects: Array<ProjectSummaryActivity>;
+  readonly agents: Map<string, AgentActivity>;
+}> {
+  const ids = await projectIdsOfOwner(home, ownerId);
+  return home.projects.activityOf(ids, agentIds, now);
 }
 
 /** The Projects of an Owner's Workspaces, for the Workspaces page: with their Workspace. */

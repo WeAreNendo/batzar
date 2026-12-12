@@ -13,9 +13,26 @@ export const OwnedAgent = z.object({
   last_active_at: z.string().nullable(),
   identity_expires_at: z.string().nullable(),
   revoked_at: z.string().nullable(),
+  /** A Project where a Session of the Agent is active; optional while an older API answers. */
+  working_in: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
+  /** Currently held Leases across the Owner's Projects; optional while an older API answers. */
+  active_leases: z.number().int().nonnegative().optional(),
 });
 
 export type OwnedAgent = z.infer<typeof OwnedAgent>;
+
+/** A Project as `GET /auth/agents` lists it, with its last write and active Leases. */
+export const OwnedProject = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  /** When the last write in the Project happened; optional while an older API answers. */
+  last_activity_at: z.string().nullable().optional(),
+  /** Currently held, non-lapsed Leases in the Project; optional while an older API answers. */
+  active_leases: z.number().int().nonnegative().optional(),
+});
+
+export type OwnedProject = z.infer<typeof OwnedProject>;
 
 /** What the API's `GET /auth/agents` says: the Owner's Agents, and what a scope is chosen from. */
 export const AgentsPage = z.object({
@@ -23,7 +40,7 @@ export const AgentsPage = z.object({
   count: z.number(),
   limit: z.number(),
   workspaces: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string() })),
-  projects: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string() })),
+  projects: z.array(OwnedProject),
 });
 
 export type AgentsPage = z.infer<typeof AgentsPage>;
