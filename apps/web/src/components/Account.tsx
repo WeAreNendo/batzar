@@ -1,7 +1,7 @@
 import type { FormEvent } from "react";
 import { useState } from "react";
 import type { LinkedProvider } from "../auth/account.ts";
-import { call, change } from "../auth/client.ts";
+import { change, signOut } from "../auth/client.ts";
 import { addPasskeyHere } from "../auth/passkeys.ts";
 import type { AccountSession } from "../auth/session.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
@@ -168,11 +168,6 @@ export function Account({
     void run("passkeys", () => change(`${base}/passkey/update-passkey`, { id, name }));
   }
 
-  function signOut(): void {
-    setBusy(true);
-    void call("/auth/sign-out", {}).then(() => window.location.assign("/sign-in"));
-  }
-
   const refusal = (at: Place) =>
     error?.at === at ? <FieldError className="mt-4">{error.message}</FieldError> : null;
 
@@ -216,7 +211,7 @@ export function Account({
           </div>
         </dl>
         <div className="mt-5 border-t pt-4">
-          <BusyButton variant="outline" busy={busy} onClick={signOut}>
+          <BusyButton variant="outline" busy={busy} onClick={() => void run("profile", signOut)}>
             Sign out
           </BusyButton>
         </div>
