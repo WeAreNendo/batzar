@@ -344,7 +344,8 @@ async function execute(
   for (const name of operation.query) {
     const flag = operation.flags.find((each) => each.in === "query" && each.name === name);
     const value = flag === undefined ? undefined : matches.get(flag.flag);
-    if (value !== undefined && value !== null) {
+    // An explicit `--fields ""` asks for compact Messages without the command's default fields.
+    if (value !== undefined && value !== null && !(name === "fields" && value === "")) {
       query.append(name, String(value));
     }
   }
