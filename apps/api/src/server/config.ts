@@ -1,9 +1,14 @@
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { z } from "zod";
+import type { Env } from "../env.ts";
+import { logServerEvent } from "../request-log.ts";
 
 /**
- * The configuration of the server, read from its environment once, as it starts. The settings of
- * the API (SITE_ORIGIN, the signing keys, AUTH_SECRET…) are the variables and secrets that
- * `wrangler.jsonc` gives the Worker, under the same names; the others say how the server runs.
+ * The configuration of the server, read from its environment as each process starts, and by the
+ * primary as it reloads. The settings of
+ * the API (SITE_ORIGIN, the signing keys, AUTH_SECRET…) reach it as `c.env` (src/env.ts), under
+ * the same names; the others say how the server runs.
  */
 
 /** A whole number from the environment, within bounds. */
@@ -27,7 +32,7 @@ const Environment = z
     /** The address the processes listen on: the loopback, where only the tunnel reaches. */
     HOST: z.string().min(1).default("127.0.0.1"),
 
-    // The settings of the API, as wrangler.jsonc names them.
+    // The settings of the API, as src/env.ts names them.
     SITE_ORIGIN: z.url(),
     API_ORIGIN: z.url(),
     // No default: `log` would print codes and addresses, and a cap is the deployment's to choose.
@@ -35,8 +40,7 @@ const Environment = z
     EMAIL_DAILY_CAP: z.string().regex(/^\d+$/),
     TURNSTILE_SITE_KEY: z.string().min(1),
     TURNSTILE_SECRET_KEY: z.string().min(1),
-    TOKEN_SIGNING_KEY_EU: z.string().min(1),
-    TOKEN_SIGNING_KEY_US: z.string().min(1),
+    TOKEN_SIGNING_KEY: z.string().min(1),
     AUTH_SECRET: z.string().min(32),
     // The server sends email through the REST API of Email Service (ADR-0022), which these name:
     // the Cloudflare account of the sending domain, and an API token of it allowed to send.
@@ -44,6 +48,17 @@ const Environment = z
     EMAIL_API_TOKEN: z.string().min(1).optional(),
     // The secret the website sends with the visitor's address (src/caller-address.ts).
     SITE_SECRET: z.string().min(32).optional(),
+    // The Operators (ADR-0033), by Owner identifier, separated by commas or spaces: empty, none.
+    OPERATOR_OWNER_IDS: z
+      .string()
+      .regex(/^[\s,]*(?:own_[0-9A-Z]{26}(?:[\s,]+own_[0-9A-Z]{26})*)?[\s,]*$/)
+      .optional(),
+    // The OAuth applications of GitHub and Google sign-in (ADR-0032). A provider whose two
+    // settings are not both set is not offered, and the server starts without it.
+    OAUTH_GITHUB_CLIENT_ID: z.string().min(1).optional(),
+    OAUTH_GITHUB_CLIENT_SECRET: z.string().min(1).optional(),
+    OAUTH_GOOGLE_CLIENT_ID: z.string().min(1).optional(),
+    OAUTH_GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
   })
   .superRefine((environment, context) => {
     // Where email goes out, the server has nothing else to send it through.
@@ -64,21 +79,25 @@ export const deployedSettings: ReadonlyArray<string> = Object.keys(Environment.s
   (name) => name !== "DATABASE_URL",
 );
 
-/** The settings of the API that the server passes on to it, as the Worker's bindings. */
+/** The settings of the API that the server passes on to it, as `c.env` (src/server/bindings.ts). */
 export type ApiSettings = Pick<
-  Cloudflare.Env,
+  Env,
   | "SITE_ORIGIN"
   | "API_ORIGIN"
   | "EMAIL_DELIVERY"
   | "EMAIL_DAILY_CAP"
   | "TURNSTILE_SITE_KEY"
   | "TURNSTILE_SECRET_KEY"
-  | "TOKEN_SIGNING_KEY_EU"
-  | "TOKEN_SIGNING_KEY_US"
+  | "TOKEN_SIGNING_KEY"
   | "AUTH_SECRET"
   | "EMAIL_ACCOUNT_ID"
   | "EMAIL_API_TOKEN"
   | "SITE_SECRET"
+  | "OPERATOR_OWNER_IDS"
+  | "OAUTH_GITHUB_CLIENT_ID"
+  | "OAUTH_GITHUB_CLIENT_SECRET"
+  | "OAUTH_GOOGLE_CLIENT_ID"
+  | "OAUTH_GOOGLE_CLIENT_SECRET"
 >;
 
 export interface ServerConfig {
@@ -124,12 +143,53 @@ export function readConfig(
       EMAIL_DAILY_CAP: data.EMAIL_DAILY_CAP,
       TURNSTILE_SITE_KEY: data.TURNSTILE_SITE_KEY,
       TURNSTILE_SECRET_KEY: data.TURNSTILE_SECRET_KEY,
-      TOKEN_SIGNING_KEY_EU: data.TOKEN_SIGNING_KEY_EU,
-      TOKEN_SIGNING_KEY_US: data.TOKEN_SIGNING_KEY_US,
+      TOKEN_SIGNING_KEY: data.TOKEN_SIGNING_KEY,
       AUTH_SECRET: data.AUTH_SECRET,
       EMAIL_ACCOUNT_ID: data.EMAIL_ACCOUNT_ID,
       EMAIL_API_TOKEN: data.EMAIL_API_TOKEN,
       SITE_SECRET: data.SITE_SECRET,
+      OPERATOR_OWNER_IDS: data.OPERATOR_OWNER_IDS,
+      OAUTH_GITHUB_CLIENT_ID: data.OAUTH_GITHUB_CLIENT_ID,
+      OAUTH_GITHUB_CLIENT_SECRET: data.OAUTH_GITHUB_CLIENT_SECRET,
+      OAUTH_GOOGLE_CLIENT_ID: data.OAUTH_GOOGLE_CLIENT_ID,
+      OAUTH_GOOGLE_CLIENT_SECRET: data.OAUTH_GOOGLE_CLIENT_SECRET,
     },
   };
+}
+
+/**
+ * The environment the configuration is read from: the process's own, and over it the file that
+ * `ENVIRONMENT_FILE` names, where there is one. Every process reads that file as it starts, and a
+ * primary as it reloads, so that a reload applies the settings a deploy wrote there, which
+ * systemd's own environment would not.
+ */
+function environment(): NodeJS.ProcessEnv {
+  const file = process.env.ENVIRONMENT_FILE;
+  if (file === undefined || file === "") {
+    return process.env;
+  }
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    throw new ConfigurationError(["ENVIRONMENT_FILE"]);
+  }
+  return { ...process.env, ...parseEnv(text) };
+}
+
+/** The configuration of this process, or null once its error is logged: what is wrong, by name only. */
+export function loadConfig(): ServerConfig | null {
+  try {
+    return readConfig(environment());
+  } catch (error) {
+    if (error instanceof ConfigurationError) {
+      logServerEvent({
+        event: "configuration_invalid",
+        pid: process.pid,
+        variables: error.variables,
+      });
+      return null;
+    }
+    throw error;
+  }
 }

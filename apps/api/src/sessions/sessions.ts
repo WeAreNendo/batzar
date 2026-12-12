@@ -1,49 +1,39 @@
 import { createMiddleware } from "hono/factory";
 import { sessionEnded, sessionRequired } from "../errors.ts";
 import type { CallerVariables, Caller } from "../identity/authenticate.ts";
-import { regional } from "../regions.ts";
-import type { Located } from "../regions.ts";
 import type { Idempotency } from "../idempotency.ts";
 import type { EndedSession, Keyed, SessionRecord } from "./store.ts";
-import { sessionHeader } from "./policy.ts";
+import { activityGranularity, sessionHeader } from "./policy.ts";
+import type { Env } from "../env.ts";
 
 /** A Session's identifier: `ssn_`, then 26 characters of Crockford's base 32. */
 export const sessionIdPattern = /^ssn_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /**
- * Whose Sessions a caller has: its Agent once claimed, in the Agent's Region; before that, its
- * registration, in the Region of its token. A Claim therefore starts the Agent's Sessions afresh,
- * as it stops the tokens issued before it.
+ * Whose Sessions a caller has: its Agent once claimed; before that, its registration. A Claim
+ * therefore starts the Agent's Sessions afresh, as it stops the tokens issued before it.
  */
-export function sessionIdentity(caller: Caller): Located {
-  return caller.registration.agent ?? { id: caller.registration.id, region: caller.region };
+export function sessionIdentity(caller: Caller): string {
+  return caller.registration.agentId ?? caller.registration.id;
 }
 
-/**
- * The Agent object of `identity`, in the jurisdiction of its Region (ADR-0013): its Inbox and the
- * keys of its `project_create`, until they move to the server. Its Sessions are in `sessionsOf`.
- */
-export function agentObject(env: Cloudflare.Env, identity: Located) {
-  return regional(env, identity).agents.getByName(identity.id);
-}
-
-/** The Sessions of the caller, in the store of its identity's Region. */
-export function sessionsOf(env: Cloudflare.Env, caller: Caller) {
+/** The Sessions of the caller. */
+export function sessionsOf(env: Env, caller: Caller) {
   const identity = sessionIdentity(caller);
-  const store = regional(env, identity).sessions;
+  const store = env.STORES.sessions;
   return {
-    open: (now: number, idempotency?: Idempotency) => store.open(identity.id, now, idempotency),
-    touch: (id: string, now: number, project?: Located) =>
-      store.touch(identity.id, id, now, project),
+    open: (now: number, idempotency?: Idempotency) => store.open(identity, now, idempotency),
+    touch: (id: string, now: number, projectId?: string) =>
+      store.touch(identity, id, now, projectId),
     end: (id: string, now: number, idempotency?: Idempotency) =>
-      store.end(identity.id, id, now, idempotency),
-    ended: (id: string) => store.ended(identity.id, id),
+      store.end(identity, id, now, idempotency),
+    ended: (id: string) => store.ended(identity, id),
   };
 }
 
 /** Opens a Session for the caller; see `SessionStore.open` for what a replay of `idempotency` does. */
 export async function openSession(
-  env: Cloudflare.Env,
+  env: Env,
   caller: Caller,
   now: number,
   idempotency?: Idempotency,
@@ -58,7 +48,7 @@ export async function openSession(
  * those that already know.
  */
 export async function endSession(
-  env: Cloudflare.Env,
+  env: Env,
   caller: Caller,
   id: string,
   now: number,
@@ -69,32 +59,34 @@ export async function endSession(
     return ended;
   }
   await Promise.all(
-    ended.projects.map((project) =>
-      regional(env, project).projects.of(project.id).endSession(ended.id, ended.endedAt),
+    ended.projects.map((projectId) =>
+      env.STORES.projects.of(projectId).endSession(ended.id, ended.endedAt),
     ),
   );
   return ended;
 }
 
 /**
- * Records that the caller's Session acted in `project`: its store remembers the Project,
+ * Records that the caller's Session acted in `projectId`: its store remembers the Project,
  * to tell it when the Session ends, then the Project lists the Session as active. In that order,
  * and only while the Session is open, so that a Session ended meanwhile is never listed: either
  * the store already knew the Project and the end told it, or the Session is no longer open there.
+ * It writes every time: call it only when `projectForAgent` with the Session says the call is not
+ * `recorded`, or for a Project just made, so that most calls write nothing (#244, #248).
  */
 export async function recordInProject(
-  env: Cloudflare.Env,
+  env: Env,
   caller: Caller,
   session: SessionRecord,
   agent: { id: string; handle: string },
-  project: Located,
+  projectId: string,
   now: number,
 ): Promise<void> {
-  const open = await sessionsOf(env, caller).touch(session.id, now, project);
+  const open = await sessionsOf(env, caller).touch(session.id, now, projectId);
   if (open === undefined) {
     return;
   }
-  await regional(env, project).projects.of(project.id).recordSession(session, agent, now);
+  await env.STORES.projects.of(projectId).recordSession(session, agent, now);
 }
 
 export type SessionVariables = CallerVariables & { session: SessionRecord };
@@ -105,16 +97,23 @@ export type SessionVariables = CallerVariables & { session: SessionRecord };
  * `authenticate`, so that a call without a valid token is refused for that first.
  */
 export const withSession = createMiddleware<{
-  Bindings: Cloudflare.Env;
+  Bindings: Env;
   Variables: SessionVariables;
 }>(async (c, next) => {
   const id = c.req.header(sessionHeader)?.trim();
   if (id === undefined || id === "") {
     return c.json(sessionRequired(), 400);
   }
-  const session = sessionIdPattern.test(id)
-    ? await sessionsOf(c.env, c.get("caller")).touch(id, Date.now())
-    : undefined;
+  const now = Date.now();
+  // Authentication read the Session in the statement that read the token (#248): one it found ended
+  // needs no other read, and one whose activity was recorded within the minute needs no write.
+  const named = c.get("namedSession");
+  const read = named?.id === id ? named.open : "unread";
+  const session = !sessionIdPattern.test(id)
+    ? undefined
+    : read === "unread" || (read !== undefined && now - read.lastActivityAt >= activityGranularity)
+      ? await sessionsOf(c.env, c.get("caller")).touch(id, now)
+      : read;
   if (session === undefined) {
     return c.json(sessionEnded(), 410);
   }

@@ -1,5 +1,6 @@
 import { STATUS_CODES, createServer } from "node:http";
-import type { IncomingMessage } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Server } from "node:net";
 import type { Duplex } from "node:stream";
 import { getRequestListener } from "@hono/node-server";
 import { Pool } from "pg";
@@ -10,7 +11,9 @@ import type { AcceptedSocket } from "../local-socket.ts";
 import { createApi } from "../app.ts";
 import { websocketRequired } from "../errors.ts";
 import { purgeExpiredRegistrations } from "../identity/purge.ts";
+import { sendInboxEmails } from "../inbox/email.ts";
 import { purgeExpiredSignIns } from "../owners/purge.ts";
+import { purgeWaitlist, sendAdmissionEmails } from "../owners/waitlist.ts";
 import { logServerEvent } from "../request-log.ts";
 import { serverBindings } from "./bindings.ts";
 import { runDueJobs } from "./jobs.ts";
@@ -24,8 +27,8 @@ export interface RunningServer {
   /** The port it listens on, which the configuration chose, or the system when it asked for 0. */
   readonly port: number;
   /**
-   * Deletes what has expired, as the cron trigger of the Worker does every 15 minutes: the
-   * registrations, sign-in codes, sessions and counts past their time.
+   * Deletes what has expired, every `purgeIntervalMs`: the registrations, sign-in codes, sessions
+   * and counts past their time.
    */
   purge(): Promise<void>;
   /**
@@ -36,7 +39,10 @@ export interface RunningServer {
   runJobs(): Promise<void>;
   /**
    * Stops it: it takes no new connection, finishes the requests under way and what they left to
-   * do after answering, then closes its connections to PostgreSQL.
+   * do after answering, then closes its connections to PostgreSQL. A connection it holds is never
+   * closed under a request a caller may be sending: it answers the requests that still arrive,
+   * each with `Connection: close`, and a connection left idle closes as any does, once the time
+   * that the server announced for it in `Keep-Alive` has passed, or sooner if its caller closes it.
    */
   stop(): Promise<void>;
 }
@@ -44,7 +50,7 @@ export interface RunningServer {
 /** The bytes read past the head of an upgrade request, as Node.js gives them. */
 type UpgradeHead = Parameters<WebSocketServer["handleUpgrade"]>[2];
 
-/** What a request may leave the server to do after its answer, as the Workers runtime allows. */
+/** What a request may leave the server to do after its answer, as Hono's `executionCtx` names it. */
 class AfterAnswers {
   readonly props = {};
   readonly #pending = new Set<Promise<unknown>>();
@@ -64,7 +70,7 @@ class AfterAnswers {
   }
 }
 
-/** How often each process deletes what has expired, as often as the Worker's cron trigger. */
+/** How often each process deletes what has expired. */
 export const purgeIntervalMs = 15 * 60 * 1000;
 
 /**
@@ -120,7 +126,7 @@ export async function startServer(
     async (request) => {
       const response = await api.fetch(request, env, after);
       // A wait asked without `Connection: upgrade` reaches the request listener, not `upgrade`:
-      // its end is closed, and the client told to open a WebSocket, as on Workers.
+      // its end is closed, and the client told to open a WebSocket.
       if (response.headers.has(localSocketHeader)) {
         socketOf(response)?.close(1002, "websocket_required");
         return Response.json(websocketRequired(), { status: 426 });
@@ -129,8 +135,18 @@ export async function startServer(
     },
     { overrideGlobalObjects: false },
   );
+  /** Whether it stops, from when it no longer takes connections. */
+  let stopping = false;
+  /** The answers under way, which close their connection if it stops before they are sent. */
+  const answering = new Set<ServerResponse>();
   const server = createServer((incoming, outgoing) => {
     incoming.url = addressOf(incoming);
+    if (stopping) {
+      outgoing.setHeader("connection", "close");
+    } else {
+      answering.add(outgoing);
+      outgoing.once("close", () => answering.delete(outgoing));
+    }
     void listener(incoming, outgoing);
   });
   // The upgrade of a wait to a WebSocket (ADR-0009): the API answers it as any request, and an
@@ -186,7 +202,11 @@ export async function startServer(
 
   const purge = async () => {
     const now = Date.now();
-    await Promise.all([purgeExpiredRegistrations(env, now), purgeExpiredSignIns(env, now)]);
+    await Promise.all([
+      purgeExpiredRegistrations(env, now),
+      purgeExpiredSignIns(env, now),
+      purgeWaitlist(env, now),
+    ]);
   };
   const purges =
     config.purgeEveryMs === undefined
@@ -200,8 +220,7 @@ export async function startServer(
         }, config.purgeEveryMs).unref();
 
   const jobs = projectJobs();
-  const runJobs = async () => {
-    const now = Date.now();
+  const runProjectJobs = async (now: number) => {
     // The waits keep their Sessions alive whether the jobs fail or not, and the reverse.
     const [kept, ran] = await Promise.allSettled([
       waits.keepAlive(now),
@@ -213,23 +232,69 @@ export async function startServer(
       }
     }
   };
-  // One run at a time in a process: a run that lasts longer than the interval skips the next.
-  let running: Promise<void> | undefined;
+  /**
+   * Sends the emails that are due: the Inbox emails (#103) and those of the Admissions whose email
+   * waited for the budget (#280), each whether the other failed or not, each failure logged apart.
+   * It throws the first failure, once both have run.
+   */
+  const sendDueEmails = async (now: number) => {
+    const [inbox, admissions] = await Promise.allSettled([
+      sendInboxEmails(env, now),
+      sendAdmissionEmails(env, now),
+    ]);
+    if (inbox.status === "rejected") {
+      logServerEvent({ event: "inbox_emails_failed", pid: process.pid });
+    }
+    if (admissions.status === "rejected") {
+      logServerEvent({ event: "admission_emails_failed", pid: process.pid });
+    }
+    for (const settled of [inbox, admissions]) {
+      if (settled.status === "rejected") {
+        throw settled.reason;
+      }
+    }
+  };
+  /**
+   * Runs the jobs, then sends the emails that are due, which the jobs may have made due, whether
+   * they failed or not: what the tests run when the clock moves.
+   */
+  const runJobs = async () => {
+    const now = Date.now();
+    const [ran] = await Promise.allSettled([runProjectJobs(now)]);
+    await sendDueEmails(now);
+    if (ran.status === "rejected") {
+      throw ran.reason;
+    }
+  };
+  // One run of each at a time in a process: a run that lasts longer than the interval skips the
+  // next. The Inbox emails run apart, so that a slow Email Service never holds up the Leases.
+  // A run that fails is logged with `failed`, unless it logs its own failures (`undefined`).
+  const runner = (run: () => Promise<void>, failed: "jobs_failed" | undefined) => {
+    let running: Promise<void> | undefined;
+    return () => {
+      if (running !== undefined) {
+        return;
+      }
+      running = run()
+        .catch(() => {
+          if (failed !== undefined) {
+            logServerEvent({ event: failed, pid: process.pid });
+          }
+        })
+        .finally(() => {
+          running = undefined;
+        });
+      after.waitUntil(running);
+    };
+  };
+  const projectRun = runner(() => runProjectJobs(Date.now()), "jobs_failed");
+  const emailRun = runner(() => sendDueEmails(Date.now()), undefined);
   const jobRuns =
     config.jobsEveryMs === undefined
       ? undefined
       : setInterval(() => {
-          if (running !== undefined) {
-            return;
-          }
-          running = runJobs()
-            .catch(() => {
-              logServerEvent({ event: "jobs_failed", pid: process.pid });
-            })
-            .finally(() => {
-              running = undefined;
-            });
-          after.waitUntil(running);
+          projectRun();
+          emailRun();
         }, config.jobsEveryMs).unref();
 
   let stopped: Promise<void> | undefined;
@@ -242,18 +307,50 @@ export async function startServer(
         logServerEvent({ event: "server_stopping", pid: process.pid });
         clearInterval(purges);
         clearInterval(jobRuns);
+        stopping = true;
+        for (const outgoing of answering) {
+          if (!outgoing.headersSent) {
+            outgoing.setHeader("connection", "close");
+          }
+        }
+        // Only the listening socket closes here, not the connections it took, as Node's own
+        // `server.close()` would close those that carry no request yet (issue #236): one just
+        // taken whose request has not arrived, or one kept alive on which a caller is sending its
+        // next. Each was then reset under a request sent to the API, during every reload.
         const closed = new Promise<void>((resolve) => {
-          server.close(() => {
+          Server.prototype.close.call(server, () => {
             resolve();
           });
         });
-        // Connections kept alive but idle would hold `close` open: they carry no request. The
-        // waits close too: each client opens its wait again on another process.
-        server.closeIdleConnections();
-        // An upgrade under way is refused from here; a wait it opened is closed as it opens.
+        // A connection opened that sends nothing would hold it to Node's `headersTimeout`, a
+        // minute. Those still idle close once Node has closed every connection kept alive, each
+        // when its own time ran out after its last answer: counted from the answers under way, so
+        // that none is closed under a request its caller was told it could still send.
+        const answered = Promise.all(
+          [...answering].map(
+            (outgoing) =>
+              new Promise<void>((resolve) => {
+                outgoing.once("close", () => resolve());
+              }),
+          ),
+        );
+        let lapse: NodeJS.Timeout | undefined;
+        void answered.then(() => {
+          lapse = setTimeout(
+            () => server.closeIdleConnections(),
+            server.keepAliveTimeout + server.keepAliveTimeoutBuffer,
+          );
+        });
+        // An upgrade under way is refused from here; a wait it opened is closed as it opens. The
+        // waits close: each client opens its wait again on another process.
         sockets.close();
         await waits.stop();
         await closed;
+        await answered;
+        clearTimeout(lapse);
+        // `close` of the HTTP server, past the end of its connections, now stops only the timer
+        // that Node checks them with, which the listening socket's own close leaves running.
+        server.close(() => undefined);
         await after.drain();
         await pool.end();
         logServerEvent({ event: "server_stopped", pid: process.pid });
@@ -266,7 +363,7 @@ export async function startServer(
 /**
  * The address a request was sent to. Behind Cloudflare Tunnel, the only way to the server, a
  * request arrives over HTTP with the address the caller used in `Host` and its scheme in
- * `X-Forwarded-Proto`: the API sees the address the caller used, as it did on Workers.
+ * `X-Forwarded-Proto`: the API sees the address the caller used.
  */
 function addressOf(incoming: IncomingMessage): string | undefined {
   if (incoming.headers["x-forwarded-proto"] === "https" && incoming.url?.startsWith("/")) {

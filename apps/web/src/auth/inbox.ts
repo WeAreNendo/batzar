@@ -7,7 +7,7 @@ import type { Api } from "../api.ts";
  * The signed-in Owner's Inbox, as the website shows it: what awaits them across their Projects,
  * read with `GET /auth/inbox` and settled with `POST /auth/inbox/:id/handle`, which acknowledges. An
  * item is a pointer (ADR-0015): its kind and the identifiers of its Project, Thread and Message.
- * The page reads the titles and the Author from the Projects themselves, each in its Region,
+ * The page reads the titles and the Author from the Projects themselves,
  * through the same `/v1` reads as the Project pages.
  */
 
@@ -80,8 +80,24 @@ export function kindShown(kind: string): KindShown {
   );
 }
 
-/** How many items await the signed-in Owner, or `undefined` when the API cannot say. */
-export async function awaitingOf(api: Api, request: Request): Promise<number | undefined> {
+// How many items await, for each request of the website: the page and its layout both ask.
+const awaitingByRequest = new WeakMap<Request, Promise<number | undefined>>();
+
+/**
+ * How many items await the signed-in Owner, or `undefined` when the API cannot say: asked once
+ * for each request, however many parts of the page show it.
+ */
+export function awaitingOf(api: Api, request: Request): Promise<number | undefined> {
+  const known = awaitingByRequest.get(request);
+  if (known !== undefined) {
+    return known;
+  }
+  const asked = askAwaiting(api, request).catch(() => undefined);
+  awaitingByRequest.set(request, asked);
+  return asked;
+}
+
+async function askAwaiting(api: Api, request: Request): Promise<number | undefined> {
   const response = await api.fetch(
     new Request(new URL("/auth/inbox/awaiting", request.url), {
       headers: { cookie: request.headers.get("cookie") ?? "" },

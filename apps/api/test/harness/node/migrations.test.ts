@@ -106,7 +106,7 @@ async function columnsOf(...types: ReadonlyArray<string>): Promise<ReadonlyArray
 }
 
 describe("the tables", () => {
-  test("keep every time as a timestamptz, which D1 kept as an integer or as text", async () => {
+  test("keep every time as a timestamptz", async () => {
     const { rows } = await pool.query<{ name: string; type: string }>(
       `SELECT table_name || '.' || column_name AS name, data_type AS type
        FROM information_schema.columns
@@ -119,6 +119,7 @@ describe("the tables", () => {
   test("keep their flags as booleans, and integers for counts, ranks, limits and row numbers only", async () => {
     expect(await columnsOf("boolean")).toEqual([
       "holder_items.delivered",
+      "inbox_emails.enabled",
       "messages.ack_required",
       "oauth_clients.backchannel_logout_session_required",
       "oauth_clients.disabled",
@@ -130,6 +131,7 @@ describe("the tables", () => {
       "oauth_resources.dpop_bound_access_tokens_required",
       "owners.email_verified",
       "passkeys.backed_up",
+      "waitlist_entries.verified",
     ]);
     // A time or a flag kept as a number would appear here.
     expect(await columnsOf("smallint", "integer", "bigint")).toEqual([
@@ -137,6 +139,7 @@ describe("the tables", () => {
       "claim_attempts.wrong_codes",
       "counters.value",
       "email_budget.sent",
+      "inbox_emails.delay_minutes",
       "jobs.attempts",
       "jobs.id",
       "leases.taken_position",
@@ -148,6 +151,7 @@ describe("the tables", () => {
       "project_maintainers.rank",
       "project_records.last_position",
       "project_records.lease_timeout_minutes",
+      "project_records.maintainers_position",
       "project_records.writes_per_agent",
       "project_records.writes_per_owner",
       "tasks.position",
@@ -159,6 +163,29 @@ describe("the tables", () => {
       "workspaces.writes_per_agent",
       "workspaces.writes_per_owner",
       "writes.id",
+    ]);
+  });
+
+  test("keep an Inbox item as pointers only: identifiers, a kind and times, never content (ADR-0001)", async () => {
+    const { rows } = await pool.query<{ name: string }>(
+      `SELECT column_name AS name FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'inbox_items' ORDER BY column_name`,
+    );
+    // A new column here must hold no content of a Message, a Thread or a Project.
+    expect(rows.map((row) => row.name)).toEqual([
+      "created_at",
+      "handled_at",
+      "id",
+      "key",
+      "kind",
+      "meant_for_id",
+      "message_id",
+      "moved_at",
+      "project_id",
+      "recipient_id",
+      "sender_id",
+      "session_id",
+      "thread_id",
     ]);
   });
 });

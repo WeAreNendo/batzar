@@ -1,18 +1,18 @@
 import { createMiddleware } from "hono/factory";
 import { agentRevoked, invalidToken, unauthenticated } from "../errors.ts";
-import { regional } from "../regions.ts";
-import type { Region } from "../regions.ts";
-import { agentOf, recordActivity } from "./agents.ts";
+import { recordActivity, standingOf } from "./agents.ts";
 import type { Agent } from "./agents.ts";
 import { addresses, originOf } from "./issuers.ts";
-import { registrationForToken } from "./registrations.ts";
+import { namesItsAgent } from "./registrations.ts";
 import type { Registration } from "./registrations.ts";
 import { tokenScope } from "./scope.ts";
 import { verifyAccessToken } from "./tokens.ts";
+import type { Env } from "../env.ts";
+import { sessionHeader } from "../sessions/policy.ts";
+import type { SessionRecord } from "../sessions/store.ts";
 
 /** Who is calling an authenticated operation. */
 export interface Caller {
-  readonly region: Region;
   readonly registration: Registration;
   /** The claimed Agent, as stored now; `undefined` while the registration is unclaimed. */
   readonly agent: Agent | undefined;
@@ -20,28 +20,43 @@ export interface Caller {
   readonly scope: ReadonlyArray<string>;
 }
 
-export type CallerVariables = { caller: Caller };
+/**
+ * The Session that a call names in its `Batzar-Session` header, as authentication read it in the
+ * same statement as the token's registration and its Agent (#248): `open` is `undefined` when it
+ * has ended or is not the caller's. `withSession` takes it from there.
+ */
+export interface NamedSession {
+  readonly id: string;
+  readonly open: SessionRecord | undefined;
+}
+
+export type CallerVariables = { caller: Caller; namedSession?: NamedSession };
 
 /**
- * Requests that another door of the API already authenticated, with their caller: the MCP
- * endpoint sends each tool's operations to the API in memory (ADR-0011). A request object made in
- * the Worker cannot come from the network, so nothing outside can claim a caller this way.
+ * Requests that another door of the API already authenticated, with their caller and, when the
+ * door read it with the token, the Session they name: the MCP endpoint sends each tool's
+ * operations to the API in memory (ADR-0011). A request object made in the process cannot come
+ * from the network, so nothing outside can claim a caller this way.
  */
-const vouched = new WeakMap<Request, Caller>();
+const vouched = new WeakMap<Request, { caller: Caller; namedSession: NamedSession | undefined }>();
 
-/** Lets `request`, made in the Worker, call the API as `caller`, whom its door authenticated. */
-export function vouch(request: Request, caller: Caller): Request {
-  vouched.set(request, caller);
+/**
+ * Lets `request`, made in the process, call the API as `caller`, whom its door authenticated.
+ * `namedSession` is the Session the request names, as the door read it in the statement that read
+ * the token (#268): `withSession` takes it from there, as it does for a call over HTTP.
+ */
+export function vouch(request: Request, caller: Caller, namedSession?: NamedSession): Request {
+  vouched.set(request, { caller, namedSession });
   return request;
 }
 
-/** Whether `request` was made in the Worker for a caller that another door authenticated. */
+/** Whether `request` was made in the process for a caller that another door authenticated. */
 export function isVouched(request: Request): boolean {
   return vouched.has(request);
 }
 
 /**
- * Lets a request through only with a valid access token of either Region, and tells the
+ * Lets a request through only with a valid access token, and tells the
  * operation who calls. Without one, it answers 401 with the `WWW-Authenticate` header that
  * starts auth.md's discovery: it names the protected resource metadata, which leads to the
  * authorization servers and their `agent_auth` block.
@@ -52,12 +67,15 @@ export function isVouched(request: Request): boolean {
  * not the one the token was issued with. The call is recorded as the Agent's last activity.
  */
 export const authenticate = createMiddleware<{
-  Bindings: Cloudflare.Env;
+  Bindings: Env;
   Variables: CallerVariables;
 }>(async (c, next) => {
   const known = vouched.get(c.req.raw);
   if (known !== undefined) {
-    c.set("caller", known);
+    c.set("caller", known.caller);
+    if (known.namedSession !== undefined) {
+      c.set("namedSession", known.namedSession);
+    }
     await next();
     return;
   }
@@ -71,10 +89,21 @@ export const authenticate = createMiddleware<{
   }
   const now = Date.now();
   const token = await verifyAccessToken(c.env, origin, bearer);
-  const registration =
+  // The registration, its Agent and the Session the call names: one statement (#248).
+  const sessionId = c.req.header(sessionHeader)?.trim();
+  const read =
     token === undefined
       ? undefined
-      : await registrationForToken(regional(c.env, token.region), token, now);
+      : await c.env.STORES.accounts.registrations.authenticating(
+          token.registrationId,
+          token.jti,
+          now,
+          sessionId === "" ? undefined : sessionId,
+        );
+  const registration =
+    read !== undefined && token !== undefined && namesItsAgent(read.registration, token.agentId)
+      ? read.registration
+      : undefined;
   const refuse = () => {
     c.header(
       "WWW-Authenticate",
@@ -85,12 +114,15 @@ export const authenticate = createMiddleware<{
   if (token === undefined || registration === undefined) {
     return refuse();
   }
-  if (registration.agent === undefined) {
-    c.set("caller", { region: token.region, registration, agent: undefined, scope: token.scope });
+  if (sessionId !== undefined && sessionId !== "") {
+    c.set("namedSession", { id: sessionId, open: read?.session });
+  }
+  if (registration.agentId === undefined) {
+    c.set("caller", { registration, agent: undefined, scope: token.scope });
     await next();
     return;
   }
-  const standing = await agentOf(c.env, { ...registration, agent: registration.agent });
+  const standing = standingOf(registration, read?.agent);
   if (standing.state === "revoked") {
     c.header(
       "WWW-Authenticate",
@@ -102,9 +134,8 @@ export const authenticate = createMiddleware<{
     return refuse();
   }
   const { agent } = standing;
-  await recordActivity(regional(c.env, registration.agent), agent, now);
+  await recordActivity(c.env.STORES, agent, now);
   c.set("caller", {
-    region: token.region,
     registration,
     agent,
     scope: tokenScope(agent.scope),

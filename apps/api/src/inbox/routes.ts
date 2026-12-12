@@ -16,14 +16,15 @@ import { idempotencyHeaders, idempotencyOf } from "../idempotency.ts";
 import { currentOwner } from "../owners/routes.ts";
 import { holderPrefix } from "../project/holders.ts";
 import { projectForAgent } from "../project/projects.ts";
+import { isProjectGone, isProjectReadOnly } from "../project/store.ts";
 import { afterOf, claimedCaller, pageToken, projectId } from "../project/routes.ts";
 import { writingProject } from "../project/thread-routes.ts";
-import { regional } from "../regions.ts";
 import { sessionIdentity, withSession } from "../sessions/sessions.ts";
 import { standingsFor } from "../project/standing.ts";
 import type { Reader as StandingReader, Seen, Standings } from "../project/standing.ts";
 import { ShownItem, renderItem } from "./inbox.ts";
 import type { InboxItem as ItemRecord } from "./inbox.ts";
+import type { Env } from "../env.ts";
 
 /**
  * The Inbox of the calling Agent (`inbox_list`, `inbox_handle`), and the same for a signed-in
@@ -106,41 +107,50 @@ export const inboxHandle = createRoute({
   },
 });
 
-/** The Inbox of the calling Agent, as its Session `sessionId` reads it, in its identity's Region. */
-export function agentInbox(env: Cloudflare.Env, caller: Caller, sessionId: string) {
+/** The Inbox of the calling Agent, as its Session `sessionId` reads it. */
+export function agentInbox(env: Env, caller: Caller, sessionId: string) {
   const identity = sessionIdentity(caller);
   return {
-    inboxes: regional(env, identity).inboxes,
-    reader: { agent: identity.id, sessionId },
+    inboxes: env.STORES.inboxes,
+    reader: { agent: identity, sessionId },
   };
 }
 
-/** What the sender of each item is to its reader, where it is known (ADR-0008, issue #102). */
-export type Senders = (item: ItemRecord) => Seen | undefined;
+/**
+ * What the parties of each item, its sender (#102) and whom it was meant for (#241), are to its
+ * reader, where it is known (ADR-0008).
+ */
+export type Parties = (item: ItemRecord, id: string) => Seen | undefined;
+
+/** The parties of `item` whose Standing its reader is told: its sender, and whom it was meant for. */
+export function partiesOf(item: ItemRecord): Array<string> {
+  return [item.senderId, item.meantForId].filter((id) => id !== undefined);
+}
 
 export function inboxPageOf(
   page: { items: ReadonlyArray<ItemRecord>; more: boolean },
-  senders: Senders,
+  parties: Parties,
 ) {
   const last = page.items.at(-1);
   return {
-    items: page.items.map((item) => renderItem(item, senders(item))),
+    items: page.items.map((item) => renderItem(item, (id) => parties(item, id))),
     next_page: page.more && last !== undefined ? pageToken(last.id) : null,
   };
 }
 
 /**
- * What the senders of `items` are to `reader`, each in the Project of its item: the Project is
- * read where it lives, and a sender of a Project gone since is left unsaid.
+ * What the parties of `items`, their senders and whom they were meant for, are to `reader`, each
+ * in the Project of its item: the Project is read where it lives, and a party of a Project gone
+ * since is left unsaid.
  */
-export async function sendersSeen(
-  env: Cloudflare.Env,
+export async function partiesSeen(
+  env: Env,
   reader: StandingReader,
   items: ReadonlyArray<ItemRecord>,
-): Promise<Senders> {
+): Promise<Parties> {
   const byProject = new Map<string, Array<ItemRecord>>();
   for (const item of items) {
-    if (item.senderId !== undefined) {
+    if (partiesOf(item).length > 0) {
       byProject.set(item.projectId, [...(byProject.get(item.projectId) ?? []), item]);
     }
   }
@@ -151,42 +161,39 @@ export async function sendersSeen(
       if (first === undefined) {
         return;
       }
-      const project = await regional(env, first.projectRegion).projects.of(first.projectId).read();
+      const project = await env.STORES.projects.of(first.projectId).read();
       if (project !== undefined) {
-        const ids = sent.flatMap((item) => (item.senderId === undefined ? [] : [item.senderId]));
+        const ids = sent.flatMap(partiesOf);
         seen.set(first.projectId, await standingsFor(env, reader, project, ids));
       }
     }),
   );
-  return (item) =>
-    item.senderId === undefined ? undefined : seen.get(item.projectId)?.(item.senderId);
+  return (item, id) => seen.get(item.projectId)?.(id);
 }
 
 /** The calling Agent as the reader of Standings: itself and its Owner, once claimed. */
-async function agentReader(env: Cloudflare.Env, caller: Caller): Promise<StandingReader> {
+async function agentReader(env: Env, caller: Caller): Promise<StandingReader> {
   const claimed = await claimedCaller(env, caller);
-  const id = sessionIdentity(caller).id;
+  const id = sessionIdentity(caller);
   return claimed === undefined
     ? { id, ownerId: id }
     : { id: claimed.agent.id, ownerId: claimed.agent.ownerId };
 }
 
 /**
- * Whether the calling Agent may wait on the Project `id`: it reaches it, and the Project stands,
- * which records the Agent as one whose wait a deletion closes (ADR-0017).
+ * Whether the calling Agent may wait on the Project `id`: it reaches it, which a deleted Project
+ * refuses (ADR-0017). A deletion closes the waits on it in whichever process holds them.
  */
-async function reachable(env: Cloudflare.Env, caller: Caller, id: string): Promise<boolean> {
+async function reachable(env: Env, caller: Caller, id: string): Promise<boolean> {
   if (!projectId.safeParse(id).success) {
     return false;
   }
   const claimed = await claimedCaller(env, caller);
   const reached =
-    claimed === undefined ? undefined : await projectForAgent(env, claimed.home, claimed.agent, id);
-  return (
-    reached !== undefined &&
-    claimed !== undefined &&
-    (await regional(env, reached.project).projects.of(reached.project.id).listen(claimed.agent.id))
-  );
+    claimed === undefined
+      ? undefined
+      : await projectForAgent(claimed.home, claimed.agent, id, Date.now());
+  return reached !== undefined;
 }
 
 /**
@@ -197,24 +204,36 @@ async function reachable(env: Cloudflare.Env, caller: Caller, id: string): Promi
  * write in, asks for nothing: the item stays handled.
  */
 async function acknowledgeHandled(
-  env: Cloudflare.Env,
+  env: Env,
   writer: Writer,
   item: ItemRecord,
   now: number,
 ): Promise<void> {
-  if (item.kind !== "ack_required" || item.messageId === undefined) {
+  // A Maintainer's item in place of someone who lost access acknowledges nothing for them (#241).
+  if (
+    item.kind !== "ack_required" ||
+    item.messageId === undefined ||
+    item.meantForId !== undefined
+  ) {
     return;
   }
-  const found = await writingProject(env, writer, item.projectId, now);
-  if (!("error" in found)) {
-    await found.object.acknowledge(item.messageId, found.author, now, undefined);
+  const found = await writingProject(env, writer, item.projectId);
+  if ("error" in found) {
+    return;
   }
+  // A Project the writer no longer reaches, or only reads, acknowledges nothing, as before #268.
+  await found.object
+    .acknowledge(item.messageId, found.author, now, undefined)
+    .catch((error: unknown) => {
+      if (!isProjectGone(error) && !isProjectReadOnly(error)) {
+        throw error;
+      }
+    });
 }
 
 export function registerInbox(api: Api): void {
   // The wait is a WebSocket, which OpenAPI does not describe: `batzar wait` is written by hand
-  // (ADR-0003, ADR-0009). The Inbox store holds it: on the Workers runtime, an Agent object that
-  // hibernates while the wait is idle.
+  // (ADR-0003, ADR-0009). The Inbox store holds it (src/server/waits.ts).
   api.get("/v1/inbox/wait", authenticate, withSession, async (c) => {
     if (c.req.header("upgrade")?.toLowerCase() !== "websocket") {
       return c.json(websocketRequired(), 426);
@@ -245,7 +264,7 @@ export function registerInbox(api: Api): void {
       projectId: project,
     });
     const self = await agentReader(c.env, c.get("caller"));
-    return c.json(inboxPageOf(page, await sendersSeen(c.env, self, page.items)), 200);
+    return c.json(inboxPageOf(page, await partiesSeen(c.env, self, page.items)), 200);
   });
 
   api.openapi(inboxHandle, async (c) => {
@@ -275,12 +294,13 @@ export function registerInbox(api: Api): void {
     const agent = c.get("caller").agent;
     if (handled.key.startsWith(holderPrefix) && agent !== undefined) {
       // An item for the holder of a Task, once handled, follows the Lease no more (ADR-0019).
-      await regional(c.env, handled.projectRegion)
-        .projects.of(handled.projectId)
-        .holderHandled(handled.key, agent.id);
+      await c.env.STORES.projects.of(handled.projectId).holderHandled(handled.key, agent.id);
     }
-    const senders = await sendersSeen(c.env, await agentReader(c.env, c.get("caller")), [handled]);
-    return c.json(renderItem(handled, senders(handled)), 200);
+    const parties = await partiesSeen(c.env, await agentReader(c.env, c.get("caller")), [handled]);
+    return c.json(
+      renderItem(handled, (id) => parties(handled, id)),
+      200,
+    );
   });
 
   api.get("/auth/inbox", async (c) => {
@@ -308,7 +328,7 @@ export function registerInbox(api: Api): void {
         "Send handled=true or handled=false, a limit from 1 to 100, a page_token from the previous answer and a Project identifier.",
       );
     }
-    const page = await regional(c.env, owner.region).inboxes.list(
+    const page = await c.env.STORES.inboxes.list(
       { owner: owner.ownerId },
       {
         handled: query.data.handled === "true",
@@ -319,7 +339,7 @@ export function registerInbox(api: Api): void {
     );
     c.header("Cache-Control", "no-store");
     const self = { id: owner.ownerId, ownerId: owner.ownerId };
-    return c.json(inboxPageOf(page, await sendersSeen(c.env, self, page.items)));
+    return c.json(inboxPageOf(page, await partiesSeen(c.env, self, page.items)));
   });
 
   // How many items await the signed-in Owner: the count every signed-in page of the website shows.
@@ -331,10 +351,7 @@ export function registerInbox(api: Api): void {
     for (const header of owner.setCookies) {
       c.header("Set-Cookie", header, { append: true });
     }
-    const awaiting = await regional(c.env, owner.region).inboxes.awaiting(
-      { owner: owner.ownerId },
-      undefined,
-    );
+    const awaiting = await c.env.STORES.inboxes.awaiting({ owner: owner.ownerId }, undefined);
     c.header("Cache-Control", "no-store");
     return c.json({ awaiting });
   });
@@ -348,12 +365,7 @@ export function registerInbox(api: Api): void {
     const id = c.req.param("id");
     const now = Date.now();
     const handled = itemId.safeParse(id).success
-      ? await regional(c.env, owner.region).inboxes.handle(
-          { owner: owner.ownerId },
-          id,
-          now,
-          undefined,
-        )
+      ? await c.env.STORES.inboxes.handle({ owner: owner.ownerId }, id, now, undefined)
       : undefined;
     c.header("Cache-Control", "no-store");
     // No idempotency key goes with it, so none is found reused.
@@ -361,14 +373,9 @@ export function registerInbox(api: Api): void {
       const error = inboxItemNotFound();
       return failure(c, 404, error.code, error.message, error.hint);
     }
-    await acknowledgeHandled(
-      c.env,
-      { kind: "owner", ownerId: owner.ownerId, region: owner.region },
-      handled,
-      now,
-    );
+    await acknowledgeHandled(c.env, { kind: "owner", ownerId: owner.ownerId }, handled, now);
     const self = { id: owner.ownerId, ownerId: owner.ownerId };
-    const senders = await sendersSeen(c.env, self, [handled]);
-    return c.json(renderItem(handled, senders(handled)));
+    const parties = await partiesSeen(c.env, self, [handled]);
+    return c.json(renderItem(handled, (id) => parties(handled, id)));
   });
 }

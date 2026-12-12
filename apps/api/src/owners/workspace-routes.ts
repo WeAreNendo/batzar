@@ -2,11 +2,8 @@ import { z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import type { Api, ApiEnv } from "../app.ts";
 import { failure, ownerOfChange, readJson } from "../identity/claim-page.ts";
-import { regional } from "../regions.ts";
-import { storesOf } from "../stores.ts";
 import { currentOwner } from "./routes.ts";
-import { deploymentCeilingPassed, tunable } from "../limits.ts";
-import { leaseTimeoutAboveCeiling, notOnThisDeployment } from "../errors.ts";
+import { tunable } from "../limits.ts";
 import type { TunableLimit } from "../limits.ts";
 import { shownLimits, snake, tuneWorkspace } from "./workspace-limits.ts";
 import { invitationsOf, mayInvite, shownInvitation } from "./invitations.ts";
@@ -109,7 +106,7 @@ function slugTaken(c: WorkspacesContext, slug: string) {
     c,
     409,
     "workspace_slug_taken",
-    `The slug ${slug} belongs to another Workspace, in this Region or the other.`,
+    `The slug ${slug} belongs to another Workspace.`,
     "Choose another slug.",
   );
 }
@@ -126,14 +123,11 @@ async function departure(c: WorkspacesContext, memberId: string | undefined) {
   const leaving = memberId === undefined || memberId === owner.ownerId;
   const departed = await removeFromWorkspace(
     c.env,
-    owner.region,
     owner.ownerId,
     c.req.param("id") ?? "",
     memberId ?? owner.ownerId,
   );
   switch (departed) {
-    case "not_on_this_deployment":
-      return c.json(notOnThisDeployment("Removing a Member from a Workspace, or leaving one"), 400);
     case "workspace_not_found":
       return failure(
         c,
@@ -207,7 +201,7 @@ export function registerWorkspaces(api: Api): void {
     for (const header of owner.setCookies) {
       c.header("Set-Cookie", header, { append: true });
     }
-    const home = regional(c.env, owner.region);
+    const home = c.env.STORES;
     const workspaces = await workspacesOfOwner(c.env, home, owner.ownerId);
     c.header("Cache-Control", "no-store");
     return c.json({
@@ -217,7 +211,7 @@ export function registerWorkspaces(api: Api): void {
           // The invitations, their addresses among them, are for those who may invite.
           invitations:
             mayInvite(workspace.role) && !workspace.personal
-              ? (await invitationsOf(c.env, owner.region, workspace.id)).map(shownInvitation)
+              ? (await invitationsOf(c.env, workspace.id)).map(shownInvitation)
               : [],
         })),
       ),
@@ -241,7 +235,7 @@ export function registerWorkspaces(api: Api): void {
     if (why !== undefined) {
       return invalid(c, why, example);
     }
-    const made = await createWorkspace(c.env, owner.region, owner.ownerId, body);
+    const made = await createWorkspace(c.env, owner.ownerId, body);
     if (made === "slug_taken") {
       return slugTaken(c, body.slug);
     }
@@ -255,7 +249,7 @@ export function registerWorkspaces(api: Api): void {
       );
     }
     c.header("Cache-Control", "no-store");
-    return c.json({ ...made, region: owner.region, role: "owner" }, 201);
+    return c.json({ ...made, role: "owner" }, 201);
   });
 
   api.post("/auth/workspaces/:id", async (c) => {
@@ -273,13 +267,7 @@ export function registerWorkspaces(api: Api): void {
     if (why !== undefined) {
       return invalid(c, why, example);
     }
-    const changed = await changeWorkspace(
-      c.env,
-      owner.region,
-      owner.ownerId,
-      c.req.param("id"),
-      body,
-    );
+    const changed = await changeWorkspace(c.env, owner.ownerId, c.req.param("id"), body);
     switch (changed) {
       case "workspace_not_found":
         return failure(
@@ -327,30 +315,12 @@ export function registerWorkspaces(api: Api): void {
       );
     }
     const body = asked.value;
-    const ceiling = deploymentCeilingPassed(
-      "leaseTimeoutMinutes",
-      body.lease_timeout_minutes,
-      storesOf(c.env),
-    );
-    if (ceiling !== undefined) {
-      return invalid(
-        c,
-        leaseTimeoutAboveCeiling(tunable.leaseTimeoutMinutes.floor, ceiling).message,
-        '{"lease_timeout_minutes":30}',
-      );
-    }
     const changes = {
       writesPerAgent: body.writes_per_agent,
       writesPerOwner: body.writes_per_owner,
       leaseTimeoutMinutes: body.lease_timeout_minutes,
     };
-    const tuned = await tuneWorkspace(
-      c.env,
-      owner.region,
-      owner.ownerId,
-      c.req.param("id"),
-      changes,
-    );
+    const tuned = await tuneWorkspace(c.env, owner.ownerId, c.req.param("id"), changes);
     switch (tuned.outcome) {
       case "workspace_not_found":
         return failure(
@@ -368,17 +338,9 @@ export function registerWorkspaces(api: Api): void {
           "Only an owner or an admin of the Workspace tunes its brakes.",
           "Ask one of its owners or admins.",
         );
-      case "not_propagated":
-        return failure(
-          c,
-          502,
-          "limits_not_propagated",
-          "The limits are saved, but some Projects of the Workspace did not receive them and keep their former values.",
-          "Send the same change again to push it again.",
-        );
       default:
         c.header("Cache-Control", "no-store");
-        return c.json({ limits: shownLimits(tuned.limits.limits, storesOf(c.env)) });
+        return c.json({ limits: shownLimits(tuned.limits.limits) });
     }
   });
 }

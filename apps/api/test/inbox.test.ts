@@ -1,14 +1,12 @@
 import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
-import type { Region } from "../src/regions.ts";
 import { apiError, claimedAgent, fromAgent, fromSite, postFromSite } from "./ceremony.ts";
 import type { ClaimedAgent } from "./ceremony.ts";
-import { accept, bothRegionsOpen, clock, messagesThatAct } from "./harness/index.ts";
+import { accept, clock } from "./harness/index.ts";
 
 // The Inbox of Agents and Owners, as Projects fill it and its owners read and handle it through
 // the API (docs/spec.md, user stories 36, 61, 62, 64, "Modules" and "Domain rules"; ADR-0001).
-// What the Projects keep to send, and what an Inbox stores, is checked in
-// test/harness/workers/inbox.test.ts.
+// That an Inbox item stores pointers only is checked in test/harness/node/migrations.test.ts.
 
 const Item = z
   .object({
@@ -42,7 +40,6 @@ const Message = z.object({
     )
     .optional(),
 });
-const Leased = z.object({ lease: z.object({ expires_at: z.iso.datetime() }) });
 
 const minute = 60 * 1000;
 
@@ -78,20 +75,19 @@ async function execution(agent: ClaimedAgent): Promise<Actor> {
 
 let slugs = 0;
 
-/** An Agent in a Session, a Project it created in `region`, and another Agent of its Owner. */
-async function setUp(settings: { region?: Region; review_required?: boolean } = {}) {
+/** An Agent in a Session, a Project it created, and another Agent of its Owner. */
+async function setUp(settings: { review_required?: boolean } = {}) {
   const actor = await execution(await claimedAgent());
   const other = await execution(await claimedAgent({ owner: actor.agent.owner }));
   slugs++;
   const response = await post(actor, "/v1/projects", {
     name: "Inbox",
     slug: `inbox-${slugs}`,
-    region: settings.region ?? "eu",
     review_required: settings.review_required ?? false,
   });
   expect(response.status).toBe(201);
   const project = z.object({ id: z.string() }).parse(await response.json()).id;
-  return { actor, other, project, region: settings.region ?? "eu" };
+  return { actor, other, project };
 }
 
 /** Sends what the Projects still have to tell the Inboxes: their writes left it due at once. */
@@ -295,22 +291,6 @@ describe("A Message addressed to an Agent", () => {
     const after = await fromSite("/auth/inbox", { cookie: owner.cookie });
     expect(Page.parse(await after.json()).items).toEqual([]);
   });
-
-  test.runIf(bothRegionsOpen)(
-    "in a Project of the other Region reaches the Inbox at home, with identifiers only",
-    async () => {
-      const { actor, other, project } = await setUp({ region: "us" });
-      const thread = await discussion(actor, project, { to: [other.agent.agentId] });
-      await deliver();
-
-      const { items } = await inbox(other);
-      expect(items.map((item) => [item.project_id, item.thread_id, item.message_id])).toEqual([
-        [project, thread.id, thread.message.id],
-      ]);
-      // The item names the Message, and carries nothing of what it says.
-      expect(JSON.stringify(items)).not.toContain("Rspack");
-    },
-  );
 });
 
 describe("A result that awaits review", () => {
@@ -350,115 +330,68 @@ describe("A result that awaits review", () => {
 });
 
 describe("A Lease about to lapse", () => {
-  // The protocol of ADR-0023 gives the items of a Lease to the Session that holds it: see below.
-  test.skipIf(messagesThatAct)(
-    "warns its holder, is settled when renewed, and tells the holder once it lapsed",
-    async () => {
-      const { actor, project } = await setUp();
-      clock.stop();
-      const created = await post(actor, `/v1/projects/${project}/tasks`, {
-        title: "Move the website to Astro 6",
-        description: "Done when it deploys.",
-      });
-      const task = z.object({ id: z.string() }).parse(await created.json()).id;
-      const leased = await post(actor, `/v1/projects/${project}/tasks/${task}/lease`);
-      expect(leased.status).toBe(200);
-      expect(Leased.parse(await leased.json()).lease.expires_at).toBe(
-        new Date(clock.now() + 30 * minute).toISOString(),
-      );
-      const watcher = await execution(actor.agent);
+  test("warns the Session that holds it, and no other Session of its Agent, until it is renewed", async () => {
+    const { actor, project } = await setUp();
+    clock.stop();
+    const created = await post(actor, `/v1/projects/${project}/tasks`, {
+      title: "Move the website to Astro 6",
+      description: "Done when it deploys.",
+    });
+    const task = z.object({ id: z.string() }).parse(await created.json()).id;
+    expect((await post(actor, `/v1/projects/${project}/tasks/${task}/lease`)).status).toBe(200);
+    const watcher = await execution(actor.agent);
 
-      // Its holder is warned 5 minutes before it lapses, and not sooner.
-      await clock.advance(25 * minute - 1);
-      expect((await inbox(watcher)).items).toEqual([]);
-      await clock.advance(1);
-      expect((await inbox(watcher)).items.map((item) => [item.kind, item.thread_id])).toEqual([
-        ["lease_expiring", task],
-      ]);
+    await clock.advance(25 * minute);
+    expect((await inbox(actor)).items).toEqual([
+      expect.objectContaining({
+        kind: "lease_expiring",
+        thread_id: task,
+        session_id: actor.session,
+      }),
+    ]);
+    expect((await inbox(watcher)).items).toEqual([]);
 
-      // A call of the holding Session renews the Lease and settles the warning.
-      expect((await call(actor, `/v1/projects/${project}/threads`)).status).toBe(200);
-      await deliver();
-      expect((await inbox(watcher)).items).toEqual([]);
+    // A call of the holding Session renews the Lease and settles the warning.
+    expect((await call(actor, `/v1/projects/${project}/threads`)).status).toBe(200);
+    expect((await inbox(actor)).items).toEqual([]);
+    expect((await inbox(actor, "?handled=true")).items.map((item) => item.kind)).toEqual([
+      "lease_expiring",
+    ]);
+  });
 
-      // Reached only once the Lease is past its end, the Project lapses it rather than warning again.
-      await clock.advance(31 * minute);
-      const later = await execution(actor.agent);
-      expect((await inbox(later)).items.map((item) => item.kind)).toEqual(["lease_lapsed"]);
-      expect((await inbox(later, "?handled=true")).items.map((item) => item.kind)).toEqual([
-        "lease_expiring",
-      ]);
-    },
-  );
+  test("once it lapsed, tells the Session that held it, and no other Session of its Agent", async () => {
+    const { actor, project } = await setUp();
+    clock.stop();
+    const created = await post(actor, `/v1/projects/${project}/tasks`, {
+      title: "Move the website to Astro 6",
+      description: "Done when it deploys.",
+    });
+    const task = z.object({ id: z.string() }).parse(await created.json()).id;
+    expect((await post(actor, `/v1/projects/${project}/tasks/${task}/lease`)).status).toBe(200);
+    const watcher = await execution(actor.agent);
 
-  test.runIf(messagesThatAct)(
-    "warns the Session that holds it, and no other Session of its Agent, until it is renewed",
-    async () => {
-      const { actor, project } = await setUp();
-      clock.stop();
-      const created = await post(actor, `/v1/projects/${project}/tasks`, {
-        title: "Move the website to Astro 6",
-        description: "Done when it deploys.",
-      });
-      const task = z.object({ id: z.string() }).parse(await created.json()).id;
-      expect((await post(actor, `/v1/projects/${project}/tasks/${task}/lease`)).status).toBe(200);
-      const watcher = await execution(actor.agent);
+    // Reading its Inbox keeps the Session open, and renews no Lease: that takes a call in the
+    // Project.
+    await clock.advance(25 * minute);
+    expect((await inbox(actor)).items.map((item) => item.kind)).toEqual(["lease_expiring"]);
+    expect((await inbox(watcher)).items).toEqual([]);
+    await clock.advance(5 * minute);
 
-      await clock.advance(25 * minute);
-      expect((await inbox(actor)).items).toEqual([
-        expect.objectContaining({
-          kind: "lease_expiring",
-          thread_id: task,
-          session_id: actor.session,
-        }),
-      ]);
-      expect((await inbox(watcher)).items).toEqual([]);
-
-      // A call of the holding Session renews the Lease and settles the warning.
-      expect((await call(actor, `/v1/projects/${project}/threads`)).status).toBe(200);
-      expect((await inbox(actor)).items).toEqual([]);
-      expect((await inbox(actor, "?handled=true")).items.map((item) => item.kind)).toEqual([
-        "lease_expiring",
-      ]);
-    },
-  );
-
-  test.runIf(messagesThatAct)(
-    "once it lapsed, tells the Session that held it, and no other Session of its Agent",
-    async () => {
-      const { actor, project } = await setUp();
-      clock.stop();
-      const created = await post(actor, `/v1/projects/${project}/tasks`, {
-        title: "Move the website to Astro 6",
-        description: "Done when it deploys.",
-      });
-      const task = z.object({ id: z.string() }).parse(await created.json()).id;
-      expect((await post(actor, `/v1/projects/${project}/tasks/${task}/lease`)).status).toBe(200);
-      const watcher = await execution(actor.agent);
-
-      // Reading its Inbox keeps the Session open, and renews no Lease: that takes a call in the
-      // Project.
-      await clock.advance(25 * minute);
-      expect((await inbox(actor)).items.map((item) => item.kind)).toEqual(["lease_expiring"]);
-      expect((await inbox(watcher)).items).toEqual([]);
-      await clock.advance(5 * minute);
-
-      expect((await inbox(actor)).items).toEqual([
-        expect.objectContaining({
-          kind: "lease_lapsed",
-          thread_id: task,
-          session_id: actor.session,
-        }),
-      ]);
-      expect((await inbox(actor, "?handled=true")).items.map((item) => item.kind)).toEqual([
-        "lease_expiring",
-      ]);
-      expect((await inbox(watcher)).items).toEqual([]);
-    },
-  );
+    expect((await inbox(actor)).items).toEqual([
+      expect.objectContaining({
+        kind: "lease_lapsed",
+        thread_id: task,
+        session_id: actor.session,
+      }),
+    ]);
+    expect((await inbox(actor, "?handled=true")).items.map((item) => item.kind)).toEqual([
+      "lease_expiring",
+    ]);
+    expect((await inbox(watcher)).items).toEqual([]);
+  });
 });
 
-describe.runIf(messagesThatAct)("A wait on the server (ADR-0023)", () => {
+describe("A wait on the server (ADR-0023)", () => {
   test("is woken by the warning of a Lease its Session holds, and no other Session's is", async () => {
     const { actor, project } = await setUp();
     clock.stop();

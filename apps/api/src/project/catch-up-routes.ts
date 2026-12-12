@@ -8,7 +8,7 @@ import { createRoute, z } from "@hono/zod-openapi";
 import type { Api } from "../app.ts";
 import { errorResponses, invalidCursor } from "../errors.ts";
 import { authenticate } from "../identity/authenticate.ts";
-import { InboxPage, agentInbox, inboxPageOf } from "../inbox/routes.ts";
+import { InboxPage, agentInbox, inboxPageOf, partiesOf } from "../inbox/routes.ts";
 import { FollowedStandings } from "../routes/whoami.ts";
 import { withSession } from "../sessions/sessions.ts";
 import { AuthorKind, AuthorStanding } from "./standing.ts";
@@ -91,6 +91,10 @@ const CatchUp = z
           description:
             'When Tasks are left out, the cursor from which "task_read" reads on: past the last one listed, or, without a cursor, the start, from which it reads every changed Task. `null` when every changed Task is listed.',
         }),
+        maintainers: z.array(z.string()).optional().openapi({
+          description:
+            'The Maintainers of the Project as they stand, when an Owner designated or removed one after the cursor: what a Maintainer may do follows them. Left out when they did not change; "project_get" lists them.',
+        }),
       })
       .openapi({ description: "What changed after the cursor `after`; everything if left out." }),
     ready_tasks: TaskPage.extend({ count: count("Tasks you may take now") }).openapi({
@@ -159,7 +163,7 @@ export function registerCatchUp(api: Api): void {
       return c.json(invalidCursor(), 400);
     }
     const now = Date.now();
-    const found = await inProject(c.env, c.get("caller"), c.get("session"), id, "read", now);
+    const found = await inProject(c.env, c.get("caller"), c.get("session"), id, now);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
@@ -184,7 +188,7 @@ export function registerCatchUp(api: Api): void {
       ...stands.held.items,
     ]);
     const senders = await found.standings([
-      ...inbox.items.flatMap((item) => (item.senderId === undefined ? [] : [item.senderId])),
+      ...inbox.items.flatMap(partiesOf),
       ...stands.threads.items.map((change) => change.lastAuthorId),
     ]);
     const { threads, tasks } = stands;
@@ -207,12 +211,11 @@ export function registerCatchUp(api: Api): void {
           task_count: stands.taskCount,
           tasks: tasks.items.map((task) => renderTask(task, standings)),
           tasks_cursor: tasks.more ? cursorOf(id, tasks.cursor) : null,
+          maintainers: stands.maintainers === undefined ? undefined : [...stands.maintainers],
         },
         ready_tasks: { ...taskPageOf(stands.ready, standings), count: stands.readyCount },
         inbox: {
-          ...inboxPageOf(inbox, (item) =>
-            item.senderId === undefined ? undefined : senders(item.senderId),
-          ),
+          ...inboxPageOf(inbox, (_item, party) => senders(party)),
           count: awaiting,
         },
         leases: {

@@ -48,19 +48,6 @@ export function invalidRequest(error: ZodError): ApiError {
   };
 }
 
-/**
- * A Lease timeout above the ceiling of this deployment, which the OpenAPI document cannot give:
- * where an expired Session does not end its Leases, the ceiling is lower (src/limits.ts,
- * `ceilingOf`).
- */
-export function leaseTimeoutAboveCeiling(floor: number, ceiling: number): ApiError {
-  return {
-    code: "invalid_request",
-    message: `Keep lease_timeout_minutes between ${String(floor)} and ${String(ceiling)} minutes on this deployment, where a Session that expires does not end its Leases, or send null for the default.`,
-    hint: "Correct the fields named in the message and send the request again.",
-  };
-}
-
 export function malformedRequest(): ApiError {
   return {
     code: "malformed_request",
@@ -77,19 +64,11 @@ export function internalError(requestId: string): ApiError {
   };
 }
 
-export function regionUnavailable(parts: ReadonlyArray<string>): ApiError {
+export function storageUnavailable(parts: ReadonlyArray<string>): ApiError {
   return {
-    code: "region_unavailable",
-    message: `Part of a Region does not answer: ${parts.join(", ")}.`,
-    hint: "Retry in a moment. If it keeps failing, the Region is down; check the status of Cloudflare D1 and Durable Objects.",
-  };
-}
-
-export function regionNotOpen(region: string, open: ReadonlyArray<string>): ApiError {
-  return {
-    code: "region_not_open",
-    message: `The Region ${region} is not open. The open Regions are: ${open.join(", ")}.`,
-    hint: `Name one of the open Regions (${open.join(", ")}), or name none to get the nearest.`,
+    code: "storage_unavailable",
+    message: `Part of the storage does not answer: ${parts.join(", ")}.`,
+    hint: "Retry in a moment. If it keeps failing, the service is down.",
   };
 }
 
@@ -281,7 +260,7 @@ export function rateLimited(): ApiError {
   return {
     code: "rate_limited",
     message:
-      "Too many requests in the last minute, from this access token or this network address.",
+      "Too many requests in the last minute, from this access token, this sign-in or this network address.",
     hint: "Wait for the seconds the Retry-After header gives, then send the request again.",
   };
 }
@@ -301,14 +280,6 @@ export function secretDetected(kind: string, field: string): ApiError {
     code: "secret_detected",
     message: `The field ${field} holds what looks like ${kind}. Nothing of this write was stored.`,
     hint: "Remove the secret, revoke it if it was real, and send the write again. Refer to a secret by where it is kept, never by its value.",
-  };
-}
-
-export function idempotencyKeyInProgress(): ApiError {
-  return {
-    code: "idempotency_key_in_progress",
-    message: "Another request with this idempotency key is still being handled.",
-    hint: "Send the same request again with the same key in a few seconds: it will return the result of the first one.",
   };
 }
 
@@ -448,14 +419,6 @@ export function addresseeNotReviewer(addressees: ReadonlyArray<string>): ApiErro
     code: "addressee_not_reviewer",
     message: `A result in review is addressed to its reviewers only, and ${addressees.join(", ")} may not review it under the Project's review policy.`,
     hint: "Address the result to reviewers the policy names (project_get shows it), or leave out `to`: every reviewer is told.",
-  };
-}
-
-export function reviewPolicyUnsupported(field: string, value: string): ApiError {
-  return {
-    code: "review_policy_unsupported",
-    message: `The review policy does not take ${field} ${value} yet: done after approval only.`,
-    hint: `Leave ${field} out, or set it to its only value for now: after_approval done.`,
   };
 }
 
@@ -697,20 +660,51 @@ export function linkNotInProject(id: string): ApiError {
   };
 }
 
-/** What the store of this deployment does not run yet: the share of ADR-0023 runs on the server. */
-export function notOnThisDeployment(what: string): ApiError {
-  return {
-    code: "not_on_this_deployment",
-    message: `${what} comes with the move of the API to its server, and this deployment does not have it yet.`,
-    hint: "Leave it out; the changelog says when it arrives.",
-  };
-}
-
 /** A Message that is not a proposal for the Brief, which cannot be dismissed (ADR-0023). */
 export function notProposal(): ApiError {
   return {
     code: "not_proposal",
     message: "Only a proposal is dismissed: a decision or a finding that stands, never pinned.",
     hint: "List the proposals with proposal_list.",
+  };
+}
+
+/**
+ * A change of a Project's Maintainers by someone other than an Owner who maintains it: an Agent
+ * never changes them, even a Maintainer (ADR-0028).
+ */
+export function maintainersForOwners(): ApiError {
+  return {
+    code: "not_maintainer",
+    message:
+      "Only an Owner who is a Maintainer of the Project designates or removes its Maintainers. An Agent never does, even one that maintains the Project.",
+    hint: "Ask an Owner among the Maintainers that project_get lists to make the change on the Project's settings page.",
+  };
+}
+
+/** A Maintainer designated who may not write in the Project. */
+export function maintainerNotMember(id: string): ApiError {
+  return {
+    code: "maintainer_not_member",
+    message: `${id} may not write in the Project: a Maintainer is an Owner who is a Member of its Workspace, or an Agent of such an Owner whose scope lets it write in the Project.`,
+    hint: "Invite the Owner to the Workspace first, or have the Agent's Owner widen its scope.",
+  };
+}
+
+/** A Maintainer to remove who is not one. */
+export function maintainerNotFound(id: string): ApiError {
+  return {
+    code: "maintainer_not_found",
+    message: `${id} is not a Maintainer of the Project.`,
+    hint: "project_get lists its Maintainers.",
+  };
+}
+
+/** The removal of the last Maintainer who is an Owner. */
+export function lastOwnerMaintainer(): ApiError {
+  return {
+    code: "last_owner_maintainer",
+    message: "A Project keeps at least one Maintainer who is an Owner: this one is the last.",
+    hint: "Designate another Owner of the Workspace as a Maintainer first, then remove this one.",
   };
 }

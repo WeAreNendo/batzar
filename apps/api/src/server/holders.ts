@@ -3,13 +3,12 @@ import type { ItemKind } from "../inbox/inbox.ts";
 import { newId } from "../ids.ts";
 import { holderKey, holderPrefix, holderTask } from "../project/holders.ts";
 import type { Holder } from "../project/holders.ts";
-import { deliver, settle } from "./inbox-items.ts";
+import { deliver, meantForKey, settle } from "./inbox-items.ts";
 import type { ProjectTransaction } from "./threads.ts";
 
 /**
  * Messages addressed to the holder of a Task, on the server (ADR-0019, ADR-0022): the rows of
- * `holder_items` in place of those of the Project object (src/project/holders.ts), with the same
- * rules. Their Inbox items belong to the Session that holds the Task's Lease, follow the Lease to
+ * `holder_items`, with the keys of src/project/holders.ts. Their Inbox items belong to the Session that holds the Task's Lease, follow the Lease to
  * its next holder, and fall back to the Agent of the last holder when nobody holds the Task. Each
  * move is written in the Inbox in the transaction of the change that makes it. Call every function
  * under the lock of the Project's row.
@@ -164,17 +163,20 @@ export async function followLease(
     if (!row.delivered) {
       await deliverTo(transaction, item, holder, now);
     } else if (row.agent_id === holder.agentId) {
-      await client.query(
+      const changed = await client.query(
         `UPDATE inbox_items SET id = $3, session_id = $4, created_at = $5
          WHERE recipient_id = $1 AND key = $2 AND handled_at IS NULL AND moved_at IS NULL`,
         [row.agent_id, key, newId("itm", now), holder.sessionId ?? null, new Date(now)],
       );
+      if (changed.rowCount === 0 && (await reaches(transaction, row.agent_id))) {
+        // The Maintainers got it while the Agent could not reach the Project (#241); it reaches it
+        // again, and holds the Task: the item comes back to it. While it cannot, the Maintainers
+        // keep theirs as they are.
+        await movedAway(client, row.agent_id, key, now);
+        await deliverTo(transaction, item, holder, now);
+      }
     } else {
-      await client.query(
-        `UPDATE inbox_items SET moved_at = $3
-         WHERE recipient_id = $1 AND key = $2 AND handled_at IS NULL AND moved_at IS NULL`,
-        [row.agent_id, key, new Date(now)],
-      );
+      await movedAway(client, row.agent_id, key, now);
       await deliverTo(transaction, item, holder, now);
     }
     await client.query(
@@ -183,6 +185,33 @@ export async function followLease(
       [project.id, row.message_id, row.task_id, holder.agentId, holder.sessionId ?? null],
     );
   }
+}
+
+/** Whether the Agent `agentId` reaches the Project of `transaction` (#241). */
+async function reaches({ client, project }: ProjectTransaction, agentId: string): Promise<boolean> {
+  const { rows } = await client.query<{ reaches: boolean }>(
+    "SELECT reaches_project($1, $2, $3) AS reaches",
+    [agentId, project.workspaceId, project.id],
+  );
+  return rows[0]?.reaches === true;
+}
+
+/**
+ * Takes the item of `key` out of the Inbox of `agentId`, which it leaves for another, with the
+ * items the Maintainers got in its place while that Agent could not reach the Project (#241).
+ */
+async function movedAway(
+  client: PoolClient,
+  agentId: string,
+  key: string,
+  now: number,
+): Promise<void> {
+  await client.query(
+    `UPDATE inbox_items SET moved_at = $4
+     WHERE (recipient_id = $1 AND key = $2 OR meant_for_id = $1 AND key = $3)
+       AND handled_at IS NULL AND moved_at IS NULL`,
+    [agentId, key, meantForKey(agentId, key), new Date(now)],
+  );
 }
 
 /**

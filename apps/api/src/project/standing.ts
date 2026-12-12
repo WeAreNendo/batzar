@@ -1,10 +1,8 @@
 import { z } from "@hono/zod-openapi";
-import { Directory } from "../directory.ts";
-import { openRegions, regional } from "../regions.ts";
-import type { Region } from "../regions.ts";
 import { authorKinds, standings } from "./standing-names.ts";
 import type { AuthorKind as AuthorKindName, Standing } from "./standing-names.ts";
 import type { ProjectRecord } from "./store.ts";
+import type { Env } from "../env.ts";
 
 /**
  * Standing (ADR-0008): what the Author of a Message, a Thread or a Task is to the one who reads
@@ -110,46 +108,29 @@ function standingOf(
 }
 
 /**
- * What the Authors `authorIds` are to `reader` in `project`. Each Author is looked up where it
- * lives: the Directory gives its Region, and the account store of that Region its Owner and
- * whether that Owner is a Member of the Project's Workspace, from the same records that let the
- * Owner's Agents reach the Project. An Author the service does not know is an outsider, deleted:
- * one that no open Region's account store holds, which only the deletion of an account does
- * (#109); one the Directory places in a Region that is not open is not. Asks nothing when the
+ * What the Authors `authorIds` are to `reader` in `project`. The account store gives each Author's
+ * Owner and whether that Owner is a Member of the Project's Workspace, from the same records that
+ * let the Owner's Agents reach the Project. An Author the account store does not hold is an
+ * outsider, deleted, which only the deletion of an account makes (#109). Asks nothing when the
  * reader wrote all of them.
  */
 export async function standingsFor(
-  env: Cloudflare.Env,
+  env: Env,
   reader: Reader,
   project: Pick<ProjectRecord, "workspaceId" | "maintainers">,
   authorIds: Iterable<string>,
 ): Promise<Standings> {
   const others = [...new Set(authorIds)].filter((id) => id !== reader.id && id !== reader.ownerId);
   const known = new Map<string, { ownerId: string; inWorkspace: boolean }>();
-  const located =
-    others.length === 0 ? new Map<string, Region>() : await new Directory(env).locateAll(others);
-  await Promise.all(
-    openRegions(env).map(async (region) => {
-      // An identifier the Directory no longer knows is asked of every open Region.
-      const here = others.filter((id) => (located.get(id) ?? region) === region);
-      if (here.length === 0) {
-        return;
-      }
-      const authors = await regional(env, region).accounts.agents.authors(
-        here,
-        project.workspaceId,
-      );
-      for (const author of authors) {
-        known.set(author.id, { ownerId: author.ownerId, inWorkspace: author.inWorkspace });
-      }
-    }),
-  );
+  if (others.length > 0) {
+    const authors = await env.STORES.accounts.agents.authors(others, project.workspaceId);
+    for (const author of authors) {
+      known.set(author.id, { ownerId: author.ownerId, inWorkspace: author.inWorkspace });
+    }
+  }
   const self = { ownerId: reader.ownerId, inWorkspace: true };
-  const open = new Set<Region>(openRegions(env));
-  const deleted = (authorId: string): boolean => {
-    const region = located.get(authorId);
-    return !known.has(authorId) && (region === undefined || open.has(region));
-  };
+  // An Author the account store no longer holds was deleted with their account (ADR-0027).
+  const deleted = (authorId: string): boolean => !known.has(authorId);
   return (authorId) => {
     const own = authorId === reader.id || authorId === reader.ownerId;
     const seen = {

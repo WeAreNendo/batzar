@@ -13,9 +13,9 @@ function hourOf(time: number): Date {
 }
 
 /**
- * The email budget on the server: a row per kind and hour in `email_budget`, as the Durable Object
- * of the Workers runtime keeps a bucket per kind and hour (src/email-budget.ts). Every process of
- * the server takes from it, one at a time per kind.
+ * The email budget on the server: a row per kind and hour in `email_budget`, so that the window
+ * of 24 hours slides by the hour. Every process of the server takes from it, one at a time per
+ * kind.
  */
 export function serverEmailBudget(pool: Pool): EmailBudgetStore {
   return {
@@ -43,6 +43,14 @@ export function serverEmailBudget(pool: Pool): EmailBudgetStore {
         );
         return true;
       });
+    },
+
+    async spent(kind) {
+      const { rows } = await pool.query<{ sent: number }>(
+        "SELECT coalesce(sum(sent), 0)::integer AS sent FROM email_budget WHERE kind = $1 AND hour >= $2",
+        [kind, hourOf(Date.now() - (windowHours - 1) * hourMs)],
+      );
+      return rows[0]?.sent ?? 0;
     },
   };
 }

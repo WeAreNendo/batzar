@@ -2,20 +2,10 @@ import type { Pool, PoolClient } from "pg";
 import { idempotencyWindow } from "../idempotency.ts";
 import type { Idempotency } from "../idempotency.ts";
 import { newId } from "../ids.ts";
-import { isRegion } from "../regions.ts";
-import type { Located } from "../regions.ts";
-import { sessionIdleTimeout } from "../sessions/policy.ts";
+import { activityGranularity, sessionIdleTimeout } from "../sessions/policy.ts";
 import type { EndedSession, Keyed, SessionRecord, SessionStore } from "../sessions/store.ts";
 import { inTransaction } from "./sql.ts";
 import { notifyWaits } from "./waits.ts";
-
-/**
- * How often a call records its Session's latest activity at most (ADR-0022): a call within a
- * minute of the recorded one writes nothing, which the 30 minutes of silence allow. The silence is
- * counted from the recorded activity, so a Session may expire up to a minute before 30 minutes
- * have passed since its latest call.
- */
-export const activityGranularity = 60 * 1000;
 
 type Queryable = Pick<Pool | PoolClient, "query">;
 
@@ -38,7 +28,7 @@ const idleTimeout = `${sessionIdleTimeout} milliseconds`;
 
 /**
  * The Sessions on the server: the rows of `sessions`, `session_projects` and `session_keys`
- * (migrations/postgres/0002_sessions.sql), in place of the Agent object of the Workers runtime.
+ * (migrations/postgres/0002_sessions.sql).
  * Times come from the API's clock, never from the database's.
  */
 export function serverSessions(pool: Pool): SessionStore {
@@ -61,31 +51,33 @@ export function serverSessions(pool: Pool): SessionStore {
       });
     },
 
-    async touch(identityId, id, now, project) {
-      if (project === undefined) {
+    async touch(identityId, id, now, projectId) {
+      if (projectId === undefined) {
         return touched(pool, identityId, id, now, false);
       }
-      const known = await pool.query(
-        "SELECT 1 FROM session_projects WHERE session_id = $1 AND project_id = $2",
-        [id, project.id],
+      // The Session and whether it knows the Project, in one statement (#244).
+      const { rows } = await pool.query<SessionRow & { known: boolean }>(
+        `SELECT ${sessionColumns}, EXISTS (
+           SELECT 1 FROM session_projects WHERE session_id = $1 AND project_id = $3
+         ) AS known
+         FROM sessions WHERE id = $1 AND identity_id = $2 AND ended_at IS NULL`,
+        [id, identityId, projectId],
       );
-      if (known.rowCount !== 0) {
-        // The end of the Session tells this Project already: nothing to add.
-        return touched(pool, identityId, id, now, false);
+      const [row] = rows;
+      if (row === undefined) {
+        return undefined;
       }
-      return inTransaction(pool, async (client) => {
-        // The Session's row stays locked until the Project is recorded, so that an end that runs
-        // meanwhile waits for it and tells this Project, or ends the Session first, and then this
-        // finds it ended.
-        const session = await touched(client, identityId, id, now, true);
-        if (session !== undefined) {
-          await client.query(
-            "INSERT INTO session_projects (session_id, project_id, project_region) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-            [id, project.id, project.region],
-          );
-        }
-        return session;
-      });
+      if (row.known) {
+        // The end of the Session tells this Project already: nothing to add. A Session whose
+        // activity was recorded within the minute is open and needs no more, as in `touched`.
+        const session = record(row);
+        return now - session.lastActivityAt < activityGranularity
+          ? session
+          : touched(pool, identityId, id, now, false);
+      }
+      return inTransaction(pool, (client) =>
+        touchInProject(client, identityId, id, now, projectId),
+      );
     },
 
     end(identityId, id, now, idempotency) {
@@ -170,6 +162,30 @@ async function openSession(
 }
 
 /**
+ * Records the activity of the Session `id` of `identityId`, if it is open, and that it acted in
+ * the Project `projectId`, with `client` in a transaction: one of its own, or that of a write of
+ * the Project, which records its call there (#268). The Session's row stays locked until the
+ * transaction ends, so that an end that runs meanwhile waits for it and tells this Project, or
+ * ends the Session first, and then this finds it ended.
+ */
+export async function touchInProject(
+  client: PoolClient,
+  identityId: string,
+  id: string,
+  now: number,
+  projectId: string,
+): Promise<SessionRecord | undefined> {
+  const session = await touched(client, identityId, id, now, true);
+  if (session !== undefined) {
+    await client.query(
+      "INSERT INTO session_projects (session_id, project_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+      [id, projectId],
+    );
+  }
+  return session;
+}
+
+/**
  * Records a call of the Session `id` of `identityId`, at most once a minute, and returns the
  * Session while it is open. With `lock`, its row stays locked for the rest of the transaction.
  */
@@ -213,14 +229,12 @@ async function endedSession(
 }
 
 /** The Projects the Session `id` acted in. */
-async function projectsOf(db: Queryable, id: string): Promise<Array<Located>> {
-  const { rows } = await db.query<{ project_id: string; project_region: string }>(
-    `SELECT project_id, project_region FROM session_projects WHERE session_id = $1 ORDER BY project_id COLLATE "C"`,
+async function projectsOf(db: Queryable, id: string): Promise<Array<string>> {
+  const { rows } = await db.query<{ project_id: string }>(
+    `SELECT project_id FROM session_projects WHERE session_id = $1 ORDER BY project_id COLLATE "C"`,
     [id],
   );
-  return rows.flatMap(({ project_id: projectId, project_region: region }) =>
-    isRegion(region) ? [{ id: projectId, region }] : [],
-  );
+  return rows.map((row) => row.project_id);
 }
 
 /**

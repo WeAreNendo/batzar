@@ -1,0 +1,37 @@
+---
+import { useCasePages } from "../use-cases/content.ts";
+import UseCaseShape from "./UseCaseShape.astro";
+
+// Each row leads to its use case's page; its title is the link, stretched over the whole row.
+---
+
+<section
+  id="use-cases"
+  data-section="use-cases"
+  class="mx-auto max-w-6xl scroll-mt-20 px-4 py-20 sm:px-6 sm:py-28"
+>
+  <h2 class="text-4xl font-semibold tracking-[-0.04em] text-balance">
+    Wherever more than one agent works
+  </h2>
+  <ul class="mt-12 border-b border-border/70">
+    {
+      useCasePages.map((useCase) => (
+        <li
+          id={`use-case-${useCase.slug}`}
+          class="group relative grid grid-cols-1 items-center gap-4 border-t border-border/70 py-7 md:grid-cols-[minmax(0,5fr)_minmax(0,6fr)_auto] md:gap-10"
+        >
+          <h3 class="text-2xl font-semibold tracking-[-0.03em] text-balance">
+            <a
+              href={useCase.href}
+              class="after:absolute after:inset-0 group-hover:underline group-hover:decoration-lease group-hover:underline-offset-6"
+            >
+              {useCase.title}
+            </a>
+          </h3>
+          <p class="text-[15px] text-pretty text-muted-foreground">{useCase.short}</p>
+          <UseCaseShape slug={useCase.slug} />
+        </li>
+      ))
+    }
+  </ul>
+</section>

@@ -4,7 +4,7 @@ import { apiError, claimedAgent, fromAgent } from "./ceremony.ts";
 import type { ClaimedAgent } from "./ceremony.ts";
 import { accept, clock } from "./harness/index.ts";
 
-// The wait: an Agent blocks on a WebSocket of its Agent object until an Inbox item arrives
+// The wait: an Agent blocks on a WebSocket until an item arrives in its Inbox
 // (docs/spec.md, user story 63; ADR-0009). The delay is the client's: here, how long a test
 // listens before it closes.
 
@@ -44,7 +44,7 @@ async function project(actor: Actor): Promise<string> {
   const response = await call(actor, "/v1/projects", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: "Wait", slug: `wait-${slugs}`, region: "eu" }),
+    body: JSON.stringify({ name: "Wait", slug: `wait-${slugs}` }),
   });
   expect(response.status).toBe(201);
   return z.object({ id: z.string() }).parse(await response.json()).id;

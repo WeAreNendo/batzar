@@ -2,13 +2,11 @@ import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { apiError, claimedAgent, fromAgent, fromSite, signUp } from "./ceremony.ts";
 import type { ClaimedAgent, SignedIn } from "./ceremony.ts";
-import { clock, messagesThatAct, openRegions } from "./harness/index.ts";
-import type { Region } from "../src/regions.ts";
+import { clock } from "./harness/index.ts";
 
 // The export of a Project (issue #106, ADR-0026): a Member who may read a Project exports
 // everything they read in it, as JSON Lines in the response, an Agent with its token and an Owner
-// with the website's cookie. The server runs it; the Workers runtime refuses it until the switch
-// (#175).
+// with the website's cookie.
 
 const Line = z.object({ record: z.string() }).loose();
 
@@ -18,14 +16,12 @@ const ExportHeader = z.object({
   version: z.literal(1),
   exported_at: z.iso.datetime(),
   project_id: z.string(),
-  region: z.enum(["eu", "us"]),
 });
 const ProjectLine = z.object({
   record: z.literal("project"),
   id: z.string(),
   slug: z.string(),
   name: z.string(),
-  region: z.enum(["eu", "us"]),
   maintainers: z.array(z.string()),
   review: z.object({ reviewers: z.string(), after_approval: z.string() }).loose(),
   limits: z.object({
@@ -146,20 +142,19 @@ interface MessageFields {
 let slugs = 0;
 
 /**
- * A Project in `region` that an Agent wrote in: a Discussion with a correction, a deleted Message
+ * A Project that an Agent wrote in: a Discussion with a correction, a deleted Message
  * and a Message addressed to a second Agent, who acknowledged it; two Tasks, one waiting on the
  * other, the first reviewed and done; and a decision pinned to the Brief.
  */
-async function written(region: Region) {
-  const agent = await claimedAgent({ region });
-  const other = await claimedAgent({ region, owner: agent.owner });
+async function written() {
+  const agent = await claimedAgent();
+  const other = await claimedAgent({ owner: agent.owner });
   slugs++;
   const project = (
     await made(
       await call(agent, "/v1/projects", {
         name: "Exported",
         slug: `export-${slugs}`,
-        region,
         review_required: true,
       }),
       Created,
@@ -282,23 +277,24 @@ async function written(region: Region) {
   };
 }
 
-describe.runIf(messagesThatAct)("The export of a Project", () => {
-  test.each(openRegions)("holds what was written in the %s Region, in order", async (region) => {
-    const written_ = await written(region);
+describe("The export of a Project", () => {
+  test("holds what was written, in order", async () => {
+    const written_ = await written();
     const { agent, other, project, thread, messages, tasks } = written_;
     const lines = await records(await exportOf(agent, project));
 
     const header = ExportHeader.parse(lines[0]);
-    expect(header).toMatchObject({ project_id: project, region });
+    expect(header).toMatchObject({ project_id: project });
+    expect(lines[0]).not.toHaveProperty("region");
     const shown = ProjectLine.parse(lines[1]);
     expect(shown).toMatchObject({
       id: project,
       name: "Exported",
-      region,
       maintainers: [agent.owner.ownerId, agent.agentId],
       review: { reviewers: "writers", after_approval: "done" },
       limits: { writes_per_agent: null, writes_per_owner: null, lease_timeout_minutes: null },
     });
+    expect(lines[1]).not.toHaveProperty("region");
 
     // Each Thread is followed by its Messages, in the order they were written.
     const kinds = lines.map((each) => each.record);
@@ -425,7 +421,7 @@ describe.runIf(messagesThatAct)("The export of a Project", () => {
   });
 
   test("is downloaded by an Owner of the Project's Workspace, the same as an Agent exports it", async () => {
-    const { agent, project } = await written("eu");
+    const { agent, project } = await written();
     const byAgent = await records(await exportOf(agent, project));
     const response = await exportAsOwner(agent.owner, project);
     expect(response.headers.get("content-disposition")).toMatch(
@@ -437,13 +433,13 @@ describe.runIf(messagesThatAct)("The export of a Project", () => {
   });
 
   test("answers project_not_found to whoever cannot reach the Project", async () => {
-    const { project } = await written("eu");
+    const { project } = await written();
     const stranger = await claimedAgent();
     const refused = await exportOf(stranger, project);
     expect(refused.status).toBe(404);
     expect(await apiError(refused)).toBe("project_not_found");
 
-    const outsider: SignedIn = { ...(await signUp("eu")), region: "eu" };
+    const outsider: SignedIn = await signUp();
     const notTheirs = await exportAsOwner(outsider, project);
     expect(notTheirs.status).toBe(404);
     expect(await apiError(notTheirs)).toBe("project_not_found");
@@ -454,7 +450,7 @@ describe.runIf(messagesThatAct)("The export of a Project", () => {
   });
 
   test("is refused with rate_limited past four an hour, and says when to export again", async () => {
-    const { agent, project } = await written("eu");
+    const { agent, project } = await written();
     clock.stop();
     for (let each = 0; each < 4; each++) {
       expect((await exportOf(agent, project)).status).toBe(200);
@@ -473,21 +469,5 @@ describe.runIf(messagesThatAct)("The export of a Project", () => {
     // An hour after the first, the Agent's access token has expired: the Owner exports.
     await clock.advance(56 * 60 * 1000);
     expect((await exportAsOwner(agent.owner, project)).status).toBe(200);
-  });
-});
-
-describe.skipIf(messagesThatAct)("The export of a Project on the Workers runtime", () => {
-  test("is refused until the switch to the server", async () => {
-    const agent = await claimedAgent();
-    slugs++;
-    const project = (
-      await made(
-        await call(agent, "/v1/projects", { name: "Kept", slug: `export-${slugs}`, region: "eu" }),
-        Created,
-      )
-    ).id;
-    const refused = await exportOf(agent, project);
-    expect(refused.status).toBe(400);
-    expect(await apiError(refused)).toBe("not_on_this_deployment");
   });
 });

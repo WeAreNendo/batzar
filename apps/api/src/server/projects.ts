@@ -1,4 +1,6 @@
 import type { Pool, PoolClient } from "pg";
+import pg from "pg";
+import { z } from "zod";
 import { quotaWindowMs } from "../limits.ts";
 import type { LimitSettings } from "../limits.ts";
 import {
@@ -7,10 +9,12 @@ import {
   refusal as policyRefusal,
   storedPolicy,
 } from "../project/review-policy.ts";
+import type { Reviewer } from "../project/review-policy.ts";
 import { idempotencyWindow } from "../idempotency.ts";
+import { changedMaintainers } from "../project/maintainers.ts";
 import type { Idempotency } from "../idempotency.ts";
 import { newId } from "../ids.ts";
-import { isProjectGone, ProjectGone } from "../project/store.ts";
+import { isProjectGone, ProjectGone, ProjectReadOnly } from "../project/store.ts";
 import type {
   DeletedProject,
   ExportPart,
@@ -20,6 +24,7 @@ import type {
   ProjectRecord,
   ProjectStore,
   ProjectToMake,
+  Writing,
 } from "../project/store.ts";
 import type {
   Author,
@@ -30,6 +35,7 @@ import type {
 } from "../project/threads.ts";
 import { logProjectEvent } from "../request-log.ts";
 import { sessionIdleTimeout } from "../sessions/policy.ts";
+import { activityGranularity } from "../sessions/policy.ts";
 import {
   briefEntries,
   briefHistory,
@@ -42,13 +48,13 @@ import {
 } from "./brief.ts";
 import { openDates } from "./gates.ts";
 import { holderHandled } from "./holders.ts";
-import { settleProject } from "./inbox-items.ts";
+import { rehome, settleProject } from "./inbox-items.ts";
 import { schedule } from "./jobs.ts";
 import type { JobHandler, JobKind } from "./jobs.ts";
 import { search } from "./search.ts";
 import { inTransaction } from "./sql.ts";
 import { writersIn } from "./accounts.ts";
-import { serverRegion } from "./stores.ts";
+import { touchInProject } from "./sessions.ts";
 import {
   acknowledge,
   check,
@@ -58,6 +64,7 @@ import {
   keyed,
   mustMessage,
   mustThread,
+  nextPosition,
   openThread,
   readMessage,
   readMessagesAfter,
@@ -100,20 +107,17 @@ import {
 import type { ProjectTransaction } from "./threads.ts";
 
 /**
- * The Projects on the server (ADR-0022): rows of migrations/postgres/0003_projects.sql in place of
- * one Project object each (ADR-0002). Each operation runs in one transaction for one Project,
+ * The Projects on the server (ADR-0022): rows of migrations/postgres/0003_projects.sql. Each operation runs in one transaction for one Project,
  * which `SET LOCAL batzar.project_id` names, so that row-level security keeps every other
  * Project's rows out of reach. A write locks the Project's row first (`FOR NO KEY UPDATE`), so
- * that the writes of one Project take turns, as they did in its object, and those of two Projects
+ * that the writes of one Project take turns (ADR-0002), and those of two Projects
  * never wait on each other; a read takes no lock and sees one snapshot. The timers of a Project,
  * the warning and lapse of its Leases and its erasure once deleted, are jobs (./jobs.ts), which
  * `projectJobs` runs.
  */
 export function serverProjects(pool: Pool): ProjectStore {
   return {
-    of: (id) => serverProject(pool, id),
-    readsWorkspaceLimits: true,
-    messagesThatAct: true,
+    of: (id, writer) => serverProject(pool, id, writer),
     create: (made, identityId, idempotency, now) =>
       createProject(pool, made, identityId, idempotency, now),
     recheckReviews: (workspaceIds, now) => recheckReviews(pool, workspaceIds, now),
@@ -212,7 +216,7 @@ async function createProject(
       return "workspace_not_found";
     }
     await client.query("SELECT set_config('batzar.project_id', $1, true)", [id]);
-    await client.query("INSERT INTO identifiers (id, region) VALUES ($1, $2)", [id, made.region]);
+    await client.query("INSERT INTO identifiers (id) VALUES ($1)", [id]);
     const published = await client.query(
       `INSERT INTO published_identifiers (kind, within, value, id)
          VALUES ('project_slug', $1, $2, $3) ON CONFLICT (kind, within, value) DO NOTHING`,
@@ -222,18 +226,10 @@ async function createProject(
       return notMade(client);
     }
     await client.query(
-      `INSERT INTO project_records (id, workspace_id, slug, name, region, visibility, created_at,
+      `INSERT INTO project_records (id, workspace_id, slug, name, visibility, created_at,
            review_policy)
-         VALUES ($1, $2, $3, $4, $5, 'private', $6, $7::jsonb)`,
-      [
-        id,
-        made.workspaceId,
-        made.slug,
-        made.name,
-        made.region,
-        new Date(now),
-        storedPolicy(made.review),
-      ],
+         VALUES ($1, $2, $3, $4, 'private', $5, $6::jsonb)`,
+      [id, made.workspaceId, made.slug, made.name, new Date(now), storedPolicy(made.review)],
     );
     for (const [rank, maintainer] of made.maintainers.entries()) {
       await client.query(
@@ -242,9 +238,9 @@ async function createProject(
       );
     }
     const indexed = await client.query(
-      `INSERT INTO projects (id, workspace_id, slug, region) VALUES ($1, $2, $3, $4)
+      `INSERT INTO projects (id, workspace_id, slug) VALUES ($1, $2, $3)
          ON CONFLICT (workspace_id, slug) DO NOTHING`,
-      [id, made.workspaceId, made.slug, made.region],
+      [id, made.workspaceId, made.slug],
     );
     if (indexed.rowCount === 0) {
       return notMade(client);
@@ -262,7 +258,6 @@ type ProjectRow = {
   workspace_id: string;
   slug: string;
   name: string;
-  region: "eu" | "us";
   visibility: "private";
   created_at: Date;
   review_policy: string | null;
@@ -278,9 +273,8 @@ type ProjectRow = {
 
 // The limits of the Project's Workspace are read from the Workspace's row, in the same snapshot, so
 // that a change of them reaches every Project of the Workspace in the transaction that makes it.
-// That holds while a Project and its Workspace share one database, as they do while the server
-// opens one Region (ADR-0022); a second Region would need another way.
-const projectColumns = `p.id, p.workspace_id, p.slug, p.name, p.region, p.visibility, p.created_at,
+// That holds while a Project and its Workspace share one database (ADR-0029).
+const projectColumns = `p.id, p.workspace_id, p.slug, p.name, p.visibility, p.created_at,
   p.review_policy::text AS review_policy, p.writes_per_agent, p.writes_per_owner,
   p.lease_timeout_minutes, w.writes_per_agent AS workspace_writes_per_agent,
   w.writes_per_owner AS workspace_writes_per_owner,
@@ -303,35 +297,121 @@ interface StoredProject {
   readonly eraseAt: number | undefined;
 }
 
+/**
+ * The read of `stored` for the Project `project`, a parameter or a quoted literal. The Maintainers
+ * come in the same statement: one round trip per Project read (#244).
+ */
+function storedRead(project: string, more = ""): string {
+  return `SELECT ${projectColumns},
+       ARRAY(SELECT m.id FROM project_maintainers m WHERE m.project_id = p.id ORDER BY m.rank)
+         AS maintainers${more}
+     FROM project_records p LEFT JOIN workspaces w ON w.id = p.workspace_id
+     WHERE p.id = ${project}`;
+}
+
+/** A row of `stored`'s read: the Project's columns and its Maintainers. */
+type StoredRow = ProjectRow & { maintainers: Array<string> };
+
+/**
+ * The rows of `storedRead` for the Project `id`, read under the lock of its row. Under READ
+ * COMMITTED a statement reads from the snapshot it took when it began: one that waited for the
+ * lock would read the Maintainers as they stood before the write it waited for, so that two
+ * removals that each leave an Owner could together leave none (#255). The lock is taken first, in
+ * a statement of its own, and the Project read in the next one, whose snapshot follows it: one
+ * round trip still, a simple query of two statements with quoted literals.
+ */
+async function lockedRows<Row extends StoredRow = StoredRow>(
+  client: PoolClient,
+  id: string,
+  more = "",
+): Promise<Array<Row>> {
+  const project = pg.escapeLiteral(id);
+  const answered: unknown = await client.query(
+    `SELECT 1 FROM project_records WHERE id = ${project} FOR NO KEY UPDATE;
+     ${storedRead(project, more)}`,
+  );
+  // The lock's result, then the Project's rows, typed as the parameterised read types them,
+  // PostgreSQL giving the columns.
+  const [, result] = z
+    .tuple([z.unknown(), z.object({ rows: z.array(z.custom<Row>()) })])
+    .parse(answered);
+  return result.rows;
+}
+
+/**
+ * The Project `id` under the lock of its row, for a write of `writing` (#268): in the same read,
+ * whether its Owner reaches it, as `reach` reads it at the edge, and whether the call of its
+ * Session has nothing to record there. Then the check of `writing`: a Project deleted, or one the
+ * writer may not reach, throws `ProjectGone`, and one they may only read `ProjectReadOnly`.
+ */
+async function lockedFor(
+  client: PoolClient,
+  id: string,
+  writing: Writing,
+  now: number,
+): Promise<{ project: ProjectRecord; recorded: boolean }> {
+  const project = pg.escapeLiteral(id);
+  const { inSession } = writing;
+  const recorded =
+    inSession === undefined
+      ? "false"
+      : recordedWithin(project, inSession.session, inSession.agent, now);
+  const [row] = await lockedRows<StoredRow & { reached: boolean; recorded: boolean }>(
+    client,
+    id,
+    `,
+       ${reachedBy(project, writing.ownerId)} AS reached,
+       ${recorded} AS recorded`,
+  );
+  const found = row === undefined ? undefined : storedOf(row);
+  if (row === undefined || found === undefined || found.deleted || !row.reached) {
+    throw new ProjectGone(id);
+  }
+  const access = writing.access(found.project);
+  if (access === undefined) {
+    throw new ProjectGone(id);
+  }
+  if (access !== "write") {
+    throw new ProjectReadOnly(id);
+  }
+  return { project: found.project, recorded: row.recorded };
+}
+
+/**
+ * Whether the Owner `ownerId`, a quoted literal, reaches the Project `project`: it has its entry in
+ * the index of Projects, and the Owner is a Member of its Workspace. A condition of a statement
+ * that runs after `set_config` names the Project.
+ */
+function reachedBy(project: string, ownerId: string): string {
+  return `EXISTS (
+         SELECT 1 FROM projects i JOIN workspace_members wm ON wm.workspace_id = i.workspace_id
+         WHERE i.id = ${project} AND wm.owner_id = ${pg.escapeLiteral(ownerId)}
+       )`;
+}
+
 /** The Project as stored, deleted or not, with whether it is deleted. */
 export async function stored(
   client: PoolClient,
   id: string,
   lock: boolean,
 ): Promise<StoredProject | undefined> {
-  const { rows } = await client.query<ProjectRow>(
-    `SELECT ${projectColumns} FROM project_records p LEFT JOIN workspaces w ON w.id = p.workspace_id
-     WHERE p.id = $1${lock ? " FOR NO KEY UPDATE OF p" : ""}`,
-    [id],
-  );
-  const [row] = rows;
-  if (row === undefined) {
-    return undefined;
-  }
-  const maintainers = await client.query<{ id: string }>(
-    "SELECT id FROM project_maintainers WHERE project_id = $1 ORDER BY rank",
-    [id],
-  );
+  const [row] = lock
+    ? await lockedRows(client, id)
+    : (await client.query<StoredRow>(storedRead("$1"), [id])).rows;
+  return row === undefined ? undefined : storedOf(row);
+}
+
+/** The Project that a row of `storedRead` holds. */
+function storedOf(row: StoredRow): StoredProject {
   return {
     project: {
       id: row.id,
       workspaceId: row.workspace_id,
       slug: row.slug,
       name: row.name,
-      region: row.region,
       visibility: row.visibility,
       createdAt: row.created_at.getTime(),
-      maintainers: maintainers.rows.map((maintainer) => maintainer.id),
+      maintainers: row.maintainers,
       review: readPolicy(row.review_policy),
       limits: limits(row.writes_per_agent, row.writes_per_owner, row.lease_timeout_minutes),
       workspaceLimits: limits(
@@ -356,13 +436,13 @@ async function inProject<T>(
   mode: "read" | "write",
   work: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
+  // The transaction opens and names its Project in one round trip (#244): a simple query of two
+  // statements, which takes no parameter, so the identifier goes in as a quoted literal.
+  const begin = mode === "read" ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN";
   return inTransaction(
     pool,
-    async (client) => {
-      await client.query("SELECT set_config('batzar.project_id', $1, true)", [id]);
-      return work(client);
-    },
-    mode === "read" ? "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY" : "BEGIN",
+    work,
+    `${begin}; SELECT set_config('batzar.project_id', ${pg.escapeLiteral(id)}, true)`,
   );
 }
 
@@ -377,18 +457,63 @@ function writing<T>(
   id: string,
   now: number,
   work: (transaction: ProjectTransaction) => Promise<T>,
+  writer?: Writing,
 ): Promise<T> {
   return inProject(pool, id, "write", async (client) => {
-    const found = await stored(client, id, true);
-    if (found === undefined || found.deleted) {
+    const locked = writer === undefined ? undefined : await lockedFor(client, id, writer, now);
+    const found = locked ?? (await stored(client, id, true));
+    if (found === undefined || ("deleted" in found && found.deleted)) {
       throw new ProjectGone(id);
     }
     const transaction = { client, project: found.project };
     await lapse(transaction, now);
+    // The call of the Session is recorded in the write's own transaction, under the lock (#268).
+    const inSession = writer?.inSession;
+    if (inSession !== undefined && locked?.recorded === false) {
+      const { identityId, session, agent } = inSession;
+      if ((await touchInProject(client, identityId, session.id, now, id)) !== undefined) {
+        await listSession(transaction, session, agent, now);
+      }
+    }
+    writer?.admitted(found.project);
     const result = await work(transaction);
     await scheduleLeases(transaction);
     return result;
   });
+}
+
+/**
+ * Who may write in the Project of `transaction`, read under its lock: a review, a change of its
+ * review policy and one of its Maintainers decide on it (#268).
+ */
+function writersOf(transaction: ProjectTransaction): Promise<Array<Reviewer>> {
+  const { client, project } = transaction;
+  return writersIn(client, project.workspaceId, project.id);
+}
+
+/**
+ * Lists the Session as active in the Project of `transaction`, which it acted in at `now`, and
+ * renews the Leases it holds there; how many Leases it renewed.
+ */
+async function listSession(
+  transaction: ProjectTransaction,
+  session: { readonly id: string; readonly openedAt: number },
+  agent: { readonly id: string; readonly handle: string },
+  now: number,
+): Promise<number> {
+  const { client, project } = transaction;
+  const renewed = await renew(transaction, session.id, now);
+  await client.query(
+    `INSERT INTO project_sessions (project_id, id, agent_id, agent_handle, opened_at,
+       last_activity_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (project_id, id) DO UPDATE SET agent_id = excluded.agent_id,
+       agent_handle = excluded.agent_handle, opened_at = excluded.opened_at,
+       last_activity_at = greatest(project_sessions.last_activity_at,
+         excluded.last_activity_at)`,
+    [project.id, session.id, agent.id, agent.handle, new Date(session.openedAt), new Date(now)],
+  );
+  return renewed;
 }
 
 /** The limits a change of settings names: a number sets one, `null` returns it to the default. */
@@ -409,6 +534,53 @@ async function isMaintainer(
     [projectId, agentId],
   );
   return rows.length > 0;
+}
+
+/**
+ * Makes the Maintainers of the Project `projectId` those of `next` from `current`: those that left
+ * go, and those that came follow the others, in the order they became Maintainers.
+ */
+async function setMaintainers(
+  client: PoolClient,
+  projectId: string,
+  current: ReadonlyArray<string>,
+  next: ReadonlyArray<string>,
+  now: number,
+): Promise<void> {
+  const gone = current.filter((id) => !next.includes(id));
+  if (gone.length > 0) {
+    await client.query(
+      "DELETE FROM project_maintainers WHERE project_id = $1 AND id = ANY($2::text[])",
+      [projectId, gone],
+    );
+  }
+  for (const id of next.filter((each) => !current.includes(each))) {
+    await client.query(
+      `INSERT INTO project_maintainers (project_id, id, added_at, rank)
+       SELECT $1, $2, $3, coalesce(max(rank) + 1, 0) FROM project_maintainers WHERE project_id = $1`,
+      [projectId, id, new Date(now)],
+    );
+  }
+}
+
+/** The Maintainers of the Project as they stand, if they changed after the position `after`. */
+async function maintainersChangedAfter(
+  client: PoolClient,
+  projectId: string,
+  after: number,
+): Promise<ReadonlyArray<string> | undefined> {
+  const { rows } = await client.query<{ maintainers_position: number }>(
+    "SELECT maintainers_position FROM project_records WHERE id = $1",
+    [projectId],
+  );
+  if ((rows[0]?.maintainers_position ?? 0) <= after) {
+    return undefined;
+  }
+  const maintainers = await client.query<{ id: string }>(
+    "SELECT id FROM project_maintainers WHERE project_id = $1 ORDER BY rank",
+    [projectId],
+  );
+  return maintainers.rows.map((maintainer) => maintainer.id);
 }
 
 /**
@@ -456,6 +628,8 @@ export function projectJobs(): Readonly<Record<JobKind, JobHandler>> {
       // before the job was set is seen.
       const writers = await writersIn(client, project.workspaceId, project.id);
       await retell({ client, project }, writers, now);
+      // The items of those who no longer reach the Project go to its Maintainers (#241).
+      await rehome({ client, project }, now);
     },
     async erase(client, job, now) {
       const found = await stored(client, job.projectId, false);
@@ -498,7 +672,7 @@ async function anonymise(client: PoolClient, projectId: string): Promise<void> {
 }
 
 /**
- * Sets, due at `at`, the job that anonymises each Project of the Region, after the deletion of an
+ * Sets, due at `at`, the job that anonymises each Project, after the deletion of an
  * account (#109): any of them may hold what its Agents wrote, since an Owner may have left a
  * Workspace before. One statement, as `recheckReviews`; a job already set is only brought forward.
  */
@@ -662,48 +836,135 @@ async function taskGuardOf(
     : taskGuard(transaction, found, made.content, made.supersedes, author.sessionId);
 }
 
-function serverProject(pool: Pool, id: string): ProjectHandle {
-  const read = <T>(work: (client: PoolClient) => Promise<T>) => inProject(pool, id, "read", work);
+/**
+ * Whether the Session `session` of `agent` is recorded in the Project `project` (a quoted literal)
+ * within the last minute of `now`, holds no Lease there that is due for renewal or warned of its
+ * lapse, and leaves no Lease of the Project past its time: then a call has nothing to write
+ * (#244). The Session's store must know the Project too, as `recordInProject` records it there
+ * first. A condition of a statement that runs after `set_config` names the Project.
+ */
+function recordedWithin(
+  project: string,
+  session: { readonly id: string; readonly openedAt: number },
+  agent: { readonly id: string; readonly handle: string },
+  now: number,
+): string {
+  const sessionId = pg.escapeLiteral(session.id);
+  return `EXISTS (
+         SELECT 1 FROM session_projects WHERE session_id = ${sessionId} AND project_id = ${project}
+       ) AND EXISTS (
+         SELECT 1 FROM project_sessions
+         WHERE project_id = ${project} AND id = ${sessionId} AND ended_at IS NULL
+           AND agent_id = ${pg.escapeLiteral(agent.id)} AND agent_handle = ${pg.escapeLiteral(agent.handle)}
+           AND opened_at = ${timestampLiteral(session.openedAt)}
+           AND last_activity_at > ${timestampLiteral(now - activityGranularity)}
+       ) AND NOT EXISTS (
+         -- A warned Lease was renewed 5 minutes or more ago, the floor of a timeout being 10, so
+         -- the minute already renews it: the warning only keeps that true if the floor moves.
+         SELECT 1 FROM leases
+         WHERE project_id = ${project} AND (expires_at <= ${timestampLiteral(now)} OR (session_id = ${sessionId}
+           AND (renewed_at <= ${timestampLiteral(now - activityGranularity)} OR warned_for IS NOT NULL)))
+       )`;
+}
+
+/**
+ * The Project `id` as `reach` reads it: one round trip, a simple query that names the Project and
+ * reads it in the same implicit transaction, with its index entry, whether `ownerId` is a Member of
+ * its Workspace, its Maintainers, and whether the Session's call has anything to record (#248).
+ */
+async function reach(
+  pool: Pool,
+  id: string,
+  ownerId: string,
+  inSession: Parameters<ProjectHandle["reach"]>[1],
+  now: number,
+): Promise<{ project: ProjectRecord; recorded: boolean } | undefined> {
+  const project = pg.escapeLiteral(id);
+  const recorded =
+    inSession === undefined
+      ? "false"
+      : recordedWithin(project, inSession.session, inSession.agent, now);
+  // A simple query of two statements answers with the result of each.
+  const answered: unknown = await pool.query(
+    `SELECT set_config('batzar.project_id', ${project}, true);
+     SELECT ${projectColumns},
+       ARRAY(SELECT m.id FROM project_maintainers m WHERE m.project_id = p.id ORDER BY m.rank)
+         AS maintainers,
+       ${recorded} AS recorded
+     FROM projects i
+     JOIN project_records p ON p.id = i.id
+     LEFT JOIN workspaces w ON w.id = p.workspace_id
+     WHERE i.id = ${project} AND p.deleted_at IS NULL
+       AND EXISTS (
+         SELECT 1 FROM workspace_members
+         WHERE workspace_id = i.workspace_id AND owner_id = ${pg.escapeLiteral(ownerId)}
+       )`,
+  );
+  const [, result] = reachAnswer.parse(answered);
+  const [row] = result.rows;
+  return row === undefined ? undefined : { project: storedOf(row).project, recorded: row.recorded };
+}
+
+/** What `reach` reads: the result of `set_config`, then the Project's row, if it is reached. */
+const reachAnswer = z.tuple([
+  z.unknown(),
+  z.object({ rows: z.array(z.custom<StoredRow & { recorded: boolean }>()) }),
+]);
+
+/** A time as a quoted literal of a simple query. */
+function timestampLiteral(ms: number): string {
+  return `${pg.escapeLiteral(new Date(ms).toISOString())}::timestamptz`;
+}
+
+function serverProject(pool: Pool, id: string, writer?: Writing): ProjectHandle {
+  // A handle for a writer reads nothing before one of its writes checked who writes (#268).
+  let admitted = writer === undefined;
+  const gate: Writing | undefined =
+    writer === undefined
+      ? undefined
+      : {
+          ...writer,
+          admitted: (project) => {
+            admitted = true;
+            writer.admitted(project);
+          },
+        };
+  const read = <T>(work: (client: PoolClient) => Promise<T>) => {
+    if (!admitted) {
+      throw new Error(`A read of the Project ${id} came before the check of who writes in it.`);
+    }
+    return inProject(pool, id, "read", work);
+  };
   const write = <T>(now: number, work: (transaction: ProjectTransaction) => Promise<T>) =>
-    writing(pool, id, now, work);
+    writing(pool, id, now, work, gate);
   // A read of Tasks first lapses the Leases past their time, as a write would, so that it never
   // shows a Lease held after it lapsed while its job is still to run.
+  // The check and the read share one transaction, and a second one runs only after a lapse (#244).
   const readTasksAt = async <T>(now: number, work: (client: PoolClient) => Promise<T>) => {
-    const due = await read(async (client) => {
+    const first = await read(async (client) => {
       const { rows } = await client.query(
         "SELECT 1 FROM leases WHERE project_id = $1 AND expires_at <= $2 LIMIT 1",
         [id, new Date(now)],
       );
-      return rows.length > 0;
+      return rows.length > 0
+        ? { due: true as const }
+        : { due: false as const, read: await work(client) };
     });
-    if (due) {
-      await write(now, () => Promise.resolve()).catch((error: unknown) => {
-        if (!isProjectGone(error)) {
-          throw error;
-        }
-      });
+    if (!first.due) {
+      return first.read;
     }
+    await write(now, () => Promise.resolve()).catch((error: unknown) => {
+      if (!isProjectGone(error)) {
+        throw error;
+      }
+    });
     return read(work);
   };
   return {
-    // The rows of every Project are in the server's one Region (ADR-0022).
-    probe: async () => ({ jurisdiction: serverRegion, schemaVersion: 0 }),
-
-    // The store makes a Project on the server, in one transaction with its Directory and index.
-    create: async () => {
-      throw new Error("On the server, a Project is made by its store: ProjectStore.create.");
-    },
-
     read: () =>
       read(async (client) => {
         const found = await stored(client, id, false);
         return found === undefined || found.deleted ? undefined : found.project;
-      }),
-
-    listen: () =>
-      read(async (client) => {
-        const found = await stored(client, id, false);
-        return found !== undefined && !found.deleted;
       }),
 
     deletion: () =>
@@ -763,7 +1024,7 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
         return found.project;
       }),
 
-    update: (settings, writer, writers, now, idempotency) =>
+    update: (settings, writer, now, idempotency) =>
       write(now, async (transaction) =>
         keyed<ProjectRecord, "project">(
           transaction,
@@ -778,10 +1039,9 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
                 return { error: { code: "not_maintainer" } };
               }
               if (settings.review !== undefined) {
-                const review = changed(project.review, settings.review);
-                const refused = policyRefusal(review, project.maintainers, writers, {
-                  returns: true,
-                });
+                const writers = await writersOf(transaction);
+                const review = changed(project.review, settings.review(project.review));
+                const refused = policyRefusal(review, project.maintainers, writers);
                 if (refused !== undefined) {
                   return { error: refused };
                 }
@@ -790,7 +1050,7 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
                   [id, storedPolicy(review)],
                 );
                 // The reviewers of the Tasks in review learn of it in this same transaction.
-                await retell({ client, project: { ...project, review } }, writers ?? [], now);
+                await retell({ client, project: { ...project, review } }, writers, now);
               }
               for (const [name, column] of limitColumns) {
                 const value = settings.limits?.[name];
@@ -811,24 +1071,62 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
         ),
       ),
 
-    // The Project reads its Workspace's limits from the Workspace's row: there is nothing to follow.
-    followWorkspace: async () => {},
+    changeMaintainers: (change, writer, now, idempotency) =>
+      write(now, async (transaction) =>
+        keyed<ProjectRecord, "project">(
+          transaction,
+          writer,
+          now,
+          idempotency,
+          "project",
+          async (replay) => {
+            const { client, project } = transaction;
+            if (replay === undefined) {
+              const writers = await writersOf(transaction);
+              const maintainers = changedMaintainers(project.maintainers, change, writer, writers);
+              if ("code" in maintainers) {
+                return { error: maintainers };
+              }
+              if (maintainers !== project.maintainers) {
+                await setMaintainers(client, id, project.maintainers, maintainers, now);
+                // The change takes a position in the Project's order, which a catch-up from a
+                // cursor before it reports with the Maintainers as they now stand.
+                const position = await nextPosition(client, id);
+                await client.query(
+                  "UPDATE project_records SET maintainers_position = $2 WHERE id = $1",
+                  [id, position],
+                );
+                // The Tasks in review are told again under the new Maintainers, in this same
+                // transaction: a reviewer added is asked, one removed settled, and the Maintainers
+                // learn of a result nobody left may review (#156).
+                await retell({ client, project: { ...project, maintainers } }, writers, now);
+              }
+            }
+            const updated = await stored(client, id, false);
+            return {
+              ok: updated?.project ?? project,
+              made: { kind: "project", projectId: id },
+            };
+          },
+        ),
+      ),
 
-    recordSession: (session, agent, now) =>
-      write(now, async (transaction) => {
-        const { client } = transaction;
-        await renew(transaction, session.id, now);
-        await client.query(
-          `INSERT INTO project_sessions (project_id, id, agent_id, agent_handle, opened_at,
-             last_activity_at)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (project_id, id) DO UPDATE SET agent_id = excluded.agent_id,
-             agent_handle = excluded.agent_handle, opened_at = excluded.opened_at,
-             last_activity_at = greatest(project_sessions.last_activity_at,
-               excluded.last_activity_at)`,
-          [id, session.id, agent.id, agent.handle, new Date(session.openedAt), new Date(now)],
-        );
-      }),
+    reach: (ownerId, inSession, now) => reach(pool, id, ownerId, inSession, now),
+
+    recordSession: async (session, agent, now) => {
+      await inProject(pool, id, "write", async (client) => {
+        const found = await stored(client, id, true);
+        if (found === undefined || found.deleted) {
+          throw new ProjectGone(id);
+        }
+        const transaction = { client, project: found.project };
+        const changed =
+          (await lapse(transaction, now)) + (await listSession(transaction, session, agent, now));
+        if (changed > 0) {
+          await scheduleLeases(transaction);
+        }
+      });
+    },
 
     endSession: (sessionId, now) =>
       inProject(pool, id, "write", async (client) => {
@@ -901,6 +1199,13 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
     thread: (threadId) => read((client) => readThread(client, id, threadId)),
     threads: (page) => read((client) => readThreads(client, id, page)),
     messages: (page) => read((client) => readMessagesAfter(client, id, page)),
+    threadWithMessages: (threadId, page) =>
+      read(async (client) => {
+        const thread = await readThread(client, id, threadId);
+        return thread === undefined
+          ? undefined
+          : { thread, page: await readMessagesAfter(client, id, { ...page, threadId }) };
+      }),
 
     openDiscussion: (made, author, now, idempotency) =>
       write(now, (transaction) =>
@@ -991,13 +1296,30 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
       write(now, (transaction) =>
         releaseLease(transaction, taskId, handoff, actor, now, idempotency, gates),
       ),
-    closeTask: (taskId, result, actor, writers, now, idempotency, reviewAgain) =>
-      write(now, (transaction) =>
-        closeTask(transaction, taskId, result, actor, writers, now, idempotency, reviewAgain),
+    closeTask: (taskId, result, actor, now, idempotency, reviewAgain) =>
+      write(now, async (transaction) =>
+        closeTask(
+          transaction,
+          taskId,
+          result,
+          actor,
+          await writersOf(transaction),
+          now,
+          idempotency,
+          reviewAgain,
+        ),
       ),
-    reviewTask: (taskId, review, actor, writers, now, idempotency) =>
-      write(now, (transaction) =>
-        reviewTask(transaction, taskId, review, actor, writers, now, idempotency),
+    reviewTask: (taskId, review, actor, now, idempotency) =>
+      write(now, async (transaction) =>
+        reviewTask(
+          transaction,
+          taskId,
+          review,
+          actor,
+          await writersOf(transaction),
+          now,
+          idempotency,
+        ),
       ),
     cancelTask: (taskId, reason, actor, now, idempotency, replacedBy) =>
       write(now, (transaction) =>
@@ -1049,6 +1371,7 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
           heldCount: counts.held,
           heldHereCount: counts.heldHere,
           head: await head(client, id),
+          maintainers: await maintainersChangedAfter(client, id, after),
         };
       }),
 
@@ -1070,10 +1393,5 @@ function serverProject(pool: Pool, id: string): ProjectHandle {
       write(now, (transaction) => acknowledge(transaction, messageId, author, now, idempotency)),
 
     exportProject: (now, limit) => startExport(pool, id, now, limit),
-
-    destroy: () =>
-      inProject(pool, id, "write", async (client) => {
-        await client.query("DELETE FROM project_records WHERE id = $1", [id]);
-      }),
   };
 }

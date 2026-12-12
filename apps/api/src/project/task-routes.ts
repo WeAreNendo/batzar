@@ -1,11 +1,9 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { writersOf } from "./review-policy.ts";
 import type { Api } from "../app.ts";
 import {
   errorResponses,
   invalidCursor,
   invalidPageToken,
-  notOnThisDeployment,
   planRefRepeated,
   planRefUnknown,
   taskNotFound,
@@ -48,12 +46,12 @@ import {
   cursorOf,
   inProject,
   iso,
-  messagesThatAct,
   messageFields,
   messageId,
   positionOf,
   projectParams,
   recipientsNeeded,
+  agentWriting,
   refusalTo,
   renderMessage,
   readingProject,
@@ -61,9 +59,8 @@ import {
   writingProject,
   security,
   threadId,
-  protocolNotHere,
 } from "./thread-routes.ts";
-import type { ReadingProject } from "./thread-routes.ts";
+import type { ProjectCall } from "./thread-routes.ts";
 
 /**
  * Tasks and Leases (ADR-0007): an Author lays out work as Tasks that wait on their Dependencies;
@@ -282,14 +279,6 @@ function gatesOf(fields: {
     notBefore: fields.not_before === undefined ? undefined : Date.parse(fields.not_before),
     questions: fields.questions,
   };
-}
-
-/** Whether a request sets gates, which the server alone takes until #175. */
-function setsGates(fields: {
-  not_before?: string | undefined;
-  questions?: Array<string> | undefined;
-}): boolean {
-  return fields.not_before !== undefined || (fields.questions ?? []).length > 0;
 }
 
 const NewTask = z
@@ -877,7 +866,7 @@ function excerptOf(excerpt: TaskExcerpt): z.infer<typeof Excerpt> {
 
 /** A take as the taker sees it: the Task, with its description where the store gives it. */
 async function renderTaken(
-  found: ReadingProject,
+  found: ProjectCall,
   taken: TakenTaskRecord,
 ): Promise<z.infer<typeof TakenTask>> {
   const { description } = taken;
@@ -893,7 +882,7 @@ async function renderTaken(
 }
 
 /** A Task a call changed, with the Message it wrote, as the caller sees them. */
-async function renderChanged(found: ReadingProject, task: TaskRecord, message: MessageRecord) {
+async function renderChanged(found: ProjectCall, task: TaskRecord, message: MessageRecord) {
   const standings = await standingsIn(found, [task, message]);
   return { ...renderTask(task, standings), message: renderMessage(message, standings) };
 }
@@ -958,21 +947,9 @@ export function registerTasks(api: Api): void {
     const { project_id: id } = c.req.valid("param");
     const body = c.req.valid("json");
     const now = Date.now();
-    const found = await writingProject(c.env, c.get("reader"), id, now);
+    const found = await writingProject(c.env, c.get("reader"), id);
     if ("error" in found) {
       return c.json(found.error, found.status);
-    }
-    const notHere =
-      protocolNotHere(c.env, found, body) ??
-      (messagesThatAct(c.env, found)
-        ? undefined
-        : body.priority !== undefined
-          ? notOnThisDeployment("The priority of a Task")
-          : setsGates(body)
-            ? notOnThisDeployment("The gates of a Task")
-            : undefined);
-    if (notHere !== undefined) {
-      return c.json(notHere, 400);
     }
     const idempotency = await idempotencyOf(c.req.valid("header")["idempotency-key"], [
       "task_create",
@@ -1034,7 +1011,7 @@ export function registerTasks(api: Api): void {
       return c.json(invalidCursor(), 400);
     }
     const now = Date.now();
-    const found = await inProject(c.env, c.get("caller"), c.get("session"), id, "read", now);
+    const found = await inProject(c.env, c.get("caller"), c.get("session"), id, now);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
@@ -1068,7 +1045,7 @@ export function registerTasks(api: Api): void {
     const { project_id: id, task_id: task } = c.req.valid("param");
     const now = Date.now();
     const session = c.get("session");
-    const found = await inProject(c.env, c.get("caller"), session, id, "write", now);
+    const found = await agentWriting(c.env, c.get("caller"), session, id);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
@@ -1098,12 +1075,9 @@ export function registerTasks(api: Api): void {
     const { project_id: id } = c.req.valid("param");
     const now = Date.now();
     const session = c.get("session");
-    const found = await inProject(c.env, c.get("caller"), session, id, "write", now);
+    const found = await agentWriting(c.env, c.get("caller"), session, id);
     if ("error" in found) {
       return c.json(found.error, found.status);
-    }
-    if (found.object.takeNext === undefined) {
-      return c.json(notOnThisDeployment("Taking the next ready Task"), 400);
     }
     const idempotency = await idempotencyOf(c.req.valid("header")["idempotency-key"], [
       "task_take",
@@ -1122,12 +1096,9 @@ export function registerTasks(api: Api): void {
     const { project_id: id, task_id: task } = c.req.valid("param");
     const body = c.req.valid("json");
     const now = Date.now();
-    const found = await writingProject(c.env, c.get("reader"), id, now);
+    const found = await writingProject(c.env, c.get("reader"), id);
     if ("error" in found) {
       return c.json(found.error, found.status);
-    }
-    if (found.object.updateTask === undefined) {
-      return c.json(notOnThisDeployment("Changing the priority and the gates of a Task"), 400);
     }
     if (!taskId.safeParse(task).success) {
       return c.json(taskNotFound(), 404);
@@ -1166,12 +1137,9 @@ export function registerTasks(api: Api): void {
     const { project_id: id } = c.req.valid("param");
     const body = c.req.valid("json");
     const now = Date.now();
-    const found = await writingProject(c.env, c.get("reader"), id, now);
+    const found = await writingProject(c.env, c.get("reader"), id);
     if ("error" in found) {
       return c.json(found.error, found.status);
-    }
-    if (found.object.createPlan === undefined) {
-      return c.json(notOnThisDeployment("A plan of Tasks"), 400);
     }
     const planned = plannedTasks(body.tasks, now);
     if ("error" in planned) {
@@ -1207,20 +1175,12 @@ export function registerTasks(api: Api): void {
     const body = c.req.valid("json");
     const now = Date.now();
     const session = c.get("session");
-    const found = await inProject(c.env, c.get("caller"), session, id, "write", now);
+    const found = await agentWriting(c.env, c.get("caller"), session, id);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
     if (!taskId.safeParse(task).success) {
       return c.json(taskNotFound(), 404);
-    }
-    const notHere =
-      protocolNotHere(c.env, found, body) ??
-      (setsGates(body) && !messagesThatAct(c.env, found)
-        ? notOnThisDeployment("Parking a Task with gates")
-        : undefined);
-    if (notHere !== undefined) {
-      return c.json(notHere, 400);
     }
     const idempotency = await idempotencyOf(c.req.valid("header")["idempotency-key"], [
       "lease_release",
@@ -1249,20 +1209,12 @@ export function registerTasks(api: Api): void {
     const body = c.req.valid("json");
     const now = Date.now();
     const session = c.get("session");
-    const found = await inProject(c.env, c.get("caller"), session, id, "write", now);
+    const found = await agentWriting(c.env, c.get("caller"), session, id);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
     if (!taskId.safeParse(task).success) {
       return c.json(taskNotFound(), 404);
-    }
-    const notHere =
-      protocolNotHere(c.env, found, body) ??
-      (body.review_again && !messagesThatAct(c.env, found)
-        ? notOnThisDeployment("A result that asks for review again (review_again)")
-        : undefined);
-    if (notHere !== undefined) {
-      return c.json(notHere, 400);
     }
     const idempotency = await idempotencyOf(c.req.valid("header")["idempotency-key"], [
       "task_close",
@@ -1274,7 +1226,6 @@ export function registerTasks(api: Api): void {
       task,
       { messageId: newId("msg", now), content: contentOf({ ...body, type: "result" }) },
       actorOf(found.agent, session),
-      await writersOf(c.env, found.reached.project),
       now,
       idempotency,
       body.review_again,
@@ -1290,16 +1241,12 @@ export function registerTasks(api: Api): void {
     const { project_id: id, task_id: task } = c.req.valid("param");
     const body = c.req.valid("json");
     const now = Date.now();
-    const found = await writingProject(c.env, c.get("reader"), id, now);
+    const found = await writingProject(c.env, c.get("reader"), id);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
     if (!taskId.safeParse(task).success) {
       return c.json(taskNotFound(), 404);
-    }
-    const notHere = protocolNotHere(c.env, found, body);
-    if (notHere !== undefined) {
-      return c.json(notHere, 400);
     }
     const idempotency = await idempotencyOf(c.req.valid("header")["idempotency-key"], [
       "task_review",
@@ -1314,7 +1261,6 @@ export function registerTasks(api: Api): void {
         content: { ...contentOf({ ...body, type: "review" }), verdict: body.verdict },
       },
       found.author,
-      await writersOf(c.env, found.reached.project),
       now,
       idempotency,
     );
@@ -1329,15 +1275,12 @@ export function registerTasks(api: Api): void {
     const { project_id: id, task_id: task } = c.req.valid("param");
     const body = c.req.valid("json");
     const now = Date.now();
-    const found = await writingProject(c.env, c.get("reader"), id, now);
+    const found = await writingProject(c.env, c.get("reader"), id);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
     if (!taskId.safeParse(task).success) {
       return c.json(taskNotFound(), 404);
-    }
-    if (body.replaced_by !== undefined && !messagesThatAct(c.env, found)) {
-      return c.json(notOnThisDeployment("A replacement of a cancelled Task (replaced_by)"), 400);
     }
     const idempotency = await idempotencyOf(c.req.valid("header")["idempotency-key"], [
       "task_cancel",
@@ -1377,7 +1320,7 @@ export function registerTasks(api: Api): void {
     const { project_id: id, task_id: task } = c.req.valid("param");
     const { depends_on: target } = c.req.valid("json");
     const now = Date.now();
-    const found = await writingProject(c.env, c.get("reader"), id, now);
+    const found = await writingProject(c.env, c.get("reader"), id);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
@@ -1401,7 +1344,7 @@ export function registerTasks(api: Api): void {
   api.openapi(dependencyRemove, async (c) => {
     const { project_id: id, task_id: task, depends_on: target } = c.req.valid("param");
     const now = Date.now();
-    const found = await writingProject(c.env, c.get("reader"), id, now);
+    const found = await writingProject(c.env, c.get("reader"), id);
     if ("error" in found) {
       return c.json(found.error, found.status);
     }

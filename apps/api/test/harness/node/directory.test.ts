@@ -1,12 +1,13 @@
 import { createHash } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
-import { freshMailbox, signUp } from "../../ceremony.ts";
+import { z } from "zod";
+import { claimedAgent, freshMailbox, fromAgent, signUp } from "../../ceremony.ts";
+import { sessionFor } from "../../session.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
 
 // ADR-0001: the Directory of the server, the tables `identifiers` and `published_identifiers` of
-// its one database, never holds an email address, not even hashed, as the D1 database of the
-// Workers runtime does not (../workers/directory.test.ts).
+// its one database, never holds an email address, not even hashed.
 
 let pool: pg.Pool;
 
@@ -25,8 +26,7 @@ const hashed = createHash("sha256").update(email).digest("hex");
 /** Every value of the Directory's tables, as text. */
 async function directoryValues(): Promise<ReadonlyArray<string>> {
   const { rows } = await pool.query<{ value: string }>(
-    `SELECT id AS value FROM identifiers UNION ALL SELECT region FROM identifiers
-     UNION ALL SELECT kind FROM published_identifiers UNION ALL SELECT within FROM published_identifiers
+    `SELECT id AS value FROM identifiers UNION ALL SELECT kind FROM published_identifiers UNION ALL SELECT within FROM published_identifiers
      UNION ALL SELECT value FROM published_identifiers UNION ALL SELECT id FROM published_identifiers`,
   );
   return rows.map((row) => row.value);
@@ -37,14 +37,11 @@ describe("the Directory on the server refuses email addresses", () => {
     "through its schema, for %s",
     async (value) => {
       const id = `own_${"0".repeat(26)}`;
-      await pool.query(
-        "INSERT INTO identifiers (id, region) VALUES ($1, 'eu') ON CONFLICT DO NOTHING",
-        [id],
-      );
+      await pool.query("INSERT INTO identifiers (id) VALUES ($1) ON CONFLICT DO NOTHING", [id]);
 
-      await expect(
-        pool.query("INSERT INTO identifiers (id, region) VALUES ($1, 'eu')", [value]),
-      ).rejects.toThrow(/violates check constraint/);
+      await expect(pool.query("INSERT INTO identifiers (id) VALUES ($1)", [value])).rejects.toThrow(
+        /violates check constraint/,
+      );
       await expect(
         pool.query(
           "INSERT INTO published_identifiers (kind, value, id) VALUES ('agent_handle', $1, $2)",
@@ -54,7 +51,7 @@ describe("the Directory on the server refuses email addresses", () => {
     },
   );
 
-  test("by having no column beyond identifiers, Regions and published identifiers", async () => {
+  test("by having no column beyond identifiers and published identifiers", async () => {
     const { rows } = await pool.query<{ name: string }>(
       `SELECT table_name || '.' || column_name AS name FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name IN ('identifiers', 'published_identifiers')
@@ -64,7 +61,6 @@ describe("the Directory on the server refuses email addresses", () => {
     // A new column here must hold no email address, hashed or not, and no content (ADR-0001).
     expect(rows.map((row) => row.name)).toEqual([
       "identifiers.id",
-      "identifiers.region",
       "published_identifiers.id",
       "published_identifiers.kind",
       "published_identifiers.value",
@@ -74,7 +70,7 @@ describe("the Directory on the server refuses email addresses", () => {
 
   test("and holds none after an Owner signs up through the API", async () => {
     const address = freshMailbox();
-    const { ownerId } = await signUp("eu", address);
+    const { ownerId } = await signUp(address);
     const forms = [
       address,
       address.split("@")[0] ?? address,
@@ -88,5 +84,31 @@ describe("the Directory on the server refuses email addresses", () => {
         expect(value).not.toContain(form.slice(0, 16));
       }
     }
+  });
+});
+
+describe("a Project on the server", () => {
+  test("is recorded in the Directory with its identifier and slug, and nothing else", async () => {
+    const agent = await claimedAgent();
+    const name = "A name the Directory never holds";
+    const response = await fromAgent("/v1/projects", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${agent.accessToken}`,
+        "batzar-session": await sessionFor(agent.accessToken),
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ name, slug: "residency" }),
+    });
+    expect(response.status).toBe(201);
+    const { id } = z.object({ id: z.string() }).parse(await response.json());
+
+    const recorded = await pool.query("SELECT * FROM identifiers WHERE id = $1", [id]);
+    expect(recorded.rows).toEqual([{ id }]);
+    const published = await pool.query("SELECT * FROM published_identifiers WHERE id = $1", [id]);
+    expect(published.rows).toEqual([
+      { kind: "project_slug", within: agent.workspace.id, value: "residency", id },
+    ]);
+    expect((await directoryValues()).join("\n")).not.toContain(name);
   });
 });

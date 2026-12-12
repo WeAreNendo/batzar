@@ -1,12 +1,13 @@
+import type { StoreBindings } from "../env.ts";
+import type { Stores } from "../stores.ts";
 import { newId } from "../ids.ts";
-import { openRegions, regional } from "../regions.ts";
-import type { RegionalBindings, RegionalStorage } from "../regions.ts";
 import { authSecret, keyedHash } from "../owners/signing.ts";
 import { claimCodeLifetimeMs, claimPollIntervalSeconds, wrongCodesPerClaim } from "./policy.ts";
 import { newSecret, sha256Hex } from "./secrets.ts";
+import type { Env } from "../env.ts";
 
 /**
- * Claim ceremonies (auth.md, ADR-0005), stored in the Region of their registration. The Agent
+ * Claim ceremonies (auth.md, ADR-0005), stored with their registration. The Agent
  * starts one and shows its human a six-digit code and a link; the link carries a token that finds
  * the ceremony, and the signed-in Owner types the code on the claim page. Neither is stored as
  * sent: the link token as its SHA-256, the code as an HMAC with `AUTH_SECRET`.
@@ -34,7 +35,7 @@ function newUserCode(): string {
   }
 }
 
-async function codeHash(env: Pick<Cloudflare.Env, "AUTH_SECRET">, id: string, code: string) {
+async function codeHash(env: Pick<Env, "AUTH_SECRET">, id: string, code: string) {
   return keyedHash(authSecret(env), `claim-code:${id}:${code}`);
 }
 
@@ -53,8 +54,8 @@ export interface StartedClaim {
  * and the link token, in plaintext this once.
  */
 export async function startClaim(
-  env: Pick<Cloudflare.Env, "AUTH_SECRET">,
-  storage: RegionalStorage,
+  env: Pick<Env, "AUTH_SECRET">,
+  storage: Stores,
   registration: { id: string; claimTokenExpiresAt: number },
   now: number,
   deliver?: (started: StartedClaim) => Promise<void>,
@@ -76,25 +77,19 @@ export async function startClaim(
   return started;
 }
 
-/** The ceremony a claim link names, in whichever Region holds it. */
+/** The ceremony a claim link names. */
 export async function attemptForLink(
-  env: RegionalBindings,
+  env: StoreBindings,
   linkToken: string,
-): Promise<{ storage: RegionalStorage; attempt: ClaimAttempt } | undefined> {
-  const hash = await sha256Hex(linkToken);
-  const found = await Promise.all(
-    openRegions(env).map(async (region) => {
-      const storage = regional(env, region);
-      const attempt = await storage.accounts.claims.findByLinkToken(hash);
-      return attempt === undefined ? undefined : { storage, attempt };
-    }),
-  );
-  return found.find((entry) => entry !== undefined);
+): Promise<{ storage: Stores; attempt: ClaimAttempt } | undefined> {
+  const storage = env.STORES;
+  const attempt = await storage.accounts.claims.findByLinkToken(await sha256Hex(linkToken));
+  return attempt === undefined ? undefined : { storage, attempt };
 }
 
 /** The latest ceremony of a registration that was not superseded, if any. */
 export async function latestAttempt(
-  storage: RegionalStorage,
+  storage: Stores,
   registrationId: string,
 ): Promise<ClaimAttempt | undefined> {
   return storage.accounts.claims.latest(registrationId);
@@ -105,7 +100,7 @@ export async function latestAttempt(
  * the interval allows (a second of slack, for the network).
  */
 export async function recordPoll(
-  storage: RegionalStorage,
+  storage: Stores,
   attemptId: string,
   now: number,
 ): Promise<boolean> {
@@ -118,8 +113,8 @@ export async function recordPoll(
 
 /** Whether `code` is the ceremony's code. */
 export async function isCode(
-  env: Pick<Cloudflare.Env, "AUTH_SECRET">,
-  storage: RegionalStorage,
+  env: Pick<Env, "AUTH_SECRET">,
+  storage: Stores,
   attemptId: string,
   code: string,
 ): Promise<boolean> {
@@ -133,12 +128,12 @@ export async function isCode(
  * cannot pass the limit together. Returns `false` when the ceremony accepts no more attempts. An
  * attempt that turns out right is given back.
  */
-export async function takeAttempt(storage: RegionalStorage, attemptId: string): Promise<boolean> {
+export async function takeAttempt(storage: Stores, attemptId: string): Promise<boolean> {
   return storage.accounts.claims.takeAttempt(attemptId, wrongCodesPerClaim);
 }
 
 /** Gives back an attempt counted by `takeAttempt` whose code was right. */
-export async function giveBackAttempt(storage: RegionalStorage, attemptId: string): Promise<void> {
+export async function giveBackAttempt(storage: Stores, attemptId: string): Promise<void> {
   await storage.accounts.claims.giveBackAttempt(attemptId);
 }
 
@@ -147,7 +142,7 @@ export async function giveBackAttempt(storage: RegionalStorage, attemptId: strin
  * in progress at `now`: decided, superseded or expired.
  */
 export async function decide(
-  storage: RegionalStorage,
+  storage: Stores,
   attemptId: string,
   status: "completed" | "refused",
   now: number,
@@ -156,6 +151,6 @@ export async function decide(
 }
 
 /** Puts back in progress a ceremony whose completion failed after it was decided. */
-export async function undecide(storage: RegionalStorage, attemptId: string): Promise<void> {
+export async function undecide(storage: Stores, attemptId: string): Promise<void> {
   await storage.accounts.claims.undecide(attemptId);
 }

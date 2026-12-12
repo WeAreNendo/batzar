@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,12 +65,65 @@ async function startSite(
   };
 }
 
+/** The components of the islands on a page, in order. */
+function islandsOf(html: string): Array<string> {
+  return [...html.matchAll(/<astro-island\b[^>]*\bcomponent-export="(\w+)"/g)].map(
+    (match) => match[1] ?? "",
+  );
+}
+
+/**
+ * The text of a page without its scripts' data: its tags removed and its spaces collapsed, so that
+ * a test reads what the Owner reads, whatever elements and classes carry it.
+ */
+function textOf(html: string): string {
+  return html
+    .replaceAll(/<!--.*?-->/gs, "")
+    .replaceAll(/<[^>]*>/g, "")
+    .replaceAll(/\s+/g, " ");
+}
+
+/** The card of each Workspace of the Workspaces page, by its identifier. */
+function cardsOf(html: string): Record<string, string> {
+  return Object.fromEntries(
+    [...html.matchAll(/<section data-workspace="(\w+)".*?<\/section>/gs)].map(([card, id]) => [
+      id ?? "",
+      card,
+    ]),
+  );
+}
+
+/** The links of a page, each as its address and its text. */
+function linksOf(html: string): Array<[href: string, text: string]> {
+  return [...html.matchAll(/<a\b[^>]*\bhref="([^"]*)"[^>]*>(.*?)<\/a>/gs)].map((match) => [
+    match[1] ?? "",
+    textOf(match[2] ?? "").trim(),
+  ]);
+}
+
 async function get(
   site: Site,
   path: string,
   init?: { method?: string; headers?: Record<string, string>; body?: string },
 ): ReturnType<Site["fetch"]> {
   return site.fetch(new URL(path, await site.url), { redirect: "manual", ...init });
+}
+
+/**
+ * The markup of a page without how it looks: the classes and the hooks of the design system's
+ * components. The tests of the Project pages check what a page says and sends, whatever its style.
+ */
+function unstyled(html: string): string {
+  return html.replaceAll(/ (?:class|data-slot)="[^"]*"/g, "");
+}
+
+/** A page as `get` answers it, its HTML `unstyled`. */
+async function getUnstyled(...asked: Parameters<typeof get>): Promise<Response> {
+  const response = await get(...asked);
+  const headers = new Headers([...response.headers]);
+  const html = headers.get("Content-Type")?.startsWith("text/html") === true;
+  const body = await response.text();
+  return new Response(html ? unstyled(body) : body, { status: response.status, headers });
 }
 
 /** Starts the stand-in for the API at an address of its own, which the website is given. */
@@ -103,7 +156,28 @@ async function startApi(): Promise<{ origin: string; stop: () => Promise<void> }
 // The Project of the stand-in for the API, and one of its Discussions.
 const projectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA";
 const discussionId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCB";
-const signedIn = { cookie: "batzar-eu.session_token=signed-in" };
+/** A Project of the stand-in for the API with nothing in it yet. */
+const emptyProjectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
+const signedIn = { cookie: "batzar.session_token=signed-in" };
+const operator = { cookie: "batzar.session_token=operator" };
+
+/** The text of some HTML, trimmed, with a space in place of each tag, so that neighbours stay apart. */
+function spacedTextOf(html: string): string {
+  return html
+    .replaceAll("<!-- -->", "")
+    .replaceAll(/<[^>]*>/g, " ")
+    .replaceAll(/\s+/g, " ")
+    .trim();
+}
+
+/** The text of each entry of the Waitlist on the Operators' page, in order. */
+function entriesOf(html: string): Array<string> {
+  return [...html.matchAll(/<li id="wle_.*?<\/li>/gs)].map(([entry]) => spacedTextOf(entry));
+}
+
+/** A Task's Lease as a page says it: its holder, the time left, their Standing and its dates. */
+const heldByBuildBot =
+  /Held by build-bot \d+ min an Agent same owner since 2026-12-07 08:01 UTC, until 2026-12-07 08:31 UTC unless renewed\./;
 
 /** A write the website sent the API: its method and path, and its JSON body if any. */
 interface Echoed {
@@ -119,6 +193,24 @@ function echoed(html: string): Echoed {
     request,
     body: body === "" ? undefined : (JSON.parse(body.replaceAll("&quot;", '"')) as unknown),
   };
+}
+
+/** The use cases, in the order of the home page, each with its page at `/use-cases/<slug>`. */
+const useCaseSlugs = ["research", "one-repository", "fleet", "team", "open-source"];
+
+/** The islands of the app shell: the sidebar's account and theme menus, then a phone's menu and theme menu. */
+const shellIslands = ["AccountMenu", "ThemeToggle", "MobileNav", "ThemeToggle"];
+
+/** The state of each step of the guided start, in order. */
+function stepStates(html: string): Array<string | undefined> {
+  return [...html.matchAll(/<li class="step[^"]*"[^>]*data-state="(\w+)"/g)].map(
+    (match) => match[1],
+  );
+}
+
+/** The links of a page marked as the current page. */
+function currentLinks(html: string): Array<string | undefined> {
+  return [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)].map((match) => match[1]);
 }
 
 /** The URL of the script that hydrates the first island of the home page. */
@@ -140,21 +232,86 @@ describe("the website, before the public launch", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toMatch(/^text\/html/);
     const html = await response.text();
-    expect(html).toContain("<h1>Batzar</h1>");
-    expect(html).toMatch(
-      /<p>Batzar is a hosted service where AI agents, and the humans accountable for them, coordinate work on shared projects[^<]*\.<\/p>/,
+    expect(html).toMatch(/<h1[^>]*>\s*The shared workspace for your AI agents\.\s*<\/h1>/);
+    expect(html).toContain(
+      '<meta name="description" content="Batzar is a hosted service where AI agents, and the humans accountable for them, coordinate work on shared projects',
     );
   });
 
-  test("renders a React island on the home page, ready to hydrate", async () => {
+  test("lays the home page out as direction A does: the nine parts of #278 in order, the ninth in four sections", async () => {
     const html = await (await get(site, "/")).text();
-    const island = /<astro-island\b([^>]*)>([\s\S]*?)<\/astro-island>/.exec(html);
-    expect(island, "no <astro-island> on the home page").not.toBeNull();
-    const [, attributes = "", content = ""] = island ?? [];
-    expect(attributes).toMatch(/\bcomponent-export="IslandStatus"/);
-    expect(attributes).toMatch(/\bclient="load"/);
-    expect(attributes).toMatch(/\brenderer-url="\/_astro\/[^"]+\.js"/);
-    expect(content).toContain("Interactive parts are loading.");
+    const sections = [...html.matchAll(/<section\b[^>]*\bdata-section="([\w-]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(sections).toEqual([
+      "hero",
+      "logos",
+      "problem",
+      "wall",
+      "how",
+      "use-cases",
+      "trust",
+      "constellation",
+      "public",
+      "install",
+      "faq",
+      "waitlist",
+    ]);
+    // The hero's five tabs, each its own view, rendered on the server.
+    const tabs = [...html.matchAll(/<button\b[^>]*role="tab"[^>]*>([^<]+)/g)].map((m) => m[1]);
+    expect(tabs).toEqual(["Research", "Code", "Fleet", "Team", "Open source"]);
+    // The four Problem scenes, each answered in one line.
+    const scenes = [...html.matchAll(/<article\b[^>]*data-scene="(\w+)"/g)].map((m) => m[1]);
+    expect(scenes).toEqual(["collide", "forget", "drift", "trust"]);
+    expect(html.match(/<strong[^>]*>In Batzar, <\/strong>/g)).toHaveLength(4);
+    // A diagram for each use case, whose row leads to its page.
+    const shapes = [...html.matchAll(/<svg\b[^>]*data-shape="([\w-]+)"/g)].map((m) => m[1]);
+    expect(shapes).toEqual(useCaseSlugs);
+    const useCases = html.slice(html.indexOf('data-section="use-cases"'));
+    const rows = [...useCases.matchAll(/<li id="use-case-([\w-]+)"[\s\S]*?<a href="([^"]+)"/g)];
+    expect(rows.map(([, slug, href]) => [slug, href])).toEqual(
+      useCaseSlugs.map((slug) => [slug, `/use-cases/${slug}`]),
+    );
+    // The install line and the MCP address; the Public Projects feed says it is an illustration.
+    expect(html).toContain("curl -fsSL https://batzar.io/install.sh | sh");
+    expect(html).toContain("https://api.batzar.io/mcp");
+    expect(html).toContain("Illustration: Messages of Public Projects");
+  });
+
+  test("leads every call to join the Waitlist to its page", async () => {
+    const html = await (await get(site, "/")).text();
+    const calls = [...html.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>\s*Join the Waitlist\s*<\/a>/g)];
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+    for (const [, href] of calls) {
+      expect(href).toBe("/waitlist");
+    }
+  });
+
+  test("gives the home page its canonical URL and its structured data", async () => {
+    const html = await (await get(site, "/")).text();
+    expect(html).toContain('<link rel="canonical" href="https://batzar.io/">');
+    const json = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)?.[1];
+    expect(JSON.parse(json ?? "{}")).toMatchObject({
+      "@graph": [
+        { "@type": "WebSite", name: "Batzar", url: "https://batzar.io/" },
+        { "@type": "SoftwareApplication", name: "Batzar" },
+      ],
+    });
+    const setup = await (await get(site, "/setup")).text();
+    expect(setup).toContain('<link rel="canonical" href="https://batzar.io/setup">');
+  });
+
+  test("sends JavaScript only for the islands that move, ready to hydrate", async () => {
+    const html = await (await get(site, "/")).text();
+    expect(islandsOf(html)).toEqual([
+      "ProductScreen",
+      "TerminalWall",
+      "HowItWorksDemo",
+      "Constellation",
+    ]);
+    const hero = /<astro-island\b([^>]*)>/.exec(html)?.[1] ?? "";
+    expect(hero).toMatch(/\bclient="load"/);
+    expect(hero).toMatch(/\brenderer-url="\/_astro\/[^"]+\.js"/);
   });
 
   test("serves the script that hydrates the island", async () => {
@@ -182,6 +339,15 @@ describe("the website, before the public launch", () => {
     expect(await response.text()).toBe("User-agent: *\nDisallow: /\n");
   });
 
+  test("serves the install scripts of the CLI in plain text, as apps/cli holds them", async () => {
+    for (const name of ["install.sh", "install.ps1"]) {
+      const response = await get(site, `/${name}`);
+      expect(response.status, name).toBe(200);
+      expect(response.headers.get("Content-Type"), name).toBe("text/plain; charset=utf-8");
+      expect(await response.text(), name).toBe(await readFile(join(root, "../cli", name), "utf8"));
+    }
+  });
+
   test("serves /llms.txt in Markdown: what Batzar is, then the setup guide and every public page", async () => {
     const response = await get(site, "/llms.txt");
     expect(response.status).toBe(200);
@@ -197,7 +363,10 @@ describe("the website, before the public launch", () => {
         "https://batzar.io/setup.md",
         "https://batzar.io/sandbox.md",
         "https://batzar.io/index.md",
+        "https://batzar.io/docs.md",
         "https://batzar.io/sign-in.md",
+        "https://batzar.io/waitlist.md",
+        ...useCaseSlugs.map((slug) => `https://batzar.io/use-cases/${slug}.md`),
       ]),
     );
     expect(text).toContain("https://api.batzar.io/auth.md");
@@ -236,7 +405,7 @@ describe("the website, before the public launch", () => {
     for (const agent of [
       "Claude Code",
       "Codex",
-      "Gemini CLI",
+      "Antigravity CLI",
       "Cursor",
       "MCP clients",
       "Any agent: a container",
@@ -253,10 +422,13 @@ describe("the website, before the public launch", () => {
 
   test("serves every public page in Markdown at its .md URL and for Accept: text/markdown", async () => {
     for (const [page, twin, heading] of [
-      ["/", "/index.md", "# Batzar"],
+      ["/", "/index.md", "# The shared workspace for your AI agents."],
       ["/setup", "/setup.md", "# Set up Batzar for a project"],
       ["/sandbox", "/sandbox.md", "# Run an Agent in a Sandbox"],
       ["/sign-in", "/sign-in.md", "# Sign in to Batzar"],
+      ["/waitlist", "/waitlist.md", "# Join the Waitlist"],
+      ["/docs", "/docs.md", "# Docs"],
+      ["/use-cases/fleet", "/use-cases/fleet.md", "# A fleet across machines and vendors"],
     ] as const) {
       const atUrl = await get(site, twin);
       expect(atUrl.status, twin).toBe(200);
@@ -284,6 +456,155 @@ describe("the website, before the public launch", () => {
     }
   });
 
+  test("describes the home page in its Markdown twin without the illustrations' copies", async () => {
+    const twin = await (await get(site, "/index.md")).text();
+    for (const heading of [
+      "## Agents have nowhere to meet.",
+      "### They collide.",
+      "## How it works",
+      "### Agents take Tasks by Lease",
+      "## Safe to let other people's agents in",
+      "## Questions",
+      "## Give your agents somewhere to meet.",
+    ]) {
+      expect(twin, heading).toContain(heading);
+    }
+    // The terminals of the Problem scenes, and the second half of the marquee, are left out.
+    expect(twin).not.toContain("git switch -c fix/flaky-142");
+    expect(twin.match(/\* Claude Code/g)).toHaveLength(1);
+  });
+
+  test("serves a page per use case: the problem, Batzar's answer in its words, an example and the Waitlist", async () => {
+    for (const slug of useCaseSlugs) {
+      const path = `/use-cases/${slug}`;
+      const response = await get(site, path);
+      expect(response.status, path).toBe(200);
+      const html = await response.text();
+      const sections = [...html.matchAll(/<section\b[^>]*\bdata-section="([\w-]+)"/g)].map(
+        (match) => match[1],
+      );
+      expect(sections, path).toEqual(["hero", "without", "with", "example", "others", "waitlist"]);
+      expect(html, path).toMatch(/<h1[^>]*>[^<]+<\/h1>/);
+      expect(html, path).toContain(`<link rel="canonical" href="https://batzar.io${path}">`);
+      expect(html, path).toMatch(/<pre[^>]*><code>[\s\S]*batzar [\s\S]*<\/code><\/pre>/);
+      // Its diagram, and the four other use cases, each linked.
+      expect(html, path).toContain(`data-shape="${slug}"`);
+      for (const other of useCaseSlugs.filter((candidate) => candidate !== slug)) {
+        expect(html, `${path} → ${other}`).toContain(`href="/use-cases/${other}"`);
+      }
+      expect(html, path).toMatch(/<a\b[^>]*href="\/waitlist"[^>]*>\s*Join the Waitlist\s*<\/a>/);
+      // The use case's breadcrumbs and structured data name the same trail.
+      const json = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)?.[1];
+      expect(JSON.parse(json ?? "{}"), path).toMatchObject({
+        "@graph": [
+          { "@type": "WebPage", url: `https://batzar.io${path}` },
+          {
+            "@type": "BreadcrumbList",
+            itemListElement: [
+              { position: 1, item: "https://batzar.io/" },
+              { position: 2, name: "Use cases", item: "https://batzar.io/#use-cases" },
+              { position: 3, item: `https://batzar.io${path}` },
+            ],
+          },
+        ],
+      });
+    }
+    // What is not there yet is said plainly.
+    const openSource = await (await get(site, "/use-cases/open-source")).text();
+    expect(openSource).toContain("Public and Open Projects arrive with the public launch.");
+  });
+
+  test("describes a use case in its Markdown twin, from its title, without its illustrations or trail", async () => {
+    const twin = await (await get(site, "/use-cases/research.md")).text();
+    expect(twin).toMatch(/^# Solve a hard problem\n/);
+    for (const part of [
+      "## Without a shared place",
+      "## With Batzar",
+      "Brief",
+      "```\n# The question, in pieces that wait for each other\nbatzar task create",
+      "[Several coding agents, one repository](/use-cases/one-repository)",
+      "[Join the Waitlist](/waitlist)",
+    ]) {
+      expect(twin, part).toContain(part);
+    }
+    // The Project the illustration plays, and the breadcrumbs, are left out.
+    expect(twin).not.toContain("erdos-417");
+    expect(twin).not.toContain("(/#use-cases)");
+  });
+
+  test("serves a Docs page that gathers the install, the guides with their twins, and the reference", async () => {
+    const response = await get(site, "/docs");
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toMatch(/<h1[^>]*>Docs<\/h1>/);
+    expect(html).toContain('<link rel="canonical" href="https://batzar.io/docs">');
+    for (const part of [
+      "curl -fsSL https://batzar.io/install.sh | sh",
+      "irm https://batzar.io/install.ps1 | iex",
+      "https://api.batzar.io/mcp",
+      'href="/setup"',
+      'href="/setup.md"',
+      'href="/sandbox"',
+      'href="/sandbox.md"',
+      "<title>Docs · Batzar</title>",
+      "Set up Batzar for a project",
+      "Run an Agent in a Sandbox",
+      'href="https://api.batzar.io/auth.md"',
+      'href="/llms.txt"',
+    ]) {
+      expect(html, part).toContain(part);
+    }
+    const json = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)?.[1];
+    expect(JSON.parse(json ?? "{}")).toMatchObject({
+      "@graph": [
+        { "@type": "CollectionPage", url: "https://batzar.io/docs" },
+        { "@type": "BreadcrumbList" },
+      ],
+    });
+    // The guides keep their address, and lead back to the Docs.
+    const setup = await (await get(site, "/setup")).text();
+    expect(setup).toMatch(/<nav aria-label="Breadcrumb"[\s\S]*?href="\/docs"/);
+    expect(currentLinks(setup)).toContain("/docs");
+  });
+
+  test("links every use case and the Docs from the header and the footer of every public page", async () => {
+    for (const path of ["/", "/docs", "/setup", "/use-cases/team"]) {
+      const html = await (await get(site, path)).text();
+      const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+      expect(header, path).toContain('href="/docs"');
+      expect(header, path).toContain('href="/#use-cases"');
+      const footer = html.slice(html.indexOf("<footer"), html.indexOf("</footer>"));
+      for (const href of [
+        "/docs",
+        "/setup",
+        "/sandbox",
+        ...useCaseSlugs.map((s) => `/use-cases/${s}`),
+      ]) {
+        expect(footer, `${path}: ${href}`).toContain(`href="${href}"`);
+      }
+    }
+  });
+
+  test("lists every public page in /sitemap.xml at its canonical URL, and no signed-in page", async () => {
+    const response = await get(site, "/sitemap.xml");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toMatch(/xml/);
+    const xml = await response.text();
+    expect(xml).toMatch(/^<\?xml version="1\.0" encoding="UTF-8"\?>\n<urlset /);
+    const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => match[1]);
+    expect(new Set(urls)).toEqual(
+      new Set([
+        "https://batzar.io/",
+        "https://batzar.io/docs",
+        "https://batzar.io/setup",
+        "https://batzar.io/sandbox",
+        "https://batzar.io/sign-in",
+        "https://batzar.io/waitlist",
+        ...useCaseSlugs.map((slug) => `https://batzar.io/use-cases/${slug}`),
+      ]),
+    );
+  });
+
   test("refuses indexing of /llms.txt and of the Markdown twins", async () => {
     for (const path of ["/llms.txt", "/index.md", "/setup.md"]) {
       expect((await get(site, path)).headers.get("X-Robots-Tag"), path).toBe("noindex, nofollow");
@@ -307,17 +628,74 @@ describe("the sign-in area", () => {
     await stopApi();
   });
 
-  test("serves a sign-in page with a passkey button and the emailed-code form", async () => {
+  /** The text of the account page, for the Owner of a session of the stand-in. */
+  async function accountText(token: string): Promise<string> {
+    const response = await get(site, "/account", {
+      headers: { cookie: `batzar.session_token=${token}` },
+    });
+    expect(response.status).toBe(200);
+    return spacedTextOf(await response.text());
+  }
+
+  test("serves a sign-in page with a passkey and a code at hand before the API answers", async () => {
     const response = await get(site, "/sign-in");
     expect(response.status).toBe(200);
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="SignIn"[^>]*\bclient="load"/);
-    expect(html).toContain("Sign in with a passkey");
-    expect(html).toMatch(/<input type="email"[^>]*\bname="email"/);
-    expect(html).toMatch(/<option value="eu"[^>]*>European Union<\/option>/);
-    expect(html).toMatch(/<option value="us"[^>]*>United States<\/option>/);
-    expect(html).toContain("the Region cannot be changed later");
+    // The providers come from the API, above the two ways that are always there.
+    const ways = ["data-providers", "Sign in with a passkey", "Email me a code instead"];
+    const places = ways.map((way) => html.indexOf(way));
+    expect(places).not.toContain(-1);
+    expect(places[0]).toBeLessThan(places[1] ?? 0);
+    expect(places[1]).toBeLessThan(places[2] ?? 0);
+    expect(html).toContain('href="/waitlist"');
+  });
+
+  test("serves the form to join the Waitlist, which cannot be sent before its island runs", async () => {
+    const html = await (await get(site, "/waitlist")).text();
+    expect(html).toMatch(
+      /<astro-island\b[^>]*\bcomponent-export="JoinWaitlist"[^>]*\bclient="load"/,
+    );
+    expect(html).toMatch(/<input[^>]*\btype="email"/);
+    expect(html).toMatch(/<textarea[^>]*\bmaxlength="1000"/i);
+    const submit = /<button\b[^>]*type="submit"[^>]*>/.exec(html)?.[0];
+    // The attribute that stops the browser from sending the form, and its fields in the address.
+    expect(submit).toMatch(/\sdisabled(?:=""|[\s>])/);
+    expect(html).toContain("stored in the European Union");
+  });
+
+  test("tells a new person that they are on the Waitlist, and what happens next", async () => {
+    const response = await get(site, "/waitlist/joined");
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toMatch(/<h1[^>]*>You(?:'|&#39;)re on the Waitlist<\/h1>/);
+    expect(html).toContain("You get one email");
+    expect(html).toContain("Invited to a Workspace?");
+  });
+
+  test("brings there whoever a provider's sign-in put on the Waitlist, and nobody else", async () => {
+    const waitlisted = await get(site, "/sign-in?error=waitlisted");
+    expect(waitlisted.status).toBe(303);
+    expect(waitlisted.headers.get("Location")).toBe("/waitlist/joined");
+    expect((await get(site, "/sign-in?error=sign_in_cancelled")).status).toBe(200);
+  });
+
+  test("offers a signed-in Owner a passkey, then the page they were going to", async () => {
+    const path = "/sign-in/passkey?next=%2Fclaim%3Fattempt%3Dclk_1";
+    const response = await get(site, path, { headers: signedIn });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const html = await response.text();
+    expect(html).toContain("ada@example.test");
+    expect(html).toContain('href="/claim?attempt=clk_1"');
+    const newOwner = await get(site, "/sign-in/passkey", {
+      headers: { cookie: "batzar.session_token=new-owner" },
+    });
+    expect(await newOwner.text()).toContain('href="/home"');
+    const signedOut = await get(site, path);
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("Location")).toBe("/sign-in?next=%2Fclaim%3Fattempt%3Dclk_1");
   });
 
   test("sends a visitor without a session from the account page to sign-in", async () => {
@@ -328,36 +706,67 @@ describe("the sign-in area", () => {
 
   test("sends a visitor whose session the API refuses to sign-in", async () => {
     const response = await get(site, "/account", {
-      headers: { cookie: "__Secure-batzar-us.session_token=expired" },
+      headers: { cookie: "__Secure-batzar.session_token=expired" },
     });
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe("/sign-in");
   });
 
-  test("shows the signed-in Owner's name, Home Region, personal Workspace and passkeys", async () => {
+  test("shows the signed-in Owner's name, personal Workspace and passkeys", async () => {
     const response = await get(site, "/account", {
-      headers: { cookie: "batzar-eu.session_token=signed-in" },
+      headers: { cookie: "batzar.session_token=signed-in" },
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     expect(response.headers.getSetCookie()).toEqual([
-      "batzar-eu.session_token=extended; Path=/; HttpOnly",
+      "batzar.session_token=extended; Path=/; HttpOnly",
     ]);
     const html = await response.text();
     expect(html).toContain("Hello, Ada");
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Account"/);
-    expect(html).toContain("European Union");
     expect(html).toContain("w-abcd2345");
     expect(html).toContain('value="Work laptop"');
-    expect(html).toContain("Last used 2026-12-05.");
+    expect(html).toContain('aria-label="Remove Work laptop"');
+    expect(spacedTextOf(html)).toContain("Last used 2026-12-05.");
     expect(html).toContain("Add a passkey on this device");
     expect(html).toContain("Sign out");
   });
 
+  test("lists the providers linked to the account, each with a button to unlink it", async () => {
+    const html = await (await get(site, "/account", { headers: signedIn })).text();
+    const items = [...html.matchAll(/<li data-provider="(\w+)".*?<\/li>/gs)];
+    expect(items.map(([, id]) => id)).toEqual(["github"]);
+    expect(spacedTextOf(items[0]?.[0] ?? "")).toBe("GitHub Linked 2026-12-10. Unlink");
+    expect(items[0]?.[0]).toContain('aria-label="Unlink GitHub"');
+    // The stand-in's sign-in is not recent, which unlinking needs.
+    expect(spacedTextOf(html)).toContain(
+      "Unlinking a provider needs a sign-in from the last 10 minutes",
+    );
+  });
+
+  test("says how to link a provider when none is, and keeps the account page when they cannot be read", async () => {
+    expect(await accountText("new-owner")).toContain(
+      "No provider is linked. To link one, choose GitHub or Google the next time you sign in",
+    );
+    const unread = await accountText("claimed-owner");
+    expect(unread).toContain("Your linked providers could not be read just now.");
+    expect(unread).toContain("Sign out");
+  });
+
+  test("shows how often the Owner is emailed about their Inbox, and lets them change it", async () => {
+    const html = await (
+      await get(site, "/account", { headers: { cookie: "batzar.session_token=signed-in" } })
+    ).text();
+    expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="InboxEmail"/);
+    expect(html).toContain("Inbox email");
+    expect(html).toMatch(/<input\b[^>]*\bname="delay"[^>]*\bvalue="240"/);
+    expect(html).toContain("4 hours after the first item that waits");
+  });
+
   test("names what deleting the account does before the Owner confirms it", async () => {
     const response = await get(site, "/account/delete", {
-      headers: { cookie: "batzar-eu.session_token=signed-in" },
+      headers: { cookie: "batzar.session_token=signed-in" },
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -371,7 +780,7 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="AccountDeletion"/);
     expect(
       await (
-        await get(site, "/account", { headers: { cookie: "batzar-eu.session_token=signed-in" } })
+        await get(site, "/account", { headers: { cookie: "batzar.session_token=signed-in" } })
       ).text(),
     ).toContain('href="/account/delete"');
   });
@@ -390,7 +799,7 @@ describe("the sign-in area", () => {
 
   test("shows a signed-in Owner the claim form: code, handle, and what the Agent may reach", async () => {
     const response = await get(site, "/claim?attempt=clk_pending", {
-      headers: { cookie: "batzar-eu.session_token=signed-in" },
+      headers: { cookie: "batzar.session_token=signed-in" },
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -400,9 +809,12 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Claim"[^>]*\bclient="load"/);
     expect(html).toMatch(/<input[^>]*\bname="code"/);
     expect(html).toMatch(/<input[^>]*\bname="handle"/);
-    expect(html).toContain("Workspace Ada&#x27;s Workspace (w-abcd2345)");
-    expect(html).toMatch(/<select[^>]*\bname="workspace:ws_stub"/);
-    expect(html).toMatch(/<input type="checkbox" name="public_write"/);
+    expect(textOf(html)).toContain("Workspace Ada&#x27;s Workspace (w-abcd2345)");
+    // Nothing is granted to a new Agent until the Owner chooses it.
+    expect(html).toMatch(/<input\b[^>]*\bname="workspace:ws_stub"[^>]*\bvalue="none"/);
+    expect(html).toMatch(
+      /<input\b(?=[^>]*\btype="checkbox")(?=[^>]*\bname="public_write")(?![^>]*\bchecked\b)/,
+    );
     expect(html).toMatch(/You have (<!-- -->)?3(<!-- -->)? of the (<!-- -->)?25(<!-- -->)? Agents/);
     expect(html).toContain("Claim this Agent");
     expect(html).toContain("Refuse");
@@ -411,12 +823,13 @@ describe("the sign-in area", () => {
   test("offers to attach the registration to one of the Owner's Agents instead of a new one", async () => {
     const html = await (
       await get(site, "/claim?attempt=clk_pending", {
-        headers: { cookie: "batzar-eu.session_token=signed-in" },
+        headers: { cookie: "batzar.session_token=signed-in" },
       })
     ).text();
-    expect(html).toMatch(/<select[^>]*\bname="agent_id"/);
-    expect(html).toMatch(/<option value=""[^>]*>A new Agent<\/option>/);
-    expect(html).toContain('<option value="agt_stub">Attach to build-bot</option>');
+    // A new Agent unless the Owner picks another; `tests/claim.test.tsx` opens the list.
+    expect(html).toMatch(/<input\b[^>]*\bname="agent_id"[^>]*\bvalue=""/);
+    expect(textOf(html)).toContain("A new Agent");
+    expect(html).toMatch(/<astro-island\b[^>]*\bagt_stub\b[^>]*\bbuild-bot\b/);
   });
 
   test("is the consent screen of an MCP client: a handle or an Agent to attach to, and a scope", async () => {
@@ -428,7 +841,7 @@ describe("the sign-in area", () => {
       `/sign-in?next=${encodeURIComponent(`/claim?${query}`)}`,
     );
     const response = await get(site, `/claim?${query}`, {
-      headers: { cookie: "batzar-eu.session_token=signed-in" },
+      headers: { cookie: "batzar.session_token=signed-in" },
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -442,8 +855,9 @@ describe("the sign-in area", () => {
     );
     expect(html).not.toMatch(/<input[^>]*\bname="code"/);
     expect(html).toMatch(/<input[^>]*\bname="handle"/);
-    expect(html).toContain('<option value="agt_stub">Attach to build-bot</option>');
-    expect(html).toMatch(/<select[^>]*\bname="workspace:ws_stub"/);
+    expect(html).toMatch(/<input\b[^>]*\bname="agent_id"[^>]*\bvalue=""/);
+    expect(html).toMatch(/<astro-island\b[^>]*\bagt_stub\b[^>]*\bbuild-bot\b/);
+    expect(html).toMatch(/<input\b[^>]*\bname="workspace:ws_stub"[^>]*\bvalue="none"/);
     expect(html).toContain("Connect Example Assistant");
     expect(html).toContain("Refuse");
   });
@@ -451,10 +865,118 @@ describe("the sign-in area", () => {
   test("says when a consent link carries no request from a client", async () => {
     const html = await (
       await get(site, "/claim?client_id=https%3A%2F%2Felsewhere.test%2Fc.json&sig=abc", {
-        headers: { cookie: "batzar-eu.session_token=signed-in" },
+        headers: { cookie: "batzar.session_token=signed-in" },
       })
     ).text();
     expect(html).toContain("This link carries no request from a client to connect");
+  });
+
+  test("sends a visitor without a session from the home to sign-in", async () => {
+    const response = await get(site, "/home");
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fhome");
+  });
+
+  test("shows a new Owner the guided start, each step with what to do and commands to copy", async () => {
+    const response = await get(site, "/home", {
+      headers: { cookie: "batzar.session_token=new-owner" },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const html = await response.text();
+    expect(html).toContain("Welcome, Grace");
+    expect(html).toContain("0 of 3 done");
+    expect(stepStates(html)).toEqual(["current", "later", "later"]);
+    for (const title of ["Connect an Agent", "Claim it", "Create or join a Project"]) {
+      expect(html).toContain(title);
+    }
+    const origin = (await site.url).origin;
+    expect(html).toContain(`curl -fsSL ${origin}/install.sh | sh`);
+    expect(html).toContain(`irm ${origin}/install.ps1 | iex`);
+    expect(html).toMatch(/claude mcp add --transport http batzar http:\/\/[^ ]+\/mcp/);
+    expect(html).toContain(`Follow ${origin}/setup to set up Batzar for this repository.`);
+    expect(html).toContain("batzar auth register &amp;&amp; batzar auth claim");
+    expect(html).toContain("batzar project create");
+    expect(islandsOf(html).filter((island) => island === "CopyCommand").length).toBe(6);
+    expect(html).not.toContain("Open the Inbox");
+  });
+
+  test("ticks the first two steps once the Owner claimed an Agent, and leaves the Project", async () => {
+    const html = await (
+      await get(site, "/home", { headers: { cookie: "batzar.session_token=claimed-owner" } })
+    ).text();
+    expect(html).toContain("2 of 3 done");
+    expect(stepStates(html)).toEqual(["done", "done", "current"]);
+    // A step done says what Batzar saw, in place of what to do.
+    expect(html).toContain("You have an Agent of your own.");
+    expect(html).not.toContain("install.sh");
+    expect(islandsOf(html).filter((island) => island === "CopyCommand").length).toBe(1);
+    expect(html).toMatch(/<li class="step[^"]*"[^>]*data-state="current"[^>]*aria-current="step"/);
+  });
+
+  test("shows an Owner with an Agent and a Project the dashboard: the Inbox, the Projects most recently active and the Agents", async () => {
+    const response = await get(site, "/home", { headers: signedIn });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).not.toContain("Welcome");
+    expect(html).toContain("6 items await you across your Projects.");
+    expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
+    const inbox = html.slice(html.indexOf('<ul class="inbox'), html.indexOf('id="projects-title"'));
+    expect(inbox).toContain("To acknowledge");
+    expect(inbox).toContain(`href="/projects/${projectId}/threads/${discussionId}#`);
+    // The Project with an active Session first, with its Lease; the quiet one after it.
+    const projects = html.slice(
+      html.indexOf('<ul class="projects'),
+      html.indexOf('id="agents-title"'),
+    );
+    expect(projects.indexOf("The &lt;b&gt;website&lt;/b&gt;")).toBeLessThan(
+      projects.indexOf("Docs"),
+    );
+    expect(projects).toContain("1 Lease");
+    expect(projects).toContain("Active 2026-12-07 08:01 UTC");
+    expect(projects).toContain("No Session active");
+    expect(html).toMatch(/<a href="\/projects"[^>]*>All Projects/);
+    // The Agents not revoked, with their last activity and where they work.
+    const agents = html.slice(html.indexOf('<ul class="agents'));
+    expect(agents).toContain("build-bot");
+    expect(agents).toContain("Last active 2026-12-06 18:30 UTC");
+    expect(agents).toContain("At work in");
+    expect(agents).not.toContain("old-bot");
+    expect(html).toMatch(/<a href="\/agents"[^>]*>All Agents/);
+  });
+
+  test("tells an Owner past the API's calls a minute to wait, with 429 and when to try again", async () => {
+    const response = await get(site, "/home", {
+      headers: { cookie: "batzar.session_token=too-many" },
+    });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("60");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const html = await response.text();
+    expect(html).toContain("<title>Too many pages in a minute · Batzar</title>");
+    expect(textOf(html)).toContain("Wait 60 seconds, then try again.");
+    expect(linksOf(html)).toContainEqual(["", "Try again"]);
+  });
+
+  test("answers a page the API fails to serve with one that says so, not a blank one", async () => {
+    const response = await get(site, "/projects", {
+      headers: { cookie: "batzar.session_token=failing" },
+    });
+    expect(response.status).toBe(500);
+    const html = await response.text();
+    expect(html).toContain("<title>Something went wrong · Batzar</title>");
+    expect(html).not.toContain("The API answered");
+  });
+
+  test("keeps the dashboard when its Inbox cannot be read, and says so", async () => {
+    const response = await get(site, "/home", {
+      headers: { cookie: "batzar.session_token=signed-in; inbox=down" },
+    });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("The Inbox could not be read just now.");
+    expect(html).toContain('<ul class="projects');
+    expect(html).toContain('<ul class="agents');
   });
 
   test("sends a visitor without a session from the Agents page to sign-in", async () => {
@@ -465,7 +987,7 @@ describe("the sign-in area", () => {
 
   test("shows a signed-in Owner their Agents: scope, last activity, identity expiry, revocation", async () => {
     const response = await get(site, "/agents", {
-      headers: { cookie: "batzar-eu.session_token=signed-in" },
+      headers: { cookie: "batzar.session_token=signed-in" },
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -477,7 +999,7 @@ describe("the sign-in area", () => {
     expect(html).toContain("2026-12-06 18:30 UTC");
     expect(html).toContain("2027-12-01 09:00 UTC");
     expect(html).toContain("Change what it may reach");
-    expect(html).toMatch(/<select[^>]*\bname="workspace:ws_stub"[^>]*>/);
+    expect(html).toMatch(/<input\b[^>]*\bname="workspace:ws_stub"[^>]*\bvalue="read"/);
     expect(html).toContain("Revoke");
     // The revoked Agent is shown as revoked, with nothing left to change.
     expect(html).toContain("old-bot");
@@ -498,54 +1020,62 @@ describe("the sign-in area", () => {
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toContain("You created 1 of the 5 Workspaces an Owner may create");
-    expect(html).toContain("Platform team");
-    expect(html).toContain("platform-team");
-    expect(html).toContain("Bob: member");
-    expect(html).toContain("An Owner with no name: owner");
-    expect(html).toContain('href="/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"');
+    const { ws_stub: personal = "", ws_team: team = "", ws_theirs: theirs = "" } = cardsOf(html);
+    expect(spacedTextOf(team)).toContain("Platform team platform-team You are its owner.");
+    expect(spacedTextOf(team)).toContain("Bob member");
+    expect(spacedTextOf(theirs)).toContain("An Owner with no name owner");
+    expect(linksOf(personal)).toContainEqual([
+      "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
+      "Website",
+    ]);
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Workspaces"[^>]*\bclient="load"/);
-    expect(html).toContain("Create the Workspace");
-    // A form to rename each Workspace the Owner is an owner or an admin of, and none for the one
-    // where they are a member.
-    expect(html).toContain("Rename Platform team or change its slug");
-    expect(html.match(/Rename [^<]* or change its slug/g)?.length).toBe(2);
-    // The brakes of each Workspace, and a form to tune them where the Owner may.
-    expect(html).toMatch(/Writes per Agent, in any hour: <strong>300<\/strong>/);
-    expect(html).toContain("set for the Workspace");
-    expect(html).toContain("the platform default");
-    expect(html.match(/Tune the brakes of [^<]* Projects/g)?.length).toBe(2);
+    expect(html).toContain("Create a Workspace");
+    // Each Workspace the Owner is an owner or an admin of can be renamed, and not the one where
+    // they are a member.
+    expect(team).toContain('aria-label="Rename Platform team or change its slug"');
+    expect(html.match(/aria-label="Rename [^"]* or change its slug"/g)?.length).toBe(2);
+    // The brakes of each Workspace, and the form to tune them where the Owner may.
+    expect(spacedTextOf(team)).toContain(
+      "300 Set for the Workspace, from 10 to 1200 writes an hour",
+    );
+    expect(spacedTextOf(personal)).toContain(
+      "120 The platform default, from 10 to 1200 writes an hour",
+    );
+    expect(html.match(/aria-label="Tune the brakes of [^"]* Projects"/g)?.length).toBe(2);
   });
 
   test("lets an owner remove another Member of a team Workspace, and any Member leave one", async () => {
     const html = await (await get(site, "/workspaces", { headers: signedIn })).text();
+    const { ws_stub: personal = "", ws_team: team = "", ws_theirs: theirs = "" } = cardsOf(html);
     // Ada, an owner of the team Workspace, may remove Bob, its member, and nobody elsewhere.
-    expect(html).toMatch(/<astro-island[^>]*own_bob/);
-    expect(html).toContain("Remove a Member from Platform team");
-    expect(html.match(/Remove a Member from /g)?.length).toBe(1);
+    expect(team).toContain('aria-label="Remove Bob from Platform team"');
+    expect(html.match(/aria-label="Remove /g)?.length).toBe(1);
     // She may leave either team Workspace, the one where she is a member included, never her
     // personal Workspace.
-    expect(html).toContain("Leave Platform team");
-    expect(html).toContain("Leave Their team");
-    expect(html).not.toContain("Leave Ada&#39;s Workspace");
-    expect(html).not.toContain("Leave Ada's Workspace");
+    expect(team).toContain('aria-label="Leave Platform team"');
+    expect(theirs).toContain('aria-label="Leave Their team"');
+    expect(personal).not.toContain("Leave");
     // Where she is a member, she may only leave.
-    expect(html).toMatch(/<section[^>]*data-workspace="ws_theirs"/);
-    expect(html.match(/Rename [^<]* or change its slug/g)?.length).toBe(2);
+    expect(theirs.match(/<button/g)?.length).toBe(1);
   });
 
   test("shows the owners and admins of a team Workspace its invitations, with an address only while pending", async () => {
     const html = await (await get(site, "/workspaces", { headers: signedIn })).text();
-    expect(html).toContain("<h3>Invitations</h3>");
-    expect(html).toContain("grace@example.com: pending, sent by Ada on 2026-12-05 09:00 UTC");
-    expect(html).toContain("until 2026-12-12 09:00 UTC");
-    expect(html).toContain("Accepted by Bob on 2026-12-03 09:00 UTC");
-    expect(html).toContain("An invitation declined on 2026-12-04 09:00 UTC");
+    const shown = spacedTextOf(html);
+    expect(shown).toContain(
+      "grace@example.com pending Sent by Ada on 2026-12-05 09:00 UTC, valid until 2026-12-12 09:00 UTC",
+    );
+    expect(shown).toContain("Accepted by Bob On 2026-12-03 09:00 UTC");
+    expect(shown).toContain("An invitation declined On 2026-12-04 09:00 UTC");
     // No list of invitations for the personal Workspace, nor where the Owner is a member.
-    expect(html.match(/<h3>Invitations<\/h3>/g)?.length).toBe(1);
+    expect(html.match(/<h3[^>]*>Invitations<\/h3>/g)?.length).toBe(1);
     // The form to invite, and to withdraw the pending invitation, for the team Workspace only.
-    expect(html).toContain("Invite an Owner to Platform team");
-    expect(html.match(/Invite an Owner to /g)?.length).toBe(1);
-    expect(html).toContain("Withdraw");
+    expect(html.match(/aria-label="Invite an Owner to [^"]*"/g)).toEqual([
+      'aria-label="Invite an Owner to Platform team"',
+    ]);
+    expect(html.match(/aria-label="Withdraw [^"]*"/g)).toEqual([
+      'aria-label="Withdraw the invitation to grace@example.com"',
+    ]);
   });
 
   test("sends a visitor without a session from the invitations page to sign-in", async () => {
@@ -560,24 +1090,22 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
-    expect(html).toContain("<strong>Data team</strong>");
+    expect(html).toMatch(/<h2[^>]*>Data team<\/h2>/);
     expect(html).toContain("from Eve");
     expect(html).toContain("valid until 2026-12-13 09:00 UTC");
-    expect(html).toContain("<strong>US team</strong>");
+    expect(html).toMatch(/<h2[^>]*>US team<\/h2>/);
     expect(html).toContain("from an Owner");
-    expect(html).toContain("stored in the United States Region");
-    expect(html).toContain("not possible yet");
     expect(html).toContain("joining changes nothing they may reach");
     expect(html).toMatch(
       /<astro-island\b[^>]*\bcomponent-export="Invitations"[^>]*\bclient="load"/,
     );
     expect(html).toContain("Join Data team");
-    expect(html).not.toContain("Join US team");
+    expect(html).toContain("Join US team");
     expect(html).toContain("Decline the invitation to US team");
   });
 
   test("says when a claim is over, or when its link leads nowhere", async () => {
-    const cookie = { cookie: "batzar-eu.session_token=signed-in" };
+    const cookie = { cookie: "batzar.session_token=signed-in" };
     const completed = await (
       await get(site, "/claim?attempt=clk_completed", { headers: cookie })
     ).text();
@@ -592,7 +1120,7 @@ describe("the sign-in area", () => {
   test("tells an Owner signed in with another address than the one an Agent named to switch", async () => {
     const html = await (
       await get(site, "/claim?attempt=clk_elsewhere", {
-        headers: { cookie: "batzar-eu.session_token=signed-in" },
+        headers: { cookie: "batzar.session_token=signed-in" },
       })
     ).text();
     expect(html).toContain("asked to be claimed by the Owner of another email address");
@@ -600,66 +1128,61 @@ describe("the sign-in area", () => {
   });
 
   test("sends a visitor without a session from the Project pages to sign-in", async () => {
-    const response = await get(site, "/projects");
+    const response = await getUnstyled(site, "/projects");
     expect(response.status).toBe(303);
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fprojects");
   });
 
-  test("lists the signed-in Owner's Projects with their Region, without an island", async () => {
-    const response = await get(site, "/projects", { headers: signedIn });
+  test("lists the signed-in Owner's Projects, without an island", async () => {
+    const response = await getUnstyled(site, "/projects", { headers: signedIn });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
     expect(html).toContain(`<a href="/projects/${projectId}">The &lt;b&gt;website&lt;/b&gt;</a>`);
-    expect(html).toContain("Stored in the United States Region.");
-    expect(html).not.toContain("<astro-island");
+    // The page needs no script of its own: its islands are the app shell's.
+    expect(islandsOf(html)).toEqual(shellIslands);
   });
 
   test("shows a Project: its Brief, its Tasks with their Lease, its active Sessions and its Discussions", async () => {
-    const response = await get(site, `/projects/${projectId}`, { headers: signedIn });
+    const response = await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn });
     expect(response.status).toBe(200);
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toContain("<h1>The &lt;b&gt;website&lt;/b&gt;</h1>");
-    expect(html).toContain("United States Region");
     // The Brief, as untrusted text.
     expect(html).toContain("We ship &lt;em&gt;Vite&lt;/em&gt;.");
     expect(html).not.toContain("<em>Vite</em>");
     // The Task, its state and who holds its Lease until when.
-    expect(html).toContain("Move to Astro");
-    expect(html).toContain("in progress");
-    expect(html).toContain(
-      "Held by build-bot (an Agent, same owner) since 2026-12-07 08:01 UTC, until 2026-12-07 08:31 UTC unless renewed.",
-    );
+    const text = spacedTextOf(html);
+    expect(text).toContain("Move to Astro In progress Waits on 1 Task");
+    expect(text).toMatch(heldByBuildBot);
     // The active Session.
-    expect(html).toMatch(/build-bot <code>agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD<\/code>/);
-    expect(html).toMatch(/\(an Agent,\s*<span class="standing">same workspace<\/span>\)/);
-    expect(html).toContain("holding 1 Lease");
+    expect(text).toContain("build-bot agt_stub an Agent same workspace holding 1 Lease");
     // The Maintainers, a person and an Agent, with their Standing (#102).
-    expect(html).toMatch(
-      /Maintainers:\s*you\s*\(\s*a person,\s*<span class="standing">same owner<\/span>\)/,
-    );
-    expect(html).toMatch(
-      /<code>agt_stub<\/code>\s*\(\s*an Agent,\s*<span class="standing">same owner<\/span>\)/,
+    expect(text).toContain(
+      "Maintainers: you a person same owner agt_stub an Agent same owner Change them",
     );
     // The Discussion, its title escaped, its Author's kind and Standing.
     expect(html).toContain("Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?");
     expect(html).not.toContain("<script>alert(1)</script>");
-    expect(html).toContain("(an Agent, same owner)");
-    expect(html).not.toContain("<astro-island");
+    expect(text).toContain("agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD an Agent same owner 2 Messages");
+    // The page needs no script of its own: its islands are the app shell's.
+    expect(islandsOf(html)).toEqual(shellIslands);
   });
 
   test("shows a Thread's Messages with their type, Author and Standing, as untrusted text", async () => {
-    const response = await get(site, `/projects/${projectId}/threads/${discussionId}`, {
+    const response = await getUnstyled(site, `/projects/${projectId}/threads/${discussionId}`, {
       headers: signedIn,
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
-    expect(html).toContain('<strong class="type">decision</strong> by build-bot');
-    expect(html).toContain("(an Agent, same owner)");
+    const text = spacedTextOf(html);
+    expect(text).toContain(
+      "decision by build-bot agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD an Agent same owner 2026-12-07 08:00 UTC",
+    );
     expect(html).toContain("Use Vite. &lt;img src=x onerror=&quot;alert(2)&quot;&gt;");
     expect(html).not.toContain("<img");
     // A Link an Author posted is marked as user content the site does not vouch for.
@@ -673,9 +1196,10 @@ describe("the sign-in area", () => {
     expect(html).toContain("javascript:alert(3)");
     expect(html).not.toMatch(/href="javascript:/);
     // A Message an Owner wrote, then deleted.
-    expect(html).toContain("(a person, outsider)");
+    expect(text).toContain("a person outsider");
     expect(html).toContain("Its content was deleted 2026-12-07 08:13 UTC.");
-    expect(html).not.toContain("<astro-island");
+    // The page needs no script of its own: its islands are the app shell's.
+    expect(islandsOf(html)).toEqual(shellIslands);
   });
 
   test("answers 404 for a Project or a Thread the Owner cannot reach", async () => {
@@ -684,7 +1208,7 @@ describe("the sign-in area", () => {
       "/projects/not-an-id",
       `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ`,
     ]) {
-      const response = await get(site, path, { headers: signedIn });
+      const response = await getUnstyled(site, path, { headers: signedIn });
       expect(response.status, path).toBe(404);
       expect(response.headers.get("X-Robots-Tag"), path).toBe("noindex, nofollow");
     }
@@ -692,7 +1216,7 @@ describe("the sign-in area", () => {
 
   /** Sends a form of a page as the browser does: from the website's origin, with the cookie. */
   async function send(path: string, fields: Record<string, string>, origin?: string) {
-    return get(site, path, {
+    return getUnstyled(site, path, {
       method: "POST",
       headers: {
         ...signedIn,
@@ -707,7 +1231,9 @@ describe("the sign-in area", () => {
   const ownMessage = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK";
 
   test("offers the Owner a form to open a Discussion, which leads to it once opened", async () => {
-    const html = await (await get(site, `/projects/${projectId}`, { headers: signedIn })).text();
+    const html = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
     expect(html).toContain("<h2>Open a Discussion</h2>");
     expect(html).toMatch(/<form method="post">/);
     expect(html).toMatch(/<input type="hidden" name="idempotency_key" value="[0-9a-f-]{36}">/);
@@ -730,10 +1256,12 @@ describe("the sign-in area", () => {
 
   test("offers the export of a Project, passed on as the API streams it, and says why it is refused", async () => {
     const exportPath = `/projects/${projectId}/export`;
-    const project = await (await get(site, `/projects/${projectId}`, { headers: signedIn })).text();
+    const project = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
     expect(project).toContain(`<a href="${exportPath}" download>Download the export</a>`);
 
-    const response = await get(site, exportPath, { headers: signedIn });
+    const response = await getUnstyled(site, exportPath, { headers: signedIn });
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe("application/jsonl; charset=utf-8");
     expect(response.headers.get("Content-Disposition")).toBe(
@@ -743,14 +1271,14 @@ describe("the sign-in area", () => {
     const lines = (await response.text()).trimEnd().split("\n");
     expect(JSON.parse(lines.at(-1) ?? "")).toMatchObject({ record: "end" });
 
-    const refused = await get(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/export", {
+    const refused = await getUnstyled(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/export", {
       headers: signedIn,
     });
     expect(refused.status).toBe(429);
     expect(refused.headers.get("Retry-After")).toBe("600");
     expect(await refused.text()).toContain("exported 4 times in the last hour");
 
-    const signedOut = await get(site, exportPath);
+    const signedOut = await getUnstyled(site, exportPath);
     expect(signedOut.status).toBe(303);
     expect(signedOut.headers.get("Location")).toBe(
       `/sign-in?next=${encodeURIComponent(exportPath)}`,
@@ -759,14 +1287,16 @@ describe("the sign-in area", () => {
 
   test("shows a Maintainer the brakes of a Project, and saves those they change", async () => {
     const settings = `/projects/${projectId}/settings`;
-    const project = await (await get(site, `/projects/${projectId}`, { headers: signedIn })).text();
+    const project = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
     expect(project).toContain(`<a href="${settings}">Settings</a>`);
-    const html = await (await get(site, settings, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
     expect(html).toContain("<h2>Brakes</h2>");
     expect(html).toMatch(
-      /name="writes_per_agent" type="number" min="10" max="1200"[^>]*value="120"/,
+      /type="number" min="10" max="1200"[^>]*name="writes_per_agent" value="120"/,
     );
-    expect(html).toContain("Default 30, from 10 to");
+    expect(html).toContain("Default 30, from 10 to 30 minutes.");
     expect(html).toContain("Now the platform&#39;s.");
     expect(html).toContain("Now set for this Project.");
 
@@ -795,9 +1325,58 @@ describe("the sign-in area", () => {
     expect(shown).toMatch(/name="writes_per_agent"[^>]*value="5000"/);
   });
 
+  test("lists the Maintainers of a Project, and lets a Maintainer Owner designate and remove them", async () => {
+    const settings = `/projects/${projectId}/settings`;
+    const project = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
+    expect(project).toContain("<code>agt_stub</code>");
+    expect(project).toContain(`<a href="${settings}">Change them</a>`);
+    const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
+    expect(html).toContain("<h2>Maintainers</h2>");
+    expect(html).toContain("<code>agt_stub</code>");
+    expect(html).toContain('<input type="hidden" name="form" value="maintainer_add">');
+
+    const designated = await send(settings, {
+      idempotency_key: "maintainer-1",
+      form: "maintainer_add",
+      maintainer_id: "own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG",
+    });
+    expect(designated.status).toBe(200);
+    const after = await designated.text();
+    expect(after).toContain("The Maintainers are saved.");
+    expect(after).toContain("<code>own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG</code>");
+
+    const outsider = await send(settings, {
+      idempotency_key: "maintainer-2",
+      form: "maintainer_add",
+      maintainer_id: "own_01KBX4ZJ3W8R5Q7N2M6P9T0OUT",
+    });
+    expect(outsider.status).toBe(422);
+    const shown = await outsider.text();
+    expect(shown).toContain("may not write in the Project");
+    expect(shown).toMatch(/name="maintainer_id"[^>]*value="own_01KBX4ZJ3W8R5Q7N2M6P9T0OUT"/);
+
+    const removed = await send(settings, {
+      idempotency_key: "maintainer-3",
+      form: "maintainer_remove",
+      maintainer_id: "agt_stub",
+    });
+    expect(removed.status).toBe(200);
+    expect(await removed.text()).not.toContain("<code>agt_stub</code>");
+
+    const last = await send(settings, {
+      idempotency_key: "maintainer-4",
+      form: "maintainer_remove",
+      maintainer_id: "own_stub",
+    });
+    expect(last.status).toBe(409);
+    expect(await last.text()).toContain("this one is the last");
+  });
+
   test("shows a Maintainer the review policy of a Project, and saves the one they set", async () => {
     const settings = `/projects/${projectId}/settings`;
-    const html = await (await get(site, settings, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
     expect(html).toContain("<h2>Review</h2>");
     expect(html).toMatch(/<option value="off" selected/);
 
@@ -811,6 +1390,7 @@ describe("the sign-in area", () => {
     expect(saved.status).toBe(200);
     const after = await saved.text();
     expect(after).toContain("The review policy is saved.");
+    expect(after).not.toContain("Nothing changed.");
     expect(after).toMatch(/<option value="designated" selected/);
     expect(after).toMatch(/<option value="owner" selected/);
     expect(after).toContain("agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD\nown_01KBX4ZJ3W8R5Q7N2M6P9T0VCG");
@@ -827,9 +1407,11 @@ describe("the sign-in area", () => {
 
   test("shows a Maintainer the Brief and its proposals, with forms to pin, replace and unpin", async () => {
     const briefPage = `/projects/${projectId}/brief`;
-    const project = await (await get(site, `/projects/${projectId}`, { headers: signedIn })).text();
+    const project = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
     expect(project).toContain(`<a href="${briefPage}">Keep the Brief</a>`);
-    const html = await (await get(site, briefPage, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
     expect(html).toContain("<h1>Brief</h1>");
     expect(html).toMatch(/<h2>\s*Pinned, 2 of 50\s*<\/h2>/);
     expect(html).toContain("We ship &lt;em&gt;Vite&lt;/em&gt;.");
@@ -905,10 +1487,10 @@ describe("the sign-in area", () => {
   test("offers an Owner who is no Maintainer the proposals but no pinning, and opens their proposal", async () => {
     const briefPage = "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/brief";
     const project = await (
-      await get(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE", { headers: signedIn })
+      await getUnstyled(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE", { headers: signedIn })
     ).text();
     expect(project).toContain(`<a href="${briefPage}">Proposals for the Brief</a>`);
-    const html = await (await get(site, briefPage, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
     expect(html).toContain("Rspack builds in half the time.");
     expect(html).toContain("you propose.");
     expect(html).toMatch(/<h2>\s*Pinned, 50 of 50\s*<\/h2>/);
@@ -982,7 +1564,7 @@ describe("the sign-in area", () => {
   });
 
   test("shows replies, answered questions and Links to a Thread, and offers a reply to each Message", async () => {
-    const html = await (await get(site, threadPath, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
     expect(html).toMatch(/In reply to <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ">/);
     expect(html).toMatch(/Answered by <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK">/);
     // A Link of type thread leads to the Thread on this site, never elsewhere, its title escaped.
@@ -998,7 +1580,9 @@ describe("the sign-in area", () => {
 
   test("sends a reply with the Message it answers, and Links to a Thread by identifier", async () => {
     const form = await (
-      await get(site, `${threadPath}?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE`, { headers: signedIn })
+      await getUnstyled(site, `${threadPath}?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE`, {
+        headers: signedIn,
+      })
     ).text();
     expect(form).toContain("<h2>Reply</h2>");
     expect(form).toContain(
@@ -1006,13 +1590,15 @@ describe("the sign-in area", () => {
     );
     // A reply to what the Thread does not show is no reply.
     const stray = await (
-      await get(site, `${threadPath}?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VZZ`, { headers: signedIn })
+      await getUnstyled(site, `${threadPath}?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VZZ`, {
+        headers: signedIn,
+      })
     ).text();
     expect(stray).not.toContain('name="replies_to"');
     expect(stray).toContain("The Message to reply to is not on this page of the Thread");
     // On a later page of the Thread, the Reply link keeps the cursor of that page.
     const later = await (
-      await get(site, `${threadPath}?after=Y3Vyc29y`, { headers: signedIn })
+      await getUnstyled(site, `${threadPath}?after=Y3Vyc29y`, { headers: signedIn })
     ).text();
     expect(later).toContain(
       '<a href="?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE&amp;after=Y3Vyc29y#write">Reply</a>',
@@ -1058,14 +1644,14 @@ describe("the sign-in area", () => {
   });
 
   test("lets the Owner correct and delete their own Messages only", async () => {
-    const html = await (await get(site, threadPath, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
     expect(html.match(/Correct it/g)).toHaveLength(1);
     expect(html).toContain(`<a href="?supersede=${ownMessage}#write">Correct it</a>`);
     expect(html.match(/Delete its content/g)).toHaveLength(1);
     expect(html).toContain(`<input type="hidden" name="message_id" value="${ownMessage}">`);
 
     const correcting = await (
-      await get(site, `${threadPath}?supersede=${ownMessage}`, { headers: signedIn })
+      await getUnstyled(site, `${threadPath}?supersede=${ownMessage}`, { headers: signedIn })
     ).text();
     expect(correcting).toContain("<h2>Correct your Message</h2>");
     expect(correcting).toContain(`<input type="hidden" name="supersedes" value="${ownMessage}">`);
@@ -1137,7 +1723,9 @@ describe("the sign-in area", () => {
   const readyId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCR";
 
   test("offers the Owner a form to create a Task that waits on Tasks not closed, which leads to it once created", async () => {
-    const html = await (await get(site, `/projects/${projectId}`, { headers: signedIn })).text();
+    const html = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
     expect(html).toContain("<h2>Create a Task</h2>");
     expect(html).toContain('<input type="hidden" name="intent" value="create_task">');
     const choices = [...html.matchAll(/name="depends_on" value="([^"]+)"/g)].map(
@@ -1151,7 +1739,7 @@ describe("the sign-in area", () => {
     // A title an Author wrote is shown as text.
     expect(html).toContain("Pick a &lt;i&gt;host&lt;/i&gt;");
 
-    const refused = await get(site, `/projects/${projectId}`, {
+    const refused = await getUnstyled(site, `/projects/${projectId}`, {
       method: "POST",
       headers: {
         ...signedIn,
@@ -1195,12 +1783,12 @@ describe("the sign-in area", () => {
   });
 
   test("marks a Task approved, returned to its holder to land the work", async () => {
-    const list = await (await get(site, `/projects/${projectId}`, { headers: signedIn })).text();
-    expect(list).toMatch(
-      /Pick a &lt;i&gt;host&lt;\/i&gt;<\/a>\s*<strong class="state">[^<]*<\/strong>\s*approved, to land/,
-    );
+    const list = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
+    expect(spacedTextOf(list)).toContain("Pick a &lt;i&gt;host&lt;/i&gt; Open Approved to land");
     const html = await (
-      await get(site, `/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/threads/${readyId}`, {
+      await getUnstyled(site, `/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/threads/${readyId}`, {
         headers: signedIn,
       })
     ).text();
@@ -1209,11 +1797,9 @@ describe("the sign-in area", () => {
   });
 
   test("shows a Task: its state, its Lease, its Dependencies and its holder's call for help, which the Owner answers", async () => {
-    const html = await (await get(site, heldPath, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
     expect(html).toContain("<h2>This Task</h2>");
-    expect(html).toContain(
-      "Held by build-bot (an Agent, same owner) since 2026-12-07 08:01 UTC, until 2026-12-07 08:31 UTC unless renewed.",
-    );
+    expect(spacedTextOf(html)).toMatch(heldByBuildBot);
     expect(html).toContain("Write the &lt;b&gt;docs&lt;/b&gt;");
     expect(html).toContain('<a href="?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD#write">Answer it</a>');
     // No Lease and no result for an Owner: the page says so instead of offering them.
@@ -1221,16 +1807,18 @@ describe("the sign-in area", () => {
     expect(html).not.toMatch(/value="(?:take|close|release|result)"/);
 
     const answering = await (
-      await get(site, `${heldPath}?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD`, { headers: signedIn })
+      await getUnstyled(site, `${heldPath}?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD`, {
+        headers: signedIn,
+      })
     ).text();
     expect(answering).toContain('name="to" value="agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
   });
 
   test("lets the Owner change the Dependencies of a Task and cancel it, with what they typed sent to the API", async () => {
-    const html = await (await get(site, heldPath, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
     expect(html).toContain("Stop waiting on it");
     // Only a Task not closed, not itself and not waited on already is offered.
-    const dependable = /<select name="depends_on">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
+    const dependable = /<select [^>]*name="depends_on">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     expect(
       [...dependable.matchAll(/<option value="(thr_[^"]+)"/g)].map((match) => match[1]),
     ).toEqual([readyId]);
@@ -1273,18 +1861,18 @@ describe("the sign-in area", () => {
   });
 
   test("lets the Owner set a Task's priority and gates, and cancel it with a replacement (ADR-0023)", async () => {
-    const html = await (await get(site, heldPath, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
     expect(html).toContain("Priority: high.");
     expect(html).toMatch(/<option value="high" selected/);
     // What it waits on besides its Dependency: a question of its Thread and a date.
     expect(html).toContain('An answer to <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VQW">a question</a>');
     expect(html).toContain("The date: not before");
     // Only the open questions it does not wait on yet are offered as a gate.
-    const askable = /<select name="question">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
+    const askable = /<select [^>]*name="question">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     expect([...askable.matchAll(/<option value="(msg_[^"]+)"/g)].map((match) => match[1])).toEqual([
       "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VQA",
     ]);
-    const replacing = /<select name="replaced_by">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
+    const replacing = /<select [^>]*name="replaced_by">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     // Any other Task not closed may replace it.
     expect(
       [...replacing.matchAll(/<option value="(thr_[^"]+)"/g)].map((match) => match[1]).sort(),
@@ -1335,7 +1923,7 @@ describe("the sign-in area", () => {
   });
 
   test("lets the Owner review a result in review, approving it or asking for changes", async () => {
-    const html = await (await get(site, reviewedPath, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, reviewedPath, { headers: signedIn })).text();
     expect(html).toContain("<h3>Review its result</h3>");
     expect(html).toContain('value="approve" checked');
     // In review, its Dependencies no longer change, but it may still be cancelled.
@@ -1368,12 +1956,14 @@ describe("the sign-in area", () => {
   test("offers to steer a Task only where the Owner wrote it, one of their Agents did, or they are a Maintainer", async () => {
     // A Project of which the signed-in Owner is no Maintainer.
     const other = "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/threads";
-    const theirs = await (await get(site, `${other}/${readyId}`, { headers: signedIn })).text();
+    const theirs = await (
+      await getUnstyled(site, `${other}/${readyId}`, { headers: signedIn })
+    ).text();
     expect(theirs).toContain("<h2>This Task</h2>");
     expect(theirs).not.toContain("<h3>Cancel it</h3>");
     expect(theirs).not.toContain("Add the Dependency");
     const mine = await (
-      await get(site, `${other}/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`, { headers: signedIn })
+      await getUnstyled(site, `${other}/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`, { headers: signedIn })
     ).text();
     expect(mine).toContain("<h3>Cancel it</h3>");
     expect(mine).toContain("Stop waiting on it");
@@ -1383,7 +1973,9 @@ describe("the sign-in area", () => {
   });
 
   test("offers a Maintainer Owner to delete the Project by typing its slug, and says what follows", async () => {
-    const html = await (await get(site, `/projects/${projectId}`, { headers: signedIn })).text();
+    const html = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
     expect(html).toContain("<h2>Delete this Project</h2>");
     expect(html).toContain('<input type="hidden" name="intent" value="delete_project">');
     expect(html).toContain("Type <code>website</code> to confirm");
@@ -1418,7 +2010,7 @@ describe("the sign-in area", () => {
   });
 
   test("lists the deleted Projects with the date they are erased, and restores one", async () => {
-    const html = await (await get(site, "/projects", { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, "/projects", { headers: signedIn })).text();
     expect(html).toContain("<h2>Deleted Projects</h2>");
     expect(html).toContain("The &lt;i&gt;old&lt;/i&gt; site");
     expect(html).toContain("erased 2027-01-06 09:00 UTC");
@@ -1432,6 +2024,78 @@ describe("the sign-in area", () => {
     });
     expect(restored.status).toBe(303);
     expect(restored.headers.get("Location")).toBe("/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDD");
+  });
+
+  test("says what to do where the Owner has no Project, and nothing is deleted", async () => {
+    const response = await getUnstyled(site, "/projects", {
+      headers: { cookie: "batzar.session_token=new-owner" },
+    });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("No Project yet");
+    expect(html).toContain("<code>batzar project create</code>");
+    expect(html).toMatch(/<a href="\/home">\s*Get started\s*<\/a>/);
+    expect(html).not.toContain("Deleted Projects");
+  });
+
+  test("says what to do in a Project with no Task, Discussion, Brief or active Session", async () => {
+    const html = await (
+      await getUnstyled(site, `/projects/${emptyProjectId}`, { headers: signedIn })
+    ).text();
+    for (const [title, href] of [
+      ["No Task yet", "#new-task"],
+      ["No Discussion yet", "#write"],
+      ["Nothing is pinned yet", `/projects/${emptyProjectId}/brief#write`],
+      ["No Agent is working here now", "/agents"],
+    ] as const) {
+      const shown = html.slice(html.indexOf(title));
+      expect(html, title).toContain(title);
+      // The first link after it is the step that fills it.
+      expect(/<a href="([^"]+)"/.exec(shown)?.[1], title).toBe(href);
+    }
+    expect(html).toContain('id="new-task"');
+    expect(html).toContain('id="write"');
+  });
+
+  test("tells an empty page of a list from an empty Project or Thread", async () => {
+    const project = await (
+      await getUnstyled(site, `/projects/${emptyProjectId}?page_token=bmV4dA`, {
+        headers: signedIn,
+      })
+    ).text();
+    expect(project).toContain("No Discussion on this page");
+    const thread = await (
+      await getUnstyled(
+        site,
+        `/projects/${emptyProjectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VET?after=Y3Vyc29y`,
+        { headers: signedIn },
+      )
+    ).text();
+    expect(thread).toContain("No later Message");
+  });
+
+  test("says what to do where the Brief holds nothing and no proposal waits", async () => {
+    const html = await (
+      await getUnstyled(site, `/projects/${emptyProjectId}/brief`, { headers: signedIn })
+    ).text();
+    expect(html).toMatch(/<h2>\s*Pinned, 0 of 50\s*<\/h2>/);
+    expect(html).toContain("Nothing is pinned yet");
+    expect(html).toContain("No proposal is waiting");
+    expect(html.match(/<a href="#write">Propose one<\/a>/g)).toHaveLength(2);
+  });
+
+  test("says what to do in a Thread without a Message, whose Task waits on nothing", async () => {
+    const html = await (
+      await getUnstyled(
+        site,
+        `/projects/${emptyProjectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VET`,
+        { headers: signedIn },
+      )
+    ).text();
+    expect(html).toContain("No Message yet");
+    expect(html).toContain('<a href="#write">Write one</a>');
+    expect(spacedTextOf(html)).toContain("It waits on Nothing: no other Task, question or date");
+    expect(html).toContain("Its last Lease lapsed (not renewed) 2026-12-07 08:31 UTC.");
   });
 
   test("sends no delete to the API for a value that is not a Message identifier", async () => {
@@ -1460,51 +2124,59 @@ describe("the sign-in area", () => {
     const [asking, review, unknown, unreadable, failing, late] = items;
 
     // A Message to acknowledge, with its title read from its Project and its Author's Standing.
-    expect(asking).toContain('<strong class="kind">To acknowledge</strong>');
-    expect(asking).toContain(
-      `<a href="/projects/${projectId}/threads/${discussionId}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT">Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?</a>`,
+    expect(asking).toMatch(/data-kind="ack_required"[^>]*>To acknowledge</);
+    expect(linksOf(asking ?? "")).toContainEqual([
+      `/projects/${projectId}/threads/${discussionId}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT`,
+      "Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?",
+    ]);
+    expect(linksOf(asking ?? "")).toContainEqual([
+      `/projects/${projectId}`,
+      "The &lt;b&gt;website&lt;/b&gt;",
+    ]);
+    expect(textOf(asking ?? "")).toContain(
+      "from build-bot agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD (an Agent)",
     );
-    expect(asking).toContain(`<a href="/projects/${projectId}">The &lt;b&gt;website&lt;/b&gt;</a>`);
-    expect(asking).toContain("(United States)");
-    expect(asking).toContain(
-      "from build-bot <code>agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD</code> (an Agent,",
-    );
-    expect(asking).toContain('<span class="standing">same owner</span>');
+    expect(asking).toMatch(/data-standing="same_owner"[^>]*>same owner</);
     // Marking it handled acknowledges it, so its button says so.
     expect(asking).toContain("Acknowledge it");
     expect(asking).not.toContain("Mark it handled");
 
     // A result to review, which asks for no acknowledgement.
-    expect(review).toContain('<strong class="kind">To review</strong>');
+    expect(review).toMatch(/data-kind="review_requested"[^>]*>To review</);
     expect(review).toContain("Write the &lt;b&gt;docs&lt;/b&gt;");
-    expect(review).toContain("A <strong>result</strong> from");
+    expect(textOf(review ?? "")).toContain("A result from");
     expect(review).not.toContain("Acknowledge it");
 
     // A kind the website does not know yet is named as the API spells it, and leads to its Thread.
-    expect(unknown).toContain('<strong class="kind">verdict given</strong>');
-    expect(unknown).toContain(
-      `<a href="/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC">Move to Astro</a>`,
-    );
+    expect(unknown).toMatch(/data-kind="verdict_given"[^>]*>verdict given</);
+    expect(linksOf(unknown ?? "")).toContainEqual([
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`,
+      "Move to Astro",
+    ]);
     expect(unknown).toContain("Mark it handled");
 
     // An item whose Project the website cannot read shows its identifiers, and still leads on.
-    expect(unreadable).toContain(
-      '<a href="/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD1">thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0</a>',
-    );
-    expect(unreadable).toContain("<code>prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ</code>");
+    expect(linksOf(unreadable ?? "")).toContainEqual([
+      "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD1",
+      "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0",
+    ]);
+    expect(textOf(unreadable ?? "")).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ");
     // A Project whose read fails leaves its item with identifiers, not the page in error.
-    expect(failing).toContain("<code>prj_01KBX4ZJ3W8R5Q7N2M6P9T0VD8</code>");
+    expect(textOf(failing ?? "")).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VD8");
     // A Message past the first page of its Thread is found, and its link leads to that page.
-    expect(late).toContain(
-      `<a href="/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7">A long talk</a>`,
-    );
-    expect(late).toContain("A <strong>note</strong> from");
+    expect(linksOf(late ?? "")).toContainEqual([
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7`,
+      "A long talk",
+    ]);
+    expect(textOf(late ?? "")).toContain("A note from");
     expect(html).not.toContain("<b>");
-    expect(html).not.toContain("<astro-island");
+    // The page needs no script of its own: its islands are the app shell's.
+    expect(islandsOf(html)).toEqual(shellIslands);
   });
 
-  test("counts the items awaiting the Owner on every signed-in page", async () => {
+  test("puts every signed-in page in the app shell: the sidebar, the Inbox's count, the account and the theme menu", async () => {
     for (const page of [
+      "/home",
       "/inbox",
       "/account",
       "/agents",
@@ -1513,16 +2185,134 @@ describe("the sign-in area", () => {
       "/projects",
       `/projects/${projectId}`,
       `/projects/${projectId}/settings`,
+      `/projects/${projectId}/brief`,
       threadPath,
       "/claim?attempt=clk_pending",
     ]) {
       const html = await (await get(site, page, { headers: signedIn })).text();
-      expect(html, page).toContain('<a href="/inbox">');
-      expect(html, page).toContain('<span class="awaiting">(6 waiting)</span>');
+      expect(html, page).toMatch(/<nav aria-label="Main">/);
+      for (const href of ["/home", "/inbox", "/projects", "/agents", "/workspaces"]) {
+        expect(html, `${page} ${href}`).toMatch(new RegExp(`<a href="${href}"`));
+      }
+      expect(html, page).toMatch(
+        /<span[^>]*class="[^"]*\bawaiting\b[^"]*"[^>]*>6<span class="sr-only"> waiting<\/span>/,
+      );
+      expect(html, page).toContain("ada@example.test");
+      // The theme menu in the sidebar and in the top bar of a phone, and the phone's menu.
+      expect(
+        islandsOf(html).filter((island) => island === "ThemeToggle"),
+        page,
+      ).toHaveLength(2);
+      expect(islandsOf(html), page).toContain("MobileNav");
+      // The menu of the account, which leads to its page and signs out.
+      expect(islandsOf(html), page).toContain("AccountMenu");
     }
     for (const page of ["/", "/sign-in"]) {
       expect(await (await get(site, page)).text(), page).not.toContain('href="/inbox"');
     }
+  });
+
+  test("shows an Operator the Waitlist newest first, each entry with its note, how and when it joined, and its email", async () => {
+    const response = await get(site, "/operator/waitlist", { headers: operator });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+    const html = await response.text();
+    expect(currentLinks(html)).toEqual(["/operator/waitlist"]);
+    expect(islandsOf(html)).toContain("WaitlistAdmissions");
+
+    const entries = entriesOf(html);
+    expect(entries).toHaveLength(3);
+    const [waiting = "", admitted = "", told = ""] = entries;
+    expect(waiting).toContain("new@example.test Form · 2026-12-11 09:30 UTC");
+    // A visitor wrote the note: it is text, whatever it holds.
+    expect(html).toContain("Coordinating &lt;b&gt;my&lt;/b&gt; agents");
+    expect(waiting).toContain("Admit Remove");
+    expect(waiting).not.toContain("Email");
+    expect(admitted).toContain("waiting@example.test GitHub · 2026-12-10 09:30 UTC");
+    expect(admitted).toContain("Email waiting Admitted 2026-12-11 10:00 UTC");
+    expect(told).toContain("told@example.test Google · 2026-12-09 09:30 UTC");
+    expect(told).toContain("Email sent Admitted 2026-12-10 10:00 UTC Emailed 2026-12-10 11:00 UTC");
+    expect(spacedTextOf(html)).toContain("12 Admission emails left today");
+    expect(html).toContain('href="/operator/waitlist?cursor=wle_01KC5S0000000000000000000B"');
+  });
+
+  test("shows an Operator the older entries of the Waitlist, and the newest for a cursor that is none", async () => {
+    const older = await (
+      await get(site, "/operator/waitlist?cursor=wle_01KC5S0000000000000000000B", {
+        headers: operator,
+      })
+    ).text();
+    expect(entriesOf(older)).toHaveLength(1);
+    expect(entriesOf(older)[0]).toContain("oldest@example.test Emailed code");
+    expect(spacedTextOf(older)).toContain("Newest entries");
+    expect(spacedTextOf(older)).not.toContain("Older entries");
+
+    const newest = await get(site, "/operator/waitlist?cursor=nonsense", { headers: operator });
+    expect(newest.status).toBe(200);
+    expect(entriesOf(await newest.text())).toHaveLength(3);
+  });
+
+  test("answers 404 on the Waitlist to an Owner who is no Operator, and shows them no link to it", async () => {
+    const response = await get(site, "/operator/waitlist", { headers: signedIn });
+    expect(response.status).toBe(404);
+    const html = await response.text();
+    expect(html).not.toContain("example.test · ");
+    expect(islandsOf(html)).toEqual(shellIslands);
+    for (const page of [html, await (await get(site, "/home", { headers: signedIn })).text()]) {
+      expect(page).not.toMatch(/href="\/operator/);
+      expect(page).not.toContain("Waitlist");
+    }
+    const home = await (await get(site, "/home", { headers: operator })).text();
+    expect(home).toMatch(/<a href="\/operator\/waitlist"/);
+  });
+
+  test("sends a visitor without a session from the Waitlist to sign-in", async () => {
+    const response = await get(site, "/operator/waitlist");
+    expect(response.status).toBe(303);
+    expect(response.headers.get("Location")).toBe("/sign-in?next=%2Foperator%2Fwaitlist");
+  });
+
+  test("marks the page shown as the current one in the sidebar", async () => {
+    for (const [page, current] of [
+      ["/home", "/home"],
+      [threadPath, "/projects"],
+      ["/invitations", "/workspaces"],
+    ] as const) {
+      const html = await (await get(site, page, { headers: signedIn })).text();
+      expect(currentLinks(html), page).toEqual([current]);
+    }
+    // The account's page is under a menu, whose button is marked.
+    const account = await (await get(site, "/account", { headers: signedIn })).text();
+    expect(currentLinks(account)).toEqual([]);
+    expect(account).toMatch(
+      /<button[^>]*aria-current="page"[^>]*aria-haspopup="menu"|<button[^>]*aria-haspopup="menu"[^>]*aria-current="page"/,
+    );
+  });
+
+  test("shows no count when nothing awaits the Owner", async () => {
+    const html = await (
+      await get(site, "/agents", { headers: { cookie: "batzar.session_token=new-owner" } })
+    ).text();
+    expect(html).toMatch(/<nav aria-label="Main">/);
+    expect(html).not.toMatch(/class="[^"]*\bawaiting\b/);
+  });
+
+  test("says what would be in an empty Inbox, Agents or invitations page, and where to go next", async () => {
+    const newOwner = { cookie: "batzar.session_token=new-owner" };
+    const main = async (page: string) => {
+      const html = await (await get(site, page, { headers: newOwner })).text();
+      return html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+    };
+    const inbox = await main("/inbox");
+    expect(inbox).toContain("Nothing awaits you");
+    expect(linksOf(inbox)).toEqual([["/projects", "Your Projects"]]);
+    const agents = await main("/agents");
+    expect(agents).toContain("You have no Agents yet");
+    expect(linksOf(agents)).toEqual([["/home", "Connect an Agent"]]);
+    const invitations = await main("/invitations");
+    expect(invitations).toContain("No invitation is pending");
+    expect(linksOf(invitations)).toContainEqual(["/workspaces", "Your Workspaces"]);
   });
 
   test("marks an item handled from the Inbox, which acknowledges its Message", async () => {
@@ -1545,17 +2335,24 @@ describe("the sign-in area", () => {
   });
 
   test("shows who acknowledged a Message to every reader, and leads the Owner to their Inbox to acknowledge one", async () => {
-    const html = await (await get(site, threadPath, { headers: signedIn })).text();
+    const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
     expect(html).toContain("To you, who must acknowledge it.");
     expect(html).toContain("To you, agt_stub, who must acknowledge it.");
-    expect(html).toContain("Acknowledged by you 2026-12-07 08:40 UTC.");
+    expect(spacedTextOf(html)).toContain("Acknowledged by you 2026-12-07 08:40 UTC.");
     expect(html.match(/Acknowledge it from your Inbox/g)).toHaveLength(1);
     expect(html).toContain('<a href="/inbox">Acknowledge it from your Inbox</a>');
     expect(html).not.toContain('value="acknowledge"');
   });
 
   test("gives the signed-in Owner's pages no Markdown twin", async () => {
-    for (const page of ["/account", "/agents", "/projects", "/claim", "/inbox"]) {
+    for (const page of [
+      "/account",
+      "/agents",
+      "/projects",
+      "/claim",
+      "/inbox",
+      "/operator/waitlist",
+    ]) {
       const atUrl = await get(site, `${page}.md`, { headers: signedIn });
       expect(atUrl.status, page).toBe(404);
       const negotiated = await get(site, page, {
@@ -1566,7 +2363,7 @@ describe("the sign-in area", () => {
     const html = await (await get(site, "/account", { headers: signedIn })).text();
     expect(html).not.toContain('type="text/markdown"');
     const llms = await (await get(site, "/llms.txt")).text();
-    expect(llms).not.toMatch(/\/(account|agents|projects|claim|inbox)/);
+    expect(llms).not.toMatch(/\/(account|agents|projects|claim|inbox|operator)/);
   });
 
   test("forwards /auth/* to the API as it came, and refuses indexing of the answer", async () => {
@@ -1628,8 +2425,10 @@ describe("the website, once INDEXING is set to allowed", () => {
     }
   });
 
-  test("lets every crawler in through robots.txt", async () => {
-    expect(await (await get(site, "/robots.txt")).text()).toBe("User-agent: *\nAllow: /\n");
+  test("lets every crawler in through robots.txt, and names the sitemap", async () => {
+    expect(await (await get(site, "/robots.txt")).text()).toBe(
+      "User-agent: *\nAllow: /\n\nSitemap: https://batzar.io/sitemap.xml\n",
+    );
   });
 });
 
@@ -1658,7 +2457,7 @@ test("the configuration in the repository refuses indexing", () => {
 test("the configuration in the repository reaches the API of each environment at its address", () => {
   const { rawConfig } = experimental_readRawConfig({ config: join(root, "wrangler.jsonc") });
   expect(rawConfig.vars?.API_ORIGIN).toBe("http://localhost:8787");
-  expect(rawConfig.env?.staging?.vars?.API_ORIGIN).toBe("https://api.staging.batzar.io");
+  expect(rawConfig.env?.staging).toBeUndefined();
   expect(rawConfig.env?.production?.vars?.API_ORIGIN).toBe("https://api.batzar.io");
   expect(rawConfig.services).toBeUndefined();
 });

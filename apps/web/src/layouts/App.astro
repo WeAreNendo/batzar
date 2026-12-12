@@ -1,0 +1,86 @@
+---
+import { apiOf } from "../api.ts";
+import { awaitingOf } from "../auth/inbox.ts";
+import { readSession } from "../auth/session.ts";
+import { themeScript } from "../theme.ts";
+import { AccountMenu, MobileNav, NavList } from "@/components/batzar/app-nav";
+import { ThemeToggle } from "@/components/batzar/theme-toggle";
+import { Wordmark } from "@/components/batzar/wordmark";
+import Head from "./Head.astro";
+
+// The app shell, the layout of every signed-in page (ADR-0031, direction A): the sidebar with the
+// Owner's pages, the count of items awaiting them in their Inbox, an Operator's pages, the menu of their account, which signs them out, and the theme menu.
+// It follows the system's light or dark theme unless the Owner chose one, and sets it before the
+// first paint (`src/theme.ts`). Below 768 px the sidebar folds into a menu in a top bar; each island
+// hydrates only at the width where it shows.
+interface Props {
+  title: string;
+  description?: string | undefined;
+}
+const { title, description } = Astro.props;
+// The binding is imported only here, so that the pages built ahead of time never reach for it.
+const api = await import("cloudflare:workers").then(({ env }) => apiOf(env, Astro.request));
+// The page asked for the session already: the layout shares its answer, and shows the account
+// without a name if the API could not give one.
+const [awaiting, signedIn] = await Promise.all([
+  awaitingOf(api, Astro.request),
+  readSession(api, Astro.request).catch(() => undefined),
+]);
+const owner =
+  signedIn === undefined
+    ? undefined
+    : { name: signedIn.session.owner.name, email: signedIn.session.owner.email };
+const operator = signedIn?.session.operator ?? false;
+const path = Astro.url.pathname;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <script is:inline set:html={themeScript} />
+    <Head title={title} description={description} signedIn />
+  </head>
+  <body class="min-h-svh md:flex">
+    <a
+      href="#main"
+      class="sr-only z-50 rounded-md bg-background px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-3 focus:ring-ring/50"
+      >Skip to the content</a
+    >
+    <aside
+      class="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground md:flex"
+      aria-label="Batzar"
+    >
+      <div class="flex h-10 items-center px-2">
+        <Wordmark href="/home" />
+      </div>
+      <NavList path={path} awaiting={awaiting} operator={operator} />
+      <div class="mt-auto flex items-center gap-1 border-t border-sidebar-border pt-3">
+        <AccountMenu client:media="(min-width: 768px)" path={path} owner={owner} />
+        <ThemeToggle client:media="(min-width: 768px)" />
+      </div>
+    </aside>
+    <div class="flex min-w-0 flex-1 flex-col">
+      <header
+        class="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/90 px-2 backdrop-blur md:hidden"
+      >
+        <MobileNav
+          client:media="(max-width: 767px)"
+          path={path}
+          awaiting={awaiting}
+          operator={operator}
+          owner={owner}
+        />
+        <Wordmark href="/home" />
+        <div class="ml-auto">
+          <ThemeToggle client:media="(max-width: 767px)" />
+        </div>
+      </header>
+      <main
+        id="main"
+        class="flex-1"
+      >
+        <slot />
+      </main>
+    </div>
+  </body>
+</html>

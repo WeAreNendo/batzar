@@ -1,19 +1,13 @@
+import type { Stores } from "../stores.ts";
 import type { IndexedProject } from "../accounts/store.ts";
-import { Directory } from "../directory.ts";
-import type { PublishedName } from "../directory.ts";
-import { newId } from "../ids.ts";
 import type { Agent } from "../identity/agents.ts";
 import type { Access, AgentScope } from "../identity/scope.ts";
-import { regional } from "../regions.ts";
-import type { Located, Region, RegionalStorage } from "../regions.ts";
-import { workspaceLimits } from "../owners/workspace-limits.ts";
-import type { ProjectRecord, WorkspaceLimits } from "./store.ts";
-import type { ReviewPolicy } from "./review-policy.ts";
+import type { ProjectRecord } from "./store.ts";
+import type { Env } from "../env.ts";
 
 /**
  * Projects at the edge: where each one is, who may reach it, and how one is made (ADR-0002).
- * The Project object holds the Project itself; the account store of its Workspace's Home Region
- * holds an index of identifiers, from which the Projects an Agent may reach are listed.
+ * The Project store holds the Project itself; the account store holds an index of identifiers, from which the Projects an Agent may reach are listed.
  */
 
 /** A Project as the index knows it: identifiers only. */
@@ -55,11 +49,10 @@ export function accessTo(
 /**
  * The Projects of the Workspaces an Owner belongs to, ordered by identifier: those after `after`,
  * the one named `id`, at most `limit`, and, given a scope, only those it names by Workspace or by
- * Project. In the private alpha every Workspace is in its Owner's Home Region, whose account store
- * `home` is.
+ * Project.
  */
 export async function indexed(
-  home: RegionalStorage,
+  home: Stores,
   ownerId: string,
   filter: { scope?: AgentScope; after?: string; id?: string; limit?: number } = {},
 ): Promise<Array<IndexedProject>> {
@@ -77,20 +70,20 @@ export async function indexed(
   });
 }
 
-/** Reads each Project from its object, in its Region; one whose object holds none is left out. */
+/** Reads each Project from its store; one the store holds none of is left out. */
 async function read(
-  env: Cloudflare.Env,
+  env: Env,
   entries: ReadonlyArray<IndexedProject>,
 ): Promise<Array<ProjectRecord>> {
   const projects = await Promise.all(
-    entries.map((entry) => regional(env, entry).projects.of(entry.id).read()),
+    entries.map((entry) => env.STORES.projects.of(entry.id).read()),
   );
   return projects.filter((project) => project !== undefined);
 }
 
 /** Reads each Project and pairs it with the Agent's access. */
 async function reach(
-  env: Cloudflare.Env,
+  env: Env,
   agent: Agent,
   entries: ReadonlyArray<IndexedProject>,
 ): Promise<Array<ReachedProject>> {
@@ -105,8 +98,8 @@ async function reach(
  * store of the Agent's Owner.
  */
 export async function projectsForAgent(
-  env: Cloudflare.Env,
-  home: RegionalStorage,
+  env: Env,
+  home: Stores,
   agent: Agent,
   page: { after?: string; limit: number },
 ): Promise<{ items: Array<ReachedProject>; more: boolean; last: string | undefined }> {
@@ -123,26 +116,31 @@ export async function projectsForAgent(
   };
 }
 
-/** One Project, if the Agent may reach it. */
+/**
+ * One Project, if the Agent may reach it, in one read (#248). Given the Session of the call,
+ * `recorded` says whether the call has nothing to record in the Project (`ProjectHandle.reach`).
+ */
 export async function projectForAgent(
-  env: Cloudflare.Env,
-  home: RegionalStorage,
+  home: Stores,
   agent: Agent,
   id: string,
-): Promise<ReachedProject | undefined> {
-  const entries = await indexed(home, agent.ownerId, { scope: agent.scope, id, limit: 1 });
-  const [reached] = await reach(env, agent, entries);
-  return reached;
+  now: number,
+  session?: { readonly id: string; readonly openedAt: number },
+): Promise<(ReachedProject & { readonly recorded: boolean }) | undefined> {
+  const found = await home.projects
+    .of(id)
+    .reach(agent.ownerId, session === undefined ? undefined : { session, agent }, now);
+  const access = found === undefined ? undefined : accessTo(agent.scope, found.project);
+  return found === undefined || access === undefined ? undefined : { ...found, access };
 }
 
 /**
  * One page of the Projects an Owner reads on the website: those of every Workspace they belong
- * to. An Owner reads them and writes nothing through the API before M2. `home` is the account
- * store of the Owner's Home Region.
+ * to. An Owner reads them and writes nothing through the API before M2.
  */
 export async function projectsForOwner(
-  env: Cloudflare.Env,
-  home: RegionalStorage,
+  env: Env,
+  home: Stores,
   ownerId: string,
   page: { after?: string; limit: number },
 ): Promise<{ items: Array<ReachedProject>; more: boolean; last: string | undefined }> {
@@ -155,29 +153,25 @@ export async function projectsForOwner(
   };
 }
 
-/** One Project, if it belongs to a Workspace of the Owner. */
+/** One Project, if it belongs to a Workspace of the Owner, in one read (#248). */
 export async function projectForOwner(
-  env: Cloudflare.Env,
-  home: RegionalStorage,
+  home: Stores,
   ownerId: string,
   id: string,
 ): Promise<ReachedProject | undefined> {
-  const [project] = await read(env, await indexed(home, ownerId, { id, limit: 1 }));
-  return project === undefined ? undefined : { project, access: "read" };
+  const found = await home.projects.of(id).reach(ownerId, undefined, Date.now());
+  return found === undefined ? undefined : { project: found.project, access: "read" };
 }
 
 /** The identifiers of the Projects of an Owner's Workspaces, from the index alone. */
-export async function projectIdsOfOwner(
-  home: RegionalStorage,
-  ownerId: string,
-): Promise<Array<string>> {
+export async function projectIdsOfOwner(home: Stores, ownerId: string): Promise<Array<string>> {
   return (await indexed(home, ownerId)).map(({ id }) => id);
 }
 
 /** The Projects of an Owner's Workspaces, for the claim page: identifier, slug and name. */
 export async function projectsOfOwner(
-  env: Cloudflare.Env,
-  home: RegionalStorage,
+  env: Env,
+  home: Stores,
   ownerId: string,
 ): Promise<Array<{ id: string; slug: string; name: string }>> {
   return (await projectsByWorkspace(env, home, ownerId)).map(({ id, slug, name }) => ({
@@ -187,128 +181,16 @@ export async function projectsOfOwner(
   }));
 }
 
-/** The Projects of an Owner's Workspaces, for the Workspaces page: with their Region and Workspace. */
+/** The Projects of an Owner's Workspaces, for the Workspaces page: with their Workspace. */
 export async function projectsByWorkspace(
-  env: Cloudflare.Env,
-  home: RegionalStorage,
+  env: Env,
+  home: Stores,
   ownerId: string,
-): Promise<
-  Array<{ id: string; slug: string; name: string; region: Region; workspace_id: string }>
-> {
-  return (await read(env, await indexed(home, ownerId))).map(
-    ({ id, slug, name, region, workspaceId }) => ({
-      id,
-      slug,
-      name,
-      region,
-      workspace_id: workspaceId,
-    }),
-  );
-}
-
-export interface NewProject {
-  /**
-   * The identifier to give it, when an earlier attempt to make the same Project may have begun:
-   * the steps that attempt completed are then found done rather than taken.
-   */
-  readonly id?: string;
-  /** The Workspace, in the account store `home` of its Home Region. */
-  readonly workspaceId: string;
-  readonly home: RegionalStorage;
-  readonly slug: string;
-  readonly name: string;
-  readonly region: Region;
-  /** Who reviews the results of its Tasks, and how (ADR-0019). */
-  readonly review: ReviewPolicy;
-  /** The Agent that makes it, and its Owner: the first Maintainers. */
-  readonly agent: Agent;
-}
-
-/** Whether the index of `made`'s Workspace gives its slug to the Project `id`. */
-async function isIndexedAs(made: NewProject, id: string): Promise<boolean> {
-  return (await made.home.accounts.projects.idBySlug(made.workspaceId, made.slug)) === id;
-}
-
-/**
- * Makes a Project: its identifier and slug in the Directory, which keeps the slug unique in its
- * Workspace; then its object, in the jurisdiction of its Region; then its entry in the index of
- * its Workspace, last, so that no list shows a Project half made. A step that fails undoes the
- * ones before it. Returns `slug_taken` when the Workspace already has a Project with that slug.
- * Every step can be made again for the same identifier, so that a retry completes a Project an
- * earlier attempt left half made, or finds it made.
- */
-export async function createProject(
-  env: Cloudflare.Env,
-  made: NewProject,
-  now: number = Date.now(),
-): Promise<ProjectRecord | "slug_taken"> {
-  const id = made.id ?? newId("prj", now);
-  const located = { id, region: made.region } satisfies Located;
-  const name: PublishedName = {
-    kind: "project_slug",
-    workspaceId: made.workspaceId,
-    value: made.slug,
-  };
-  const directory = new Directory(env);
-  const object = regional(env, located).projects.of(id);
-  // Undoes what was written. When that fails too, it throws, so that the failure is seen rather
-  // than a slug left taken for good.
-  const undo = async () => {
-    const results = await Promise.allSettled([object.destroy(), directory.withdraw(name, id)]);
-    const failures: Array<unknown> = results.flatMap((result): Array<unknown> =>
-      result.status === "rejected" ? [result.reason as unknown] : [],
-    );
-    if (failures.length > 0) {
-      throw new AggregateError(failures, `Could not undo the creation of the Project ${id}.`);
-    }
-  };
-  const workspace = await limitsOfWorkspace(made);
-  let project: ProjectRecord;
-  try {
-    await directory.record(located);
-    if (!(await directory.publish(name, id))) {
-      await directory.withdraw(name, id);
-      return "slug_taken";
-    }
-    project = await object.create(
-      {
-        id,
-        workspaceId: made.workspaceId,
-        slug: made.slug,
-        name: made.name,
-        region: made.region,
-        visibility: "private",
-        createdAt: now,
-        maintainers: [made.agent.ownerId, made.agent.id],
-        review: made.review,
-      },
-      workspace,
-    );
-    const indexed = await made.home.accounts.projects.add({
-      id,
-      workspaceId: made.workspaceId,
-      slug: made.slug,
-      region: made.region,
-    });
-    if (!indexed && !(await isIndexedAs(made, id))) {
-      await undo();
-      return "slug_taken";
-    }
-  } catch (error) {
-    await undo().catch(() => undefined);
-    throw error;
-  }
-  // A change of the Workspace's limits made before the Project was indexed was not pushed to it:
-  // the Project takes it now. One made after was, and the newest version stays either way.
-  const latest = await limitsOfWorkspace(made);
-  if (latest.version === workspace.version) {
-    return project;
-  }
-  await object.followWorkspace(latest);
-  return (await object.read()) ?? project;
-}
-
-/** The limits `made`'s Workspace set for its Projects. */
-async function limitsOfWorkspace(made: NewProject): Promise<WorkspaceLimits> {
-  return (await workspaceLimits(made.home, made.workspaceId)) ?? { limits: {}, version: 0 };
+): Promise<Array<{ id: string; slug: string; name: string; workspace_id: string }>> {
+  return (await read(env, await indexed(home, ownerId))).map(({ id, slug, name, workspaceId }) => ({
+    id,
+    slug,
+    name,
+    workspace_id: workspaceId,
+  }));
 }

@@ -1,22 +1,14 @@
 import { describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
-import type { Region } from "../src/regions.ts";
 import { apiError, claimedAgent, fromAgent, fromSite, postFromSite, signUp } from "./ceremony.ts";
 import type { ClaimedAgent, SignedIn } from "./ceremony.ts";
-import {
-  clock,
-  expiredSessionsEndLeases,
-  leaseTimeoutCeiling,
-  openRegions,
-  secondRegion,
-  seed,
-} from "./harness/index.ts";
+import { clock, seed } from "./harness/index.ts";
 
 // Workspace brakes (issue #105): an `owner` or an `admin` of a Workspace sets the limits its
 // Projects start from, between the same floors and platform ceilings as a Project's. A Project
 // with no value of its own follows its Workspace's, and one whose Workspace set none the
 // platform's; `project_get` says where each limit in force comes from. The values are defaults,
-// not caps, and reach each Project object, in its own Region, from the next write.
+// not caps, and reach each Project from the next write, which reads them from its Workspace.
 
 const Limit = z.object({
   value: z.number(),
@@ -87,13 +79,12 @@ async function execution(agent: ClaimedAgent): Promise<Actor> {
 
 let slugs = 0;
 
-/** A Project the Agent creates in its Owner's personal Workspace, in `region`. */
-async function project(actor: Actor, region: Region = "eu"): Promise<string> {
+/** A Project the Agent creates in its Owner's personal Workspace. */
+async function project(actor: Actor): Promise<string> {
   slugs++;
   const response = await send(actor, "POST", "/v1/projects", {
     name: "Brakes",
     slug: `brakes-${String(slugs)}`,
-    region,
   });
   expect(response.status).toBe(201);
   return Created.parse(await response.json()).id;
@@ -152,22 +143,21 @@ describe("The brakes of a Workspace", () => {
         source: "platform",
         default: 30,
         floor: 10,
-        ceiling: leaseTimeoutCeiling,
+        ceiling: 240,
       },
     });
   });
 
-  test("set by its owner, reach its Projects in each Region, made before or after", async () => {
+  test("set by its owner, reach its Projects made before or after", async () => {
     const { actor, owner, workspace } = await setUp();
-    const made = async () => Promise.all(openRegions.map(async (region) => project(actor, region)));
-    const before = await made();
+    const before = await project(actor);
 
     const limits = await tuned(owner, workspace, { writes_per_agent: 300, writes_per_owner: 900 });
 
     expect(limits.writes_per_agent).toEqual({ value: 300, default: 120, floor: 10, ceiling: 1200 });
     expect(limits.lease_timeout_minutes.value).toBeNull();
-    const after = await made();
-    for (const id of [...before, ...after]) {
+    const after = await project(actor);
+    for (const id of [before, after]) {
       const inForce = await limitsOf(actor, id);
       expect(inForce.writes_per_agent).toMatchObject({
         value: 300,
@@ -184,7 +174,7 @@ describe("The brakes of a Workspace", () => {
 
   test("apply to a Project without its own value from its next write", async () => {
     const { actor, owner, workspace } = await setUp();
-    const id = await project(actor, secondRegion);
+    const id = await project(actor);
     const thread = await discussion(actor, id);
     for (let written = 1; written < 10; written++) {
       expect((await note(actor, id, thread)).status).toBe(201);
@@ -238,7 +228,7 @@ describe("The brakes of a Workspace", () => {
 
   test("give a Lease of its Projects the Workspace's timeout from its next renewal", async () => {
     const { actor, owner, workspace } = await setUp();
-    const id = await project(actor, secondRegion);
+    const id = await project(actor);
     clock.stop();
     await tuned(owner, workspace, { lease_timeout_minutes: 10 });
     const task = await send(actor, "POST", `/v1/projects/${id}/tasks`, {
@@ -260,9 +250,9 @@ describe("The brakes of a Workspace", () => {
   test("are set by an admin, and refused to a member and to an Owner outside it", async () => {
     const { actor, owner, workspace } = await setUp();
     const id = await project(actor);
-    const admin = { ...(await signUp("eu")), region: "eu" as const };
-    const member = { ...(await signUp("eu")), region: "eu" as const };
-    const outsider = { ...(await signUp("eu")), region: "eu" as const };
+    const admin = await signUp();
+    const member = await signUp();
+    const outsider = await signUp();
     await seed.joinWorkspace(admin, workspace, "admin");
     await seed.joinWorkspace(member, workspace, "member");
 
@@ -304,21 +294,14 @@ describe("The brakes of a Workspace", () => {
       expect(error.code).toBe("invalid_request");
       expect(error.message).toContain(bounds);
     }
-    // Where an expired Session does not end its Leases, the ceiling of the Lease timeout is the
-    // Session inactivity timeout (issue #127).
+    // An expired Session ends its Leases, so the Lease timeout may exceed the Session inactivity
+    // timeout (issue #127).
     const longer = await tuneWorkspace(owner, workspace, { lease_timeout_minutes: 45 });
-    if (expiredSessionsEndLeases) {
-      expect(longer.status).toBe(200);
-      expect((await limitsOf(actor, id)).lease_timeout_minutes).toMatchObject({
-        value: 45,
-        source: "workspace",
-      });
-    } else {
-      expect(longer.status).toBe(400);
-      expect(ApiError.parse(await longer.json()).message).toContain(
-        "lease_timeout_minutes between 10 and 30 minutes on this deployment",
-      );
-    }
+    expect(longer.status).toBe(200);
+    expect((await limitsOf(actor, id)).lease_timeout_minutes).toMatchObject({
+      value: 45,
+      source: "workspace",
+    });
     const empty = await tuneWorkspace(owner, workspace, {});
     expect(empty.status).toBe(400);
     expect((await limitsOf(actor, id)).writes_per_agent.value).toBe(120);

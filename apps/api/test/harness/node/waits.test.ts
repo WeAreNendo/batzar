@@ -61,7 +61,7 @@ async function setUp(): Promise<{ author: Actor; reader: Actor; project: string 
   const response = await call(author, "/v1/projects", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: "Waits", slug: `waits-${String(slugs)}`, region: "eu" }),
+    body: JSON.stringify({ name: "Waits", slug: `waits-${String(slugs)}` }),
   });
   expect(response.status).toBe(201);
   return { author, reader, project: z.object({ id: z.string() }).parse(await response.json()).id };
@@ -173,7 +173,7 @@ describe("A wait on the server", () => {
     }
   }, 30_000);
 
-  test("asked without `Connection: upgrade` is refused with 426, as on Workers", async () => {
+  test("asked without `Connection: upgrade` is refused with 426", async () => {
     const { reader } = await setUp();
     const answer = await new Promise<{ status: number; body: string }>((resolve, reject) => {
       const sent = request(

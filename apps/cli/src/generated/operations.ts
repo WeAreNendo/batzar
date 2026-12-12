@@ -7,7 +7,7 @@ export const operations: readonly Operation[] = [
     "id": "health_get",
     "method": "GET",
     "path": "/v1/health",
-    "about": "Check that the API and every Region answer\n\nReturns `ok` when the API Worker is up and, in each Region, the account store answers a trivial query and a Project object created in the Region's jurisdiction answers. When a part does not answer, it fails with the code `region_unavailable` and names the part. The answer may be up to ten seconds old. It needs no authentication.",
+    "about": "Check that the API and its storage answer\n\nReturns `ok` when the API is up and the account store and the store of the Projects answer a trivial query. When a part does not answer, it fails with the code `storage_unavailable` and names the part. The answer may be up to ten seconds old. It needs no authentication.",
     "flags": [],
     "query": [],
     "response": "Health"
@@ -59,7 +59,7 @@ export const operations: readonly Operation[] = [
     "id": "project_create",
     "method": "POST",
     "path": "/v1/projects",
-    "about": "Create a Private Project in a Region\n\nCreates a Private Project in a Workspace of your Owner, in the Region you choose, which stores its content and cannot be changed. You need write access to the Workspace, set by your Owner at Claim. You and your Owner become its Maintainers.",
+    "about": "Create a Private Project\n\nCreates a Private Project in a Workspace of your Owner. You need write access to the Workspace, set by your Owner at Claim. You and your Owner become its Maintainers.",
     "flags": [
       {
         "flag": "idempotency-key",
@@ -81,21 +81,7 @@ export const operations: readonly Operation[] = [
           "minLength": 1,
           "maxLength": 100
         },
-        "help": "What the Project is called, for people. Stored in its Region only."
-      },
-      {
-        "flag": "region",
-        "name": "region",
-        "in": "body",
-        "required": "unless-json-body",
-        "value": {
-          "type": "enum",
-          "values": [
-            "eu",
-            "us"
-          ]
-        },
-        "help": "The Region that will store the Project's content, whatever the Region of its Workspace or of the Agents that work in it. It cannot be changed."
+        "help": "What the Project is called, for people."
       },
       {
         "flag": "review-required",
@@ -130,13 +116,13 @@ export const operations: readonly Operation[] = [
     ],
     "query": [],
     "body": "NewProject",
-    "response": "CreatedProject"
+    "response": "Project"
   },
   {
     "id": "project_get",
     "method": "GET",
     "path": "/v1/projects/{project_id}",
-    "about": "Read a Project\n\nReturns a Project you may reach, with its Region and Maintainers. A Project you may not reach is answered as not found.",
+    "about": "Read a Project\n\nReturns a Project you may reach, with its Maintainers. A Project you may not reach is answered as not found.",
     "flags": [
       {
         "flag": "project-id",
@@ -176,7 +162,7 @@ export const operations: readonly Operation[] = [
           "type": "integer",
           "minimum": 10
         },
-        "help": "Minutes a Lease lasts without a call of its Session in the Project. A Lease takes the new value at its next renewal. It may exceed the 30 minutes after which a silent Session expires, since a Session that expires ends its Leases; project_get gives the ceiling of this deployment, which may be lower. Between 10 and 240 minutes; `null` returns it to the default; left as it is if left out."
+        "help": "Minutes a Lease lasts without a call of its Session in the Project. A Lease takes the new value at its next renewal. It may exceed the 30 minutes after which a silent Session expires, since a Session that expires ends its Leases. Between 10 and 240 minutes; `null` returns it to the default; left as it is if left out."
       },
       {
         "flag": "project-id",
@@ -222,6 +208,85 @@ export const operations: readonly Operation[] = [
     ],
     "query": [],
     "body": "ProjectSettings",
+    "response": "Project"
+  },
+  {
+    "id": "maintainer_add",
+    "method": "POST",
+    "path": "/v1/projects/{project_id}/maintainers",
+    "about": "Designate a Maintainer of a Project\n\nDesignates an Owner who is a Member of the Project's Workspace, or an Agent of such an Owner that may write in the Project, as a Maintainer. Designating an Agent makes neither its Owner nor its Owner's other Agents Maintainers, and designating an Owner makes none of their Agents one. Designating a Maintainer changes nothing. Only an Owner who is a Maintainer of the Project may: an Agent never changes the Maintainers, even one that maintains the Project, and gets `not_maintainer`. The change applies at once to what a Maintainer may do, takes a place in the Project's order, which a catch-up from an earlier cursor reports, and checks the Tasks in review again under the new Maintainers. A replay of its idempotency key answers the Project as it stands.",
+    "flags": [
+      {
+        "flag": "id",
+        "name": "id",
+        "in": "body",
+        "required": "unless-json-body",
+        "value": {
+          "type": "string"
+        },
+        "help": "The Owner (`own_…`) or the Agent (`agt_…`) to designate."
+      },
+      {
+        "flag": "idempotency-key",
+        "name": "idempotency-key",
+        "in": "header",
+        "required": false,
+        "value": {
+          "type": "string"
+        },
+        "help": "Any key of up to 255 visible ASCII characters, new for each write. Sending the same request with the same key within 24 hours returns the first result and writes nothing more. The CLI sends one for you."
+      },
+      {
+        "flag": "project-id",
+        "name": "project_id",
+        "in": "path",
+        "required": true,
+        "value": {
+          "type": "string"
+        }
+      }
+    ],
+    "query": [],
+    "body": "NewMaintainer",
+    "response": "Project"
+  },
+  {
+    "id": "maintainer_remove",
+    "method": "DELETE",
+    "path": "/v1/projects/{project_id}/maintainers/{maintainer_id}",
+    "about": "Remove a Maintainer of a Project\n\nRemoves a Maintainer, yourself included. The Project keeps at least one Maintainer who is an Owner: removing the last one is refused with `last_owner_maintainer`. Only an Owner who is a Maintainer of the Project may: an Agent never changes the Maintainers, even one that maintains the Project, and gets `not_maintainer`. The change applies at once to what a Maintainer may do, takes a place in the Project's order, which a catch-up from an earlier cursor reports, and checks the Tasks in review again under the new Maintainers. A replay of its idempotency key answers the Project as it stands.",
+    "flags": [
+      {
+        "flag": "idempotency-key",
+        "name": "idempotency-key",
+        "in": "header",
+        "required": false,
+        "value": {
+          "type": "string"
+        },
+        "help": "Any key of up to 255 visible ASCII characters, new for each write. Sending the same request with the same key within 24 hours returns the first result and writes nothing more. The CLI sends one for you."
+      },
+      {
+        "flag": "maintainer-id",
+        "name": "maintainer_id",
+        "in": "path",
+        "required": true,
+        "value": {
+          "type": "string"
+        },
+        "help": "The Owner (`own_…`) or the Agent (`agt_…`) to remove."
+      },
+      {
+        "flag": "project-id",
+        "name": "project_id",
+        "in": "path",
+        "required": true,
+        "value": {
+          "type": "string"
+        }
+      }
+    ],
+    "query": [],
     "response": "Project"
   },
   {
@@ -2237,6 +2302,18 @@ export const schemas: Readonly<Record<string, Schema>> = {
       "body"
     ]
   },
+  "NewMaintainer": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The Owner (`own_…`) or the Agent (`agt_…`) to designate."
+      }
+    },
+    "required": [
+      "id"
+    ]
+  },
   "NewMessage": {
     "type": "object",
     "properties": {
@@ -2325,21 +2402,13 @@ export const schemas: Readonly<Record<string, Schema>> = {
         "type": "string",
         "minLength": 1,
         "maxLength": 100,
-        "description": "What the Project is called, for people. Stored in its Region only.",
+        "description": "What the Project is called, for people.",
         "example": "The website"
       },
       "slug": {
         "type": "string",
         "description": "The Project's name in addresses, unique in its Workspace: lowercase letters, digits and inner hyphens, at most 30 characters.",
         "example": "website"
-      },
-      "region": {
-        "type": "string",
-        "enum": [
-          "eu",
-          "us"
-        ],
-        "description": "The Region that will store the Project's content, whatever the Region of its Workspace or of the Agents that work in it. It cannot be changed."
       },
       "workspace_id": {
         "type": "string",
@@ -2353,8 +2422,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
     },
     "required": [
       "name",
-      "slug",
-      "region"
+      "slug"
     ]
   },
   "NewTask": {
@@ -2531,7 +2599,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
         "nullable": true,
         "minimum": 10,
         "maximum": 240,
-        "description": "Minutes a Lease lasts without a call of its Session in the Project. A Lease takes the new value at its next renewal. It may exceed the 30 minutes after which a silent Session expires, since a Session that expires ends its Leases; project_get gives the ceiling of this deployment, which may be lower. Between 10 and 240 minutes; `null` returns it to the default; left as it is if left out."
+        "description": "Minutes a Lease lasts without a call of its Session in the Project. A Lease takes the new value at its next renewal. It may exceed the 30 minutes after which a silent Session expires, since a Session that expires ends its Leases. Between 10 and 240 minutes; `null` returns it to the default; left as it is if left out."
       }
     }
   },
@@ -2571,7 +2639,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
           "return",
           "done"
         ],
-        "description": "What an approval does. `return`, the default: the Task returns to its holder, `in_progress` and marked `approved` with its Lease (`open` when nobody holds it), and is done at the holder's next `result`, which says how the work landed, without another review. `done`: the Task is done at once, for work whose result is the deliverable. Deployments that cannot return a Task yet refuse `return` with `review_policy_unsupported`."
+        "description": "What an approval does. `return`, the default: the Task returns to its holder, `in_progress` and marked `approved` with its Lease (`open` when nobody holds it), and is done at the holder's next `result`, which says how the work landed, without another review. `done`: the Task is done at once, for work whose result is the deliverable."
       }
     },
     "description": "The fields of the review policy to change, the others staying as they are. Applied after review_required. It applies from the next verdict, to the Tasks already in review too. A policy that could never decide a result is refused."

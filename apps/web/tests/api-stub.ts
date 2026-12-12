@@ -1,16 +1,19 @@
 import { z } from "zod";
 // A stand-in for the API, which the website reaches at the address of its `API_ORIGIN`.
-// It knows one signed-in Owner, whose session cookie is `batzar-eu.session_token=signed-in`, one
+// It knows one signed-in Owner, whose session cookie is `batzar.session_token=signed-in`, one
 // Project of theirs with a Discussion, a Task and the Brief, read through `/v1` with that cookie,
 // the Owner's Inbox, three claim ceremonies, `clk_pending`, `clk_completed` and `clk_elsewhere` (an Agent registered
 // on behalf of another address), one MCP client asking to connect, two Agents, three Workspaces
 // (the personal one, one the Owner created, one they are a member of), and echoes every other
-// request so that tests see what the website forwarded.
+// request so that tests see what the website forwarded. Two more Owners stand at the guided start:
+// `batzar.session_token=new-owner`, with no Agent and no Project, and
+// `batzar.session_token=claimed-owner`, with a claimed Agent and no Project yet. A last one,
+// `batzar.session_token=operator`, is an Operator, the only Owner who reads the Waitlist.
 
 const session = {
   owner: { id: "own_stub", name: "Ada", email: "ada@example.test" },
-  region: "eu",
   personal_workspace: { id: "ws_stub", slug: "w-abcd2345", name: "Ada's Workspace" },
+  operator: false,
   signed_in_at: new Date(0).toISOString(),
   recent_sign_in: false,
   passkeys: [
@@ -58,24 +61,29 @@ function workspaceLimits(writesPerAgent: number | null) {
 const invitationsPage = {
   invitations: [
     {
-      id: "inv_joinable",
-      workspace: { id: "ws_data", slug: "data-team", name: "Data team", region: "eu" },
+      id: "inv_data",
+      workspace: { id: "ws_data", slug: "data-team", name: "Data team" },
       role: "member",
       inviter_name: "Eve",
       created_at: "2026-12-06T09:00:00.000Z",
       expires_at: "2026-12-13T09:00:00.000Z",
-      joinable: true,
     },
     {
-      id: "inv_abroad",
-      workspace: { id: "ws_us", slug: "us-team", name: "US team", region: "us" },
+      id: "inv_us",
+      workspace: { id: "ws_us", slug: "us-team", name: "US team" },
       role: "member",
       inviter_name: "",
       created_at: "2026-12-07T09:00:00.000Z",
       expires_at: "2026-12-14T09:00:00.000Z",
-      joinable: false,
     },
   ],
+};
+
+const inboxEmail = { enabled: true, delay_minutes: 240, delays: [15, 60, 240, 1440] };
+
+/** The provider linked to the signed-in Owner's account: GitHub, and not Google (ADR-0032). */
+const linkedProviders = {
+  providers: [{ id: "github", name: "GitHub", linked_at: "2026-12-10T09:00:00.000Z" }],
 };
 
 /** What deleting the signed-in Owner's account would do (#109). */
@@ -102,9 +110,7 @@ const workspacesPage = {
       members: [
         { owner_id: "own_stub", name: "Ada", role: "owner", joined_at: "2026-12-01T09:00:00.000Z" },
       ],
-      projects: [
-        { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", slug: "website", name: "Website", region: "eu" },
-      ],
+      projects: [{ id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", slug: "website", name: "Website" }],
       invitations: [],
       limits: workspaceLimits(null),
     },
@@ -211,7 +217,112 @@ const agentsPage = {
   count: 1,
   limit: 25,
   workspaces: [{ id: "ws_stub", slug: "w-abcd2345", name: "Ada's Workspace" }],
-  projects: [],
+  projects: [
+    { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", slug: "website", name: "The <b>website</b>" },
+    { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCN", slug: "docs", name: "Docs" },
+  ],
+};
+
+/** The Owners at the guided start, by their session cookie: their session and their Agents. */
+const starters = new Map([
+  [
+    "batzar.session_token=new-owner",
+    {
+      session: {
+        ...session,
+        owner: { id: "own_new", name: "Grace Hopper", email: "grace@example.test" },
+      },
+      agents: { ...agentsPage, agents: [], count: 0, projects: [] },
+    },
+  ],
+  [
+    "batzar.session_token=claimed-owner",
+    {
+      session: {
+        ...session,
+        owner: { id: "own_claimed", name: "Lin", email: "lin@example.test" },
+      },
+      agents: { ...agentsPage, agents: agentsPage.agents.slice(0, 1), projects: [] },
+    },
+  ],
+  [
+    "batzar.session_token=operator",
+    {
+      session: {
+        ...session,
+        owner: { id: "own_operator", name: "Olive", email: "olive@example.test" },
+        operator: true,
+      },
+      agents: { ...agentsPage, agents: [], count: 0, projects: [] },
+    },
+  ],
+]);
+
+/** The Owner at the guided start whose cookie a request carries, if any. */
+function starterOf(cookie: string) {
+  return [...starters].find(([token]) => cookie.includes(token))?.[1];
+}
+
+/** The Waitlist as the API lists it to an Operator: the newest entries, then an older page. */
+const waitlist = {
+  entries: [
+    {
+      id: "wle_01KC5S0000000000000000000D",
+      email: "new@example.test",
+      note: "Coordinating <b>my</b> agents",
+      joined_by: "form",
+      verified: false,
+      joined_at: "2026-12-11T09:30:00.000Z",
+      admitted: false,
+      admitted_at: null,
+      email_sent: false,
+      email_sent_at: null,
+    },
+    {
+      id: "wle_01KC5S0000000000000000000C",
+      email: "waiting@example.test",
+      note: null,
+      joined_by: "github",
+      verified: true,
+      joined_at: "2026-12-10T09:30:00.000Z",
+      admitted: true,
+      admitted_at: "2026-12-11T10:00:00.000Z",
+      email_sent: false,
+      email_sent_at: null,
+    },
+    {
+      id: "wle_01KC5S0000000000000000000B",
+      email: "told@example.test",
+      note: null,
+      joined_by: "google",
+      verified: true,
+      joined_at: "2026-12-09T09:30:00.000Z",
+      admitted: true,
+      admitted_at: "2026-12-10T10:00:00.000Z",
+      email_sent: true,
+      email_sent_at: "2026-12-10T11:00:00.000Z",
+    },
+  ],
+  next_cursor: "wle_01KC5S0000000000000000000B",
+  invitation_emails_left: 12,
+};
+const olderWaitlist = {
+  entries: [
+    {
+      id: "wle_01KC5S0000000000000000000A",
+      email: "oldest@example.test",
+      note: null,
+      joined_by: "code",
+      verified: true,
+      joined_at: "2026-12-08T09:30:00.000Z",
+      admitted: false,
+      admitted_at: null,
+      email_sent: false,
+      email_sent_at: null,
+    },
+  ],
+  next_cursor: null,
+  invitation_emails_left: 12,
 };
 
 // One Project of the signed-in Owner, whose Authors wrote what a page must show as text only.
@@ -224,7 +335,6 @@ const project = {
   workspace_id: "ws_stub",
   slug: "website",
   name: "The <b>website</b>",
-  region: "us",
   visibility: "private",
   access: "read",
   maintainers: ["own_stub", "agt_stub"],
@@ -395,6 +505,27 @@ const otherPages = {
   [`/v1/projects/${otherId}/threads/${taskId}`]: taskThread(heldTask, []),
   [`/v1/projects/${otherId}/threads/${readyTask.id}`]: taskThread(readyTask, []),
 };
+// A Project just created, which the signed-in Owner maintains: nothing in it but a Discussion and a
+// Task without a Message, the Task waiting on nothing, its last Lease lapsed.
+const emptyId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
+const emptyTask = {
+  ...readyTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VET",
+  approved: undefined,
+  lapse: { reason: "not_renewed", at: "2026-12-07T08:31:00.000Z" },
+};
+const emptyPages = {
+  [`/v1/projects/${emptyId}`]: { ...project, id: emptyId, slug: "new", name: "New" },
+  ...Object.fromEntries(
+    ["threads", "tasks", "sessions", "proposals"].map((list) => [
+      `/v1/projects/${emptyId}/${list}`,
+      { items: [], next_page: null },
+    ]),
+  ),
+  [`/v1/projects/${emptyId}/brief`]: { entries: [] },
+  [`/v1/projects/${emptyId}/tasks/${emptyTask.id}`]: emptyTask,
+  [`/v1/projects/${emptyId}/threads/${emptyTask.id}`]: taskThread(emptyTask, []),
+};
 // Two Messages build-bot addressed to the signed-in Owner and asked them to acknowledge: one
 // waits for it, the other the Owner acknowledged.
 const askingId = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT";
@@ -511,12 +642,16 @@ const inboxItems = [
  * marked handled, which takes the cookie and the website's origin.
  */
 function inbox(request: Request, url: URL, cookie: string): Response {
-  if (!cookie.includes("batzar-eu.session_token=signed-in")) {
+  if (!cookie.includes("batzar.session_token=signed-in")) {
     return error(401, "not_signed_in", "Nobody is signed in.");
   }
   if (request.method === "GET") {
-    return url.pathname === "/auth/inbox/awaiting"
-      ? Response.json({ awaiting: inboxItems.length })
+    if (url.pathname === "/auth/inbox/awaiting") {
+      return Response.json({ awaiting: inboxItems.length });
+    }
+    // A test sets `inbox=down` to see a page whose Inbox cannot be read.
+    return cookie.includes("inbox=down")
+      ? error(500, "internal", "Something failed.")
       : Response.json({ items: inboxItems, next_page: null });
   }
   if (request.headers.get("origin") === null) {
@@ -531,6 +666,7 @@ function inbox(request: Request, url: URL, cookie: string): Response {
 const projectPages = new Map<string, object>(
   Object.entries({
     ...otherPages,
+    ...emptyPages,
     "/v1/projects": {
       items: [
         {
@@ -538,7 +674,6 @@ const projectPages = new Map<string, object>(
           workspace_id: "ws_stub",
           slug: "website",
           name: "The <b>website</b>",
-          region: "us",
           visibility: "private",
           access: "read",
         },
@@ -665,7 +800,8 @@ const projectPages = new Map<string, object>(
       items: [
         {
           id: "ssn_01KBX4ZJ3W8R5Q7N2M6P9T0VCH",
-          agent_id: author.author_id,
+          // The Owner's Agent of `GET /auth/agents`, at work in the Project.
+          agent_id: "agt_stub",
           agent_handle: "build-bot",
           agent_kind: "agent",
           agent_standing: "same_workspace",
@@ -676,6 +812,8 @@ const projectPages = new Map<string, object>(
       ],
       next_page: null,
     },
+    // The Owner's other Project, quiet: no Session active in it.
+    "/v1/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCN/sessions": { items: [], next_page: null },
     [`/v1/projects/${projectId}/brief`]: {
       entries: [
         {
@@ -736,7 +874,7 @@ function error(status: number, code: string, message: string, headers?: HeadersI
  * A change of the limits answers the Project changed, and a value above 1200 is refused.
  */
 async function ownerWrite(request: Request, url: URL, cookie: string): Promise<Response> {
-  if (!cookie.includes("batzar-eu.session_token=signed-in")) {
+  if (!cookie.includes("batzar.session_token=signed-in")) {
     return error(401, "unauthenticated", "Nobody is signed in.");
   }
   const origin = request.headers.get("origin");
@@ -781,6 +919,28 @@ async function ownerWrite(request: Request, url: URL, cookie: string): Promise<R
       return error(403, "not_maintainer", "Only a Maintainer of this Project keeps its Brief.");
     }
     return Response.json({ id: url.pathname.split("/")[5] });
+  }
+  if (/\/maintainers(?:\/|$)/.test(url.pathname)) {
+    // The Maintainers: an Owner outside the Workspace is refused, as is the last Owner's removal.
+    if (request.method === "POST") {
+      const { id } = z.object({ id: z.string() }).parse(JSON.parse(body));
+      if (id === "own_01KBX4ZJ3W8R5Q7N2M6P9T0OUT") {
+        return error(422, "maintainer_not_member", `${id} may not write in the Project.`);
+      }
+      return Response.json({ ...project, maintainers: [...project.maintainers, id] });
+    }
+    const removed = url.pathname.split("/").at(-1);
+    if (removed === "own_stub") {
+      return error(
+        409,
+        "last_owner_maintainer",
+        "A Project keeps at least one Maintainer who is an Owner: this one is the last.",
+      );
+    }
+    return Response.json({
+      ...project,
+      maintainers: project.maintainers.filter((each) => each !== removed),
+    });
   }
   if (request.method === "DELETE") {
     return Response.json({ id: url.pathname.split("/").at(-1) });
@@ -848,7 +1008,6 @@ const deletedProjects = {
       workspace_id: "ws_stub",
       slug: "old-site",
       name: "The <i>old</i> site",
-      region: "eu",
       deleted_at: "2026-12-07T09:00:00.000Z",
       erase_at: "2027-01-06T09:00:00.000Z",
     },
@@ -861,7 +1020,7 @@ const deletedProjects = {
  * Project's, and refused for a stale sign-in when it is `stale`.
  */
 async function projectDeletion(request: Request, url: URL, cookie: string): Promise<Response> {
-  if (!cookie.includes("batzar-eu.session_token=signed-in")) {
+  if (!cookie.includes("batzar.session_token=signed-in")) {
     return error(401, "not_signed_in", "Nobody is signed in.");
   }
   if (request.headers.get("origin") === null) {
@@ -874,7 +1033,6 @@ async function projectDeletion(request: Request, url: URL, cookie: string): Prom
       workspace_id: "ws_stub",
       slug: "old-site",
       name: "Old",
-      region: "eu",
     });
   }
   const slug = new RegExp(String.raw`"slug":"([^"]*)"`).exec(await request.text())?.[1];
@@ -893,7 +1051,6 @@ async function projectDeletion(request: Request, url: URL, cookie: string): Prom
     workspace_id: "ws_stub",
     slug,
     name: "Website",
-    region: "us",
     deleted_at: "2026-12-08T09:00:00.000Z",
     erase_at: "2027-01-07T09:00:00.000Z",
   });
@@ -913,17 +1070,73 @@ export default {
     if (url.pathname === "/auth/code/options") {
       return Response.json({ turnstile_site_key: "1x00000000000000000000AA" });
     }
+    if (url.pathname === "/auth/providers" && request.method === "GET") {
+      return Response.json({
+        providers: [
+          { id: "github", name: "GitHub" },
+          { id: "google", name: "Google" },
+        ],
+      });
+    }
+    const starter = starterOf(cookie);
+    if (starter !== undefined) {
+      if (url.pathname === "/auth/session") {
+        return Response.json(starter.session);
+      }
+      if (url.pathname === "/auth/agents" && request.method === "GET") {
+        return Response.json(starter.agents);
+      }
+      if (url.pathname === "/auth/inbox/awaiting") {
+        return Response.json({ awaiting: 0 });
+      }
+      if (url.pathname === "/v1/projects" && request.method === "GET") {
+        return Response.json({ items: [], next_page: null });
+      }
+      if (url.pathname === "/auth/inbox" && request.method === "GET") {
+        return Response.json({ items: [], next_page: null });
+      }
+      if (url.pathname === "/auth/invitations" && request.method === "GET") {
+        return Response.json({ invitations: [] });
+      }
+      if (url.pathname === "/auth/account/inbox-email" && request.method === "GET") {
+        return Response.json(inboxEmail);
+      }
+      if (url.pathname === "/auth/account/providers" && request.method === "GET") {
+        // The second one meets an API that does not list providers yet.
+        return cookie.includes("batzar.session_token=new-owner")
+          ? Response.json({ providers: [] })
+          : error(404, "route_not_found", "No such route.");
+      }
+    }
+    if (url.pathname === "/auth/operator/waitlist" && request.method === "GET") {
+      if (!cookie.includes("batzar.session_token=operator")) {
+        return error(403, "operator_required", "Only an Operator reads the Waitlist.");
+      }
+      return Response.json(
+        url.searchParams.get("cursor") === waitlist.next_cursor ? olderWaitlist : waitlist,
+      );
+    }
+    // An Owner past the API's limit of calls a minute, and one whose session the API fails to read.
+    if (cookie.includes("batzar.session_token=too-many")) {
+      return Response.json(
+        { code: "rate_limited", message: "Too many requests in the last minute.", hint: "Wait." },
+        { status: 429, headers: { "Retry-After": "60" } },
+      );
+    }
+    if (cookie.includes("batzar.session_token=failing")) {
+      return error(500, "internal", "Something failed.");
+    }
     if (url.pathname === "/auth/session") {
       // The session is extended, as Better Auth does once a day.
-      return cookie.includes("batzar-eu.session_token=signed-in")
+      return cookie.includes("batzar.session_token=signed-in")
         ? Response.json(session, {
-            headers: { "Set-Cookie": "batzar-eu.session_token=extended; Path=/; HttpOnly" },
+            headers: { "Set-Cookie": "batzar.session_token=extended; Path=/; HttpOnly" },
           })
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
     if (url.pathname === "/auth/claim" && request.method === "GET") {
       const attempt = url.searchParams.get("attempt");
-      if (!cookie.includes("batzar-eu.session_token=signed-in")) {
+      if (!cookie.includes("batzar.session_token=signed-in")) {
         return Response.json({ code: "not_signed_in" }, { status: 401 });
       }
       if (attempt === "clk_elsewhere") {
@@ -934,7 +1147,7 @@ export default {
         : Response.json({ code: "claim_not_found" }, { status: 404 });
     }
     if (url.pathname === "/auth/claim/client" && request.method === "GET") {
-      if (!cookie.includes("batzar-eu.session_token=signed-in")) {
+      if (!cookie.includes("batzar.session_token=signed-in")) {
         return Response.json({ code: "not_signed_in" }, { status: 401 });
       }
       const { claim: _claim, ...choices } = claimPage("pending");
@@ -952,27 +1165,37 @@ export default {
         : Response.json({ code: "authorization_not_found" }, { status: 404 });
     }
     if (url.pathname === "/auth/invitations" && request.method === "GET") {
-      return cookie.includes("batzar-eu.session_token=signed-in")
+      return cookie.includes("batzar.session_token=signed-in")
         ? Response.json(invitationsPage)
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
+    if (url.pathname === "/auth/account/inbox-email" && request.method === "GET") {
+      return cookie.includes("batzar.session_token=signed-in")
+        ? Response.json(inboxEmail)
+        : Response.json({ code: "not_signed_in" }, { status: 401 });
+    }
+    if (url.pathname === "/auth/account/providers" && request.method === "GET") {
+      return cookie.includes("batzar.session_token=signed-in")
+        ? Response.json(linkedProviders)
+        : Response.json({ code: "not_signed_in" }, { status: 401 });
+    }
     if (url.pathname === "/auth/account/deletion" && request.method === "GET") {
-      return cookie.includes("batzar-eu.session_token=signed-in")
+      return cookie.includes("batzar.session_token=signed-in")
         ? Response.json(deletionPlan)
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
     if (url.pathname === "/auth/workspaces" && request.method === "GET") {
-      return cookie.includes("batzar-eu.session_token=signed-in")
+      return cookie.includes("batzar.session_token=signed-in")
         ? Response.json(workspacesPage)
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
     if (url.pathname === "/auth/agents" && request.method === "GET") {
-      return cookie.includes("batzar-eu.session_token=signed-in")
+      return cookie.includes("batzar.session_token=signed-in")
         ? Response.json(agentsPage)
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
     if (url.pathname === "/auth/projects/deleted" && request.method === "GET") {
-      return cookie.includes("batzar-eu.session_token=signed-in")
+      return cookie.includes("batzar.session_token=signed-in")
         ? Response.json(deletedProjects)
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
@@ -985,7 +1208,7 @@ export default {
     if (url.pathname.startsWith("/v1/") && request.method === "GET") {
       // The Owner reads with their session cookie, never with a token.
       if (
-        !cookie.includes("batzar-eu.session_token=signed-in") ||
+        !cookie.includes("batzar.session_token=signed-in") ||
         request.headers.has("authorization")
       ) {
         return Response.json({ code: "unauthenticated" }, { status: 401 });

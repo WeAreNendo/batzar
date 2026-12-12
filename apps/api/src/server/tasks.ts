@@ -45,15 +45,14 @@ import {
   unblocked,
 } from "./gates.ts";
 import { followLease } from "./holders.ts";
-import { awaited, deliver, settle } from "./inbox-items.ts";
+import { awaited, deliver, meantForKey, settle } from "./inbox-items.ts";
 import { schedule } from "./jobs.ts";
 import { check, insertMessage, keyed, mustMessage, nextPosition, openThread } from "./threads.ts";
 import type { ProjectTransaction } from "./threads.ts";
 
 /**
  * Tasks and Leases of a Project on the server (ADR-0007, ADR-0022): the rows of
- * migrations/postgres/0005_tasks.sql, in place of `Tasks` in the Project object
- * (src/project/tasks.ts), with the same rules. A Task waits on its Dependencies, one Session at a
+ * migrations/postgres/0005_tasks.sql, with the types of src/project/tasks.ts. A Task waits on its Dependencies, one Session at a
  * time holds it by Lease, and it closes on a `result` Message that carries evidence; when the
  * Project's review policy is on, the result waits in review for a verdict (ADR-0019). A Lease is
  * renewed by its Session's calls in the Project and lapses after the Project's Lease timeout
@@ -456,7 +455,7 @@ export async function scheduleLeases(transaction: ProjectTransaction): Promise<v
 }
 
 /** Lapses the Leases left without a call for longer than their timeout, at the time they lapsed. */
-export async function lapse(transaction: ProjectTransaction, now: number): Promise<void> {
+export async function lapse(transaction: ProjectTransaction, now: number): Promise<number> {
   const { client, project } = transaction;
   const { rows } = await client.query<{ task_id: string; expires_at: Date }>(
     `SELECT task_id, expires_at FROM leases WHERE project_id = $1 AND expires_at <= $2
@@ -466,6 +465,7 @@ export async function lapse(transaction: ProjectTransaction, now: number): Promi
   for (const lease of rows) {
     await reopen(transaction, lease.task_id, "expired", lease.expires_at.getTime());
   }
+  return rows.length;
 }
 
 /**
@@ -525,7 +525,7 @@ export async function renew(
   transaction: ProjectTransaction,
   sessionId: string,
   now: number,
-): Promise<void> {
+): Promise<number> {
   const { client, project } = transaction;
   const { rows } = await client.query<{
     task_id: string;
@@ -549,6 +549,7 @@ export async function renew(
       );
     }
   }
+  return rows.length;
 }
 
 /**
@@ -1924,7 +1925,8 @@ function verdictKey(taskId: string, resultId: string): string {
 
 /**
  * Settles the verdicts on the Task `id` in the Inbox of `agentId`, its holder, who no longer awaits
- * them: it wrote a new result, released the Task, or its Lease ended (ADR-0019).
+ * them: it wrote a new result, released the Task, or its Lease ended (ADR-0019); and those the
+ * Maintainers got in its place (#241).
  */
 async function settleVerdicts(
   { client }: ProjectTransaction,
@@ -1934,8 +1936,10 @@ async function settleVerdicts(
 ): Promise<void> {
   await client.query(
     `UPDATE inbox_items SET handled_at = $3
-     WHERE recipient_id = $1 AND starts_with(key, $2) AND handled_at IS NULL`,
-    [agentId, verdictKey(id, ""), new Date(now)],
+     WHERE (recipient_id = $1 AND starts_with(key, $2)
+         OR meant_for_id = $1 AND starts_with(key, $4))
+       AND handled_at IS NULL`,
+    [agentId, verdictKey(id, ""), new Date(now), meantForKey(agentId, verdictKey(id, ""))],
   );
 }
 

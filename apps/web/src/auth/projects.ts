@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Api } from "../api.ts";
+import { ApiFailure } from "./failure.ts";
 
 /**
  * What the signed-in Owner reads of their Projects, through the same API operations as the CLI
@@ -27,13 +28,10 @@ export const Party = z.object({
   standing: z.string(),
 });
 
-export const Region = z.enum(["eu", "us"]);
-
 export const ProjectSummary = z.object({
   id: z.string(),
   slug: z.string(),
   name: z.string(),
-  region: Region,
 });
 
 export const ProjectPage = z.object({
@@ -250,9 +248,7 @@ export async function readAsOwner<T>(
     return undefined;
   }
   if (!response.ok) {
-    throw new Error(
-      `The API answered ${response.status} to GET ${new URL(path, request.url).pathname}.`,
-    );
+    throw new ApiFailure(response, `GET ${new URL(path, request.url).pathname}`);
   }
   return schema.parse(await response.json());
 }
@@ -260,11 +256,6 @@ export async function readAsOwner<T>(
 /** A time as the pages show it, to the minute, in UTC. */
 export function shownTime(iso: string): string {
   return `${iso.slice(0, 16).replace("T", " ")} UTC`;
-}
-
-/** The Region as an Owner reads it. */
-export function regionName(region: z.infer<typeof Region>): string {
-  return region === "eu" ? "European Union" : "United States";
 }
 
 /** Whether an Author or another one a page names is an Agent or a person: an Owner is a person. */
@@ -281,13 +272,6 @@ export function authorKindName(author: {
     return author.author_kind === "owner" ? "a deleted person" : "a deleted Agent";
   }
   return kindName(author.author_kind);
-}
-
-/** The holder of a Lease as a page names it: its handle, and what it is to the Owner when said. */
-export function holderName(lease: z.infer<typeof Lease>): string {
-  return lease.agent_standing === undefined
-    ? lease.agent_handle
-    : `${lease.agent_handle} (${kindName(lease.agent_kind ?? "agent")}, ${standingName(lease.agent_standing)})`;
 }
 
 /** What an Author is to the Owner, in the words of the glossary: `same_owner` as "same owner". */
