@@ -3,13 +3,13 @@ import { apiOf } from "../api.ts";
 import { awaitingOf } from "../auth/inbox.ts";
 import { readSession } from "../auth/session.ts";
 import { themeScript } from "../theme.ts";
-import { AccountLink, MobileNav, NavList, SignOut } from "@/components/batzar/app-nav";
+import { AccountMenu, MobileNav, NavList } from "@/components/batzar/app-nav";
 import { ThemeToggle } from "@/components/batzar/theme-toggle";
 import { Wordmark } from "@/components/batzar/wordmark";
 import Head from "./Head.astro";
 
 // The app shell, the layout of every signed-in page (ADR-0031, direction A): the sidebar with the
-// Owner's pages, the count of items awaiting them in their Inbox, an Operator's pages, their account, the theme menu and the way to sign out.
+// Owner's pages, the count of items awaiting them in their Inbox, an Operator's pages, the menu of their account, which signs them out, and the theme menu.
 // It follows the system's light or dark theme unless the Owner chose one, and sets it before the
 // first paint (`src/theme.ts`). Below 768 px the sidebar folds into a menu in a top bar; each island
 // hydrates only at the width where it shows.
@@ -47,19 +47,16 @@ const path = Astro.url.pathname;
       >Skip to the content</a
     >
     <aside
-      class="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-4 border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground md:flex"
+      class="sticky top-0 hidden h-svh w-60 shrink-0 flex-col gap-4 overflow-y-auto border-r border-sidebar-border bg-sidebar p-3 text-sidebar-foreground md:flex"
       aria-label="Batzar"
     >
       <div class="flex h-10 items-center px-2">
         <Wordmark href="/home" />
       </div>
       <NavList path={path} awaiting={awaiting} operator={operator} />
-      <div class="mt-auto border-t border-sidebar-border pt-3">
-        <div class="flex items-center gap-1">
-          <AccountLink path={path} owner={owner} />
-          <ThemeToggle client:media="(min-width: 768px)" />
-        </div>
-        <SignOut client:media="(min-width: 768px)" />
+      <div class="mt-auto flex items-center gap-1 border-t border-sidebar-border pt-3">
+        <AccountMenu client:media="(min-width: 768px)" path={path} owner={owner} />
+        <ThemeToggle client:media="(min-width: 768px)" />
       </div>
     </aside>
     <div class="flex min-w-0 flex-1 flex-col">

@@ -198,8 +198,8 @@ function echoed(html: string): Echoed {
 /** The use cases, in the order of the home page, each with its page at `/use-cases/<slug>`. */
 const useCaseSlugs = ["research", "one-repository", "fleet", "team", "open-source"];
 
-/** The islands of the app shell: the theme menu of the sidebar, then a phone's menu and theme menu. */
-const shellIslands = ["ThemeToggle", "SignOut", "MobileNav", "ThemeToggle"];
+/** The islands of the app shell: the sidebar's account and theme menus, then a phone's menu and theme menu. */
+const shellIslands = ["AccountMenu", "ThemeToggle", "MobileNav", "ThemeToggle"];
 
 /** The state of each step of the guided start, in order. */
 function stepStates(html: string): Array<string | undefined> {
@@ -2191,7 +2191,7 @@ describe("the sign-in area", () => {
     ]) {
       const html = await (await get(site, page, { headers: signedIn })).text();
       expect(html, page).toMatch(/<nav aria-label="Main">/);
-      for (const href of ["/home", "/inbox", "/projects", "/agents", "/workspaces", "/account"]) {
+      for (const href of ["/home", "/inbox", "/projects", "/agents", "/workspaces"]) {
         expect(html, `${page} ${href}`).toMatch(new RegExp(`<a href="${href}"`));
       }
       expect(html, page).toMatch(
@@ -2204,6 +2204,8 @@ describe("the sign-in area", () => {
         page,
       ).toHaveLength(2);
       expect(islandsOf(html), page).toContain("MobileNav");
+      // The menu of the account, which leads to its page and signs out.
+      expect(islandsOf(html), page).toContain("AccountMenu");
     }
     for (const page of ["/", "/sign-in"]) {
       expect(await (await get(site, page)).text(), page).not.toContain('href="/inbox"');
@@ -2276,11 +2278,16 @@ describe("the sign-in area", () => {
       ["/home", "/home"],
       [threadPath, "/projects"],
       ["/invitations", "/workspaces"],
-      ["/account", "/account"],
     ] as const) {
       const html = await (await get(site, page, { headers: signedIn })).text();
       expect(currentLinks(html), page).toEqual([current]);
     }
+    // The account's page is under a menu, whose button is marked.
+    const account = await (await get(site, "/account", { headers: signedIn })).text();
+    expect(currentLinks(account)).toEqual([]);
+    expect(account).toMatch(
+      /<button[^>]*aria-current="page"[^>]*aria-haspopup="menu"|<button[^>]*aria-haspopup="menu"[^>]*aria-current="page"/,
+    );
   });
 
   test("shows no count when nothing awaits the Owner", async () => {

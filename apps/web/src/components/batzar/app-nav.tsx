@@ -1,11 +1,13 @@
 import {
   BotIcon,
+  ChevronsUpDownIcon,
   FolderKanbanIcon,
   HouseIcon,
   InboxIcon,
   ListChecksIcon,
   LogOutIcon,
   MenuIcon,
+  UserIcon,
   UsersIcon,
 } from "lucide-react";
 import { useState } from "react";
@@ -14,13 +16,20 @@ import { signOut } from "../../auth/client.ts";
 import { Wordmark } from "./wordmark.tsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 
 /**
  * The navigation of the app shell (ADR-0031, direction A): the Owner's pages, the count of items
- * awaiting them in their Inbox, their account and the way to sign out. The layout renders it in the sidebar
- * without JavaScript, signing out aside; on a phone, where the sidebar folds, `MobileNav` opens the same list in a sheet.
+ * awaiting them in their Inbox, and the menu of their account. The layout renders it in the sidebar without
+ * JavaScript, that menu aside; on a phone, where the sidebar folds, `MobileNav` opens the same list in a sheet.
  */
 
 interface Destination {
@@ -98,43 +107,20 @@ export function NavList({ path, awaiting, operator }: Omit<NavProps, "owner">) {
   );
 }
 
-/** The link to the Owner's account, with their name and address. */
-export function AccountLink({
-  path,
-  owner,
-  className,
-}: Pick<NavProps, "path" | "owner"> & { className?: string }) {
-  const initial = owner?.name.trim().charAt(0).toUpperCase() || "?";
-  return (
-    <a
-      href="/account"
-      className={cn(itemClass, "min-h-11 min-w-0 flex-1 py-1", className)}
-      aria-current={isCurrent(path, "/account") ? "page" : undefined}
-    >
-      <span
-        aria-hidden="true"
-        className="grid size-7 shrink-0 place-items-center rounded-md bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground"
-      >
-        {initial}
-      </span>
-      <span className="grid min-w-0 leading-tight">
-        <span className="truncate text-sidebar-foreground">{owner?.name || "Your account"}</span>
-        {owner !== undefined && <span className="truncate text-xs">{owner.email}</span>}
-      </span>
-    </a>
-  );
-}
-
-/** Signs the Owner out of this browser, from any page; a failure is said in place. */
-export function SignOut() {
+/**
+ * The Owner's account, with their name and address: a menu that leads to the account's page and
+ * signs out of this browser. A sign-out that failed is said in the menu, which stays open.
+ */
+export function AccountMenu({ path, owner }: Pick<NavProps, "path" | "owner">) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
+  const initial = owner?.name.trim().charAt(0).toUpperCase() || "?";
 
   async function leave(): Promise<void> {
     setBusy(true);
     setFailure(undefined);
     const message = await signOut();
-    // Once signed out, the button waits for the sign-in page to load.
+    // Once signed out, the menu waits for the sign-in page to load.
     if (message !== undefined) {
       setFailure(message);
       setBusy(false);
@@ -142,26 +128,43 @@ export function SignOut() {
   }
 
   return (
-    <>
-      <button
-        type="button"
-        className={cn(itemClass, "w-full aria-disabled:opacity-50")}
-        aria-disabled={busy}
-        onClick={() => {
-          if (!busy) {
-            void leave();
-          }
-        }}
+    <DropdownMenu onOpenChange={(open) => open && setFailure(undefined)}>
+      <DropdownMenuTrigger
+        aria-current={isCurrent(path, "/account") ? "page" : undefined}
+        className={cn(
+          itemClass,
+          "min-h-11 min-w-0 flex-1 py-1 text-left data-popup-open:bg-sidebar-accent",
+        )}
       >
-        <LogOutIcon className="size-4 shrink-0" />
-        Sign out
-      </button>
-      {failure !== undefined && (
-        <p role="alert" className="px-2 pt-1 text-xs text-destructive">
-          {failure}
-        </p>
-      )}
-    </>
+        <span
+          aria-hidden="true"
+          className="grid size-7 shrink-0 place-items-center rounded-md bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground"
+        >
+          {initial}
+        </span>
+        <span className="grid min-w-0 leading-tight">
+          <span className="truncate text-sidebar-foreground">{owner?.name || "Your account"}</span>
+          {owner !== undefined && <span className="truncate text-xs">{owner.email}</span>}
+        </span>
+        <ChevronsUpDownIcon className="ml-auto size-4 shrink-0" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="min-w-52">
+        <DropdownMenuItem render={<a href="/account" />}>
+          <UserIcon />
+          Your account
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem closeOnClick={false} disabled={busy} onClick={() => void leave()}>
+          <LogOutIcon />
+          Sign out
+        </DropdownMenuItem>
+        {failure !== undefined && (
+          <p role="alert" className="max-w-60 px-1.5 py-1 text-xs text-destructive">
+            {failure}
+          </p>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -191,7 +194,10 @@ export function MobileNav({ path, awaiting, operator, owner }: NavProps) {
           />
         )}
       </SheetTrigger>
-      <SheetContent side="left" className="w-72 gap-0 bg-sidebar p-3 text-sidebar-foreground">
+      <SheetContent
+        side="left"
+        className="w-72 gap-0 overflow-y-auto bg-sidebar p-3 text-sidebar-foreground"
+      >
         <SheetTitle className="sr-only">Menu</SheetTitle>
         <div className="flex h-10 items-center px-2">
           <Wordmark href="/home" />
@@ -199,9 +205,8 @@ export function MobileNav({ path, awaiting, operator, owner }: NavProps) {
         <div className="mt-4">
           <NavList path={path} awaiting={awaiting} operator={operator} />
         </div>
-        <div className="mt-auto border-t border-sidebar-border pt-3">
-          <AccountLink path={path} owner={owner} />
-          <SignOut />
+        <div className="mt-auto flex border-t border-sidebar-border pt-3">
+          <AccountMenu path={path} owner={owner} />
         </div>
       </SheetContent>
     </Sheet>

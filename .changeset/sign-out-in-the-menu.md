@@ -2,4 +2,4 @@
 "@batzar/web": patch
 ---
 
-Add a way to sign out to the menu of every signed-in page.
+Add a menu under your name on every signed-in page, to open your account or sign out.

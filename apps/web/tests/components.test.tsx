@@ -536,8 +536,14 @@ describe("the app shell", () => {
     const sheet = await screen.findByRole("dialog", { name: "Menu" });
     expect(sheet.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe("/inbox");
     expect(screen.getByRole("link", { name: "Inbox 6 waiting" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Ada.*ada@example\.test/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+    const account = screen.getByRole("button", { name: /Ada.*ada@example\.test/ });
+    account.focus();
+    await userEvent.keyboard("{Enter}");
+    const own = await screen.findByRole("menuitem", { name: "Your account" });
+    expect(own.getAttribute("href")).toBe("/account");
+    expect(screen.getByRole("menuitem", { name: "Sign out" })).toBeTruthy();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menuitem")).toBeNull());
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Menu" })).toBeNull());
   });
