@@ -6,6 +6,7 @@ import type { LinkedProvider } from "../src/auth/account.ts";
 import type { AccountSession } from "../src/auth/session.ts";
 import type { ListedWorkspace, ReceivedInvitation } from "../src/auth/workspaces.ts";
 import { Account } from "../src/components/Account.tsx";
+import { SignOut } from "../src/components/batzar/app-nav.tsx";
 import { AccountDeletion } from "../src/components/AccountDeletion.tsx";
 import { InboxEmail } from "../src/components/InboxEmail.tsx";
 import { Invitations } from "../src/components/Invitations.tsx";
@@ -349,5 +350,24 @@ describe("the invitations page", () => {
       { path: "/auth/invitations/us/decline", body: {} },
       { path: "/auth/invitations/data/accept", body: {} },
     ]);
+  });
+});
+
+describe("signing out", () => {
+  test.each([
+    ["the menu", () => <SignOut />],
+    ["the account page", () => <Account session={session} providers={[]} offered={[]} />],
+  ])("from %s leads to sign-in, or says why it failed and can be tried again", async (_, page) => {
+    const user = userEvent.setup();
+    render(page());
+    answer = refuse("Not now.");
+    await user.click(button("Sign out"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not now.");
+    expect(assign).not.toHaveBeenCalled();
+
+    answer = () => Response.json({ signed_out: true });
+    await user.click(button("Sign out"));
+    await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith("/sign-in"));
+    expect(sent.map(({ path }) => path)).toEqual(["/auth/sign-out", "/auth/sign-out"]);
   });
 });

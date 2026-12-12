@@ -91,3 +91,16 @@ export async function change(path: string, body: unknown): Promise<string | unde
   window.location.reload();
   return undefined;
 }
+
+/**
+ * Signs the Owner out of this browser, then leads to the sign-in page. Answers the message of a
+ * refusal, or `undefined` once the page is on its way.
+ */
+export async function signOut(): Promise<string | undefined> {
+  const answer = await call("/auth/sign-out", {});
+  if (!answer.ok) {
+    return answer.message;
+  }
+  window.location.assign("/sign-in");
+  return undefined;
+}

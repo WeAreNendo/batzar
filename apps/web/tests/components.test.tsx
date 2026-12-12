@@ -537,6 +537,7 @@ describe("the app shell", () => {
     expect(sheet.querySelector('a[aria-current="page"]')?.getAttribute("href")).toBe("/inbox");
     expect(screen.getByRole("link", { name: "Inbox 6 waiting" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Ada.*ada@example\.test/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Menu" })).toBeNull());
   });

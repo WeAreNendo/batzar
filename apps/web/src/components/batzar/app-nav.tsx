@@ -4,10 +4,13 @@ import {
   HouseIcon,
   InboxIcon,
   ListChecksIcon,
+  LogOutIcon,
   MenuIcon,
   UsersIcon,
 } from "lucide-react";
+import { useState } from "react";
 import type { ComponentType } from "react";
+import { signOut } from "../../auth/client.ts";
 import { Wordmark } from "./wordmark.tsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,8 +19,8 @@ import { cn } from "@/lib/utils";
 
 /**
  * The navigation of the app shell (ADR-0031, direction A): the Owner's pages, the count of items
- * awaiting them in their Inbox, and their account. The layout renders it in the sidebar without
- * JavaScript; on a phone, where the sidebar folds, `MobileNav` opens the same list in a sheet.
+ * awaiting them in their Inbox, their account and the way to sign out. The layout renders it in the sidebar
+ * without JavaScript, signing out aside; on a phone, where the sidebar folds, `MobileNav` opens the same list in a sheet.
  */
 
 interface Destination {
@@ -122,6 +125,46 @@ export function AccountLink({
   );
 }
 
+/** Signs the Owner out of this browser, from any page; a failure is said in place. */
+export function SignOut() {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
+
+  async function leave(): Promise<void> {
+    setBusy(true);
+    setFailure(undefined);
+    const message = await signOut();
+    // Once signed out, the button waits for the sign-in page to load.
+    if (message !== undefined) {
+      setFailure(message);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        className={cn(itemClass, "w-full aria-disabled:opacity-50")}
+        aria-disabled={busy}
+        onClick={() => {
+          if (!busy) {
+            void leave();
+          }
+        }}
+      >
+        <LogOutIcon className="size-4 shrink-0" />
+        Sign out
+      </button>
+      {failure !== undefined && (
+        <p role="alert" className="px-2 pt-1 text-xs text-destructive">
+          {failure}
+        </p>
+      )}
+    </>
+  );
+}
+
 /** The menu of a phone, where the sidebar folds: the same navigation, in a sheet from the left. */
 export function MobileNav({ path, awaiting, operator, owner }: NavProps) {
   return (
@@ -158,6 +201,7 @@ export function MobileNav({ path, awaiting, operator, owner }: NavProps) {
         </div>
         <div className="mt-auto border-t border-sidebar-border pt-3">
           <AccountLink path={path} owner={owner} />
+          <SignOut />
         </div>
       </SheetContent>
     </Sheet>

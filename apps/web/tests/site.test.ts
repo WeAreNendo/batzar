@@ -199,7 +199,7 @@ function echoed(html: string): Echoed {
 const useCaseSlugs = ["research", "one-repository", "fleet", "team", "open-source"];
 
 /** The islands of the app shell: the theme menu of the sidebar, then a phone's menu and theme menu. */
-const shellIslands = ["ThemeToggle", "MobileNav", "ThemeToggle"];
+const shellIslands = ["ThemeToggle", "SignOut", "MobileNav", "ThemeToggle"];
 
 /** The state of each step of the guided start, in order. */
 function stepStates(html: string): Array<string | undefined> {
