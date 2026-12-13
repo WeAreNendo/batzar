@@ -26,6 +26,7 @@ import {
 } from "../../../auth/writes.ts";
 import type { MessageValues, WriteRefused } from "../../../auth/writes.ts";
 import Author from "../../../components/Author.astro";
+import MessageBody from "../../../components/MessageBody.astro";
 import MessageForm from "../../../components/MessageForm.astro";
 import NotFound from "../../../components/NotFound.astro";
 import Refusal from "../../../components/Refusal.astro";
@@ -36,13 +37,14 @@ import { EmptyState } from "@/components/batzar/empty-state";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
-import { authored, card, code, linkButton, textLink } from "@/lib/styles";
+import { card, code, linkButton, textLink } from "@/lib/styles";
 
 // Rendered for each request: the Brief of one Project of the signed-in Owner and the proposals
 // for it, read with `brief_get` and `proposal_list`. A Maintainer pins a proposal or dismisses it,
 // replaces an entry with another and unpins one, with `brief_pin`, `proposal_dismiss`,
 // `brief_replace` and `brief_unpin`; anyone else who reads the Project sees the proposals and
-// proposes by opening a Discussion with a `decision` or a `finding`. Bodies are written by Authors and shown as untrusted text, escaped.
+// proposes by opening a Discussion with a `decision` or a `finding`. Bodies are written by Authors
+// and shown as sanitized Markdown and math with raw HTML neutralized.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -162,11 +164,11 @@ const threadLink = (threadId: string, messageId: string) =>
               {entries.map((entry) => {
                 const choices = replacements(entry, proposed);
                 return (
-                  <li id={entry.id} class={`${card} grid scroll-mt-20 gap-3`}>
+                  <li id={entry.id} class={`${card} grid min-w-0 scroll-mt-20 gap-3`}>
                     {entry.body === undefined ? (
                       <p class="text-sm text-muted-foreground italic">Its content was deleted.</p>
                     ) : (
-                      <p class={authored}>{entry.body}</p>
+                      <MessageBody body={entry.body} />
                     )}
                     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
                       <MessageTypeBadge type={entry.type} /> by{" "}
@@ -251,8 +253,8 @@ const threadLink = (threadId: string, messageId: string) =>
               {proposed.map((proposal) => {
                 const shown = proposal.body === undefined ? undefined : excerpt(proposal.body);
                 return (
-                  <li id={proposal.id} class={`${card} grid scroll-mt-20 gap-3`}>
-                    {shown !== undefined && <p class={authored}>{shown.text}</p>}
+                  <li id={proposal.id} class={`${card} grid min-w-0 scroll-mt-20 gap-3`}>
+                    {shown !== undefined && <MessageBody body={shown.text} />}
                     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
                       <MessageTypeBadge type={proposal.type} /> by{" "}
                       <Author
