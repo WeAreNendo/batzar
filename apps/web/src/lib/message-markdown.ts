@@ -16,30 +16,136 @@ import { SKIP, visit } from "unist-util-visit";
 import { remarkCurrencySafeMath } from "./math-extension.ts";
 import type { InlineMathNode, MathNode } from "./math-extension.ts";
 
-/** Untrusted user-content link relationship enforced on every link rendered inside a Message body. */
-export const messageLinkRel = "nofollow ugc noopener noreferrer";
+const messageLinkRelTokens = ["nofollow", "ugc", "noopener", "noreferrer"] as const;
 
-const messageLinkRelTokens = ["nofollow", "ugc", "noopener", "noreferrer"];
+/** Link relationship enforced on every link rendered inside an Author's Message body. */
+export const messageLinkRel = messageLinkRelTokens.join(" ");
+
 const allowedProtocols = new Set(["http:", "https:", "mailto:"]);
 const flowParents = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
-const forbiddenKatexTags = new Set([
-  "script",
-  "style",
-  "iframe",
-  "object",
-  "embed",
-  "img",
-  "picture",
-  "source",
-  "form",
-  "input",
-  "textarea",
-  "button",
-  "select",
-  "meta",
-  "link",
-  "base",
+
+const allowedKatexTags = new Set([
+  // HTML elements emitted by KaTeX (`output: "htmlAndMathml"`, `trust: false`).
+  "span",
+  "br",
+  "a",
+  // MathML elements.
+  "math",
+  "semantics",
+  "mrow",
+  "mi",
+  "mn",
+  "mo",
+  "ms",
+  "mtext",
+  "mspace",
+  "mpadded",
+  "mphantom",
+  "mstyle",
+  "mfrac",
+  "msqrt",
+  "mroot",
+  "msup",
+  "msub",
+  "msubsup",
+  "mover",
+  "munder",
+  "munderover",
+  "mmultiscripts",
+  "mprescripts",
+  "none",
+  "mtable",
+  "mtr",
+  "mtd",
+  "menclose",
+  "mglyph",
+  "annotation",
+  // SVG elements emitted by KaTeX for stretchy delimiters, roots and arrows.
+  "svg",
+  "g",
+  "path",
+  "line",
+  "rect",
+  "polygon",
+  "circle",
 ]);
+
+const allowedKatexProperties = new Set([
+  // HTML / accessibility
+  "className",
+  "style",
+  "ariaHidden",
+  "title",
+  "role",
+  "focusable",
+  // MathML presentation
+  "xmlns",
+  "display",
+  "encoding",
+  "mathvariant",
+  "mathsize",
+  "mathcolor",
+  "mathbackground",
+  "stretchy",
+  "symmetric",
+  "maxsize",
+  "minsize",
+  "largeop",
+  "movablelimits",
+  "accent",
+  "lspace",
+  "rspace",
+  "fence",
+  "separator",
+  "linethickness",
+  "numalign",
+  "denomalign",
+  "bevelled",
+  "width",
+  "height",
+  "depth",
+  "voffset",
+  "columnalign",
+  "rowalign",
+  "columnspacing",
+  "rowspacing",
+  "columnlines",
+  "rowlines",
+  "frame",
+  "framespacing",
+  "equalrows",
+  "equalcolumns",
+  "displaystyle",
+  "scriptlevel",
+  "rowspan",
+  "columnspan",
+  "notation",
+  "open",
+  "close",
+  "separators",
+  // SVG geometry
+  "viewBox",
+  "preserveAspectRatio",
+  "d",
+  "x",
+  "y",
+  "x1",
+  "y1",
+  "x2",
+  "y2",
+  "rx",
+  "ry",
+  "cx",
+  "cy",
+  "r",
+  "points",
+  "fill",
+  "stroke",
+  "strokeWidth",
+  "transform",
+]);
+
+const unsafeKatexStylePattern = /(?:url\s*\(|expression\s*\(|@import|behavior\s*:|position\s*:)/i;
 
 /**
  * Normalizes and validates an author-supplied URL inside a Message body.
@@ -118,6 +224,7 @@ const messageSanitizeSchema: Schema = {
     "s",
     "span",
     "strong",
+    "sup",
     "table",
     "tbody",
     "td",
@@ -170,10 +277,28 @@ function isElementContent(node: RootContent): node is ElementContent {
   return node.type !== "doctype";
 }
 
+function mapRootElements(
+  tree: HastRoot,
+  transform: (children: Array<ElementContent>) => Array<ElementContent>,
+): void {
+  const next: Array<RootContent> = [];
+  for (const child of tree.children) {
+    if (!isElementContent(child)) {
+      next.push(child);
+      continue;
+    }
+    next.push(...transform([child]));
+  }
+  tree.children = next;
+}
+
 function neutralizeImageNode(node: Element, inAnchor: boolean): ElementContent {
   const src = typeof node.properties?.src === "string" ? node.properties.src : "";
   const alt = typeof node.properties?.alt === "string" ? node.properties.alt : "";
-  const safe = inAnchor ? undefined : safeHttpHref(src);
+  const safe = safeHttpHref(src);
+  if (inAnchor) {
+    return { type: "text", value: alt || safe || "[image]" };
+  }
   if (safe !== undefined) {
     return {
       type: "element",
@@ -207,15 +332,7 @@ function neutralizeImageElements(
 
 /** Neutralizes `<img>` nodes (from `![alt](url)` or `![alt][ref]`) into safe links or plain text. */
 const rehypeNeutralizeImages: Plugin<[], HastRoot> = () => (tree) => {
-  const next: Array<RootContent> = [];
-  for (const child of tree.children) {
-    if (!isElementContent(child)) {
-      next.push(child);
-      continue;
-    }
-    next.push(...neutralizeImageElements([child], false));
-  }
-  tree.children = next;
+  mapRootElements(tree, (children) => neutralizeImageElements(children, false));
 };
 
 function sanitizeElementLinksAndTables(children: Array<ElementContent>): Array<ElementContent> {
@@ -253,15 +370,7 @@ function sanitizeElementLinksAndTables(children: Array<ElementContent>): Array<E
 
 /** Enforces safe URL schemes + `rel` on every anchor and wraps tables for horizontal scrolling. */
 const rehypeEnforceLinksAndWrappers: Plugin<[], HastRoot> = () => (tree) => {
-  const next: Array<RootContent> = [];
-  for (const child of tree.children) {
-    if (!isElementContent(child)) {
-      next.push(child);
-      continue;
-    }
-    next.push(...sanitizeElementLinksAndTables([child]));
-  }
-  tree.children = next;
+  mapRootElements(tree, sanitizeElementLinksAndTables);
 };
 
 function textOfHast(node: Element): string {
@@ -291,16 +400,22 @@ function sanitizeKatexChildren(children: Array<RootContent>): Array<ElementConte
     if (child.type !== "element") {
       continue;
     }
-    if (forbiddenKatexTags.has(child.tagName.toLowerCase())) {
+    const tag = child.tagName.toLowerCase();
+    if (!allowedKatexTags.has(tag)) {
       continue;
     }
+    const sanitizedProperties: NonNullable<Element["properties"]> = {};
     if (child.properties !== undefined) {
-      for (const key of Object.keys(child.properties)) {
-        if (key.toLowerCase().startsWith("on")) {
-          delete child.properties[key];
+      for (const [key, value] of Object.entries(child.properties)) {
+        if (!allowedKatexProperties.has(key)) {
+          continue;
         }
+        if (key === "style" && typeof value === "string" && unsafeKatexStylePattern.test(value)) {
+          continue;
+        }
+        sanitizedProperties[key] = value;
       }
-      if (child.tagName === "a") {
+      if (tag === "a") {
         const href =
           typeof child.properties.href === "string"
             ? safeMessageHref(child.properties.href)
@@ -309,10 +424,15 @@ function sanitizeKatexChildren(children: Array<RootContent>): Array<ElementConte
           safe.push(...sanitizeKatexChildren(child.children));
           continue;
         }
-        child.properties.href = href;
-        child.properties.rel = [...messageLinkRelTokens];
+        sanitizedProperties.href = href;
+        sanitizedProperties.rel = [...messageLinkRelTokens];
       }
+    } else if (tag === "a") {
+      safe.push(...sanitizeKatexChildren(child.children));
+      continue;
     }
+    child.tagName = tag;
+    child.properties = sanitizedProperties;
     child.children = sanitizeKatexChildren(child.children);
     safe.push(child);
   }
@@ -395,8 +515,9 @@ const rehypeOptions: RemarkRehypeOptions = {
       };
     },
     inlineMath(_state, node: unknown): Element {
-      const value = isInlineMathNode(node) ? node.value : "";
-      const displayMode = isInlineMathNode(node) && node.displayMode === true;
+      const mathNode = isInlineMathNode(node) ? node : undefined;
+      const value = mathNode?.value ?? "";
+      const displayMode = mathNode?.displayMode === true;
       return {
         type: "element",
         tagName: "span",

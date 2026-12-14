@@ -111,6 +111,76 @@ function consumeSpaces(effects: Parameters<Tokenizer>[0], next: State, limit?: n
   }
 }
 
+function createTokenToggle(
+  effects: Parameters<Tokenizer>[0],
+  tokenType: "mathFlowValue" | "mathTextData",
+) {
+  let open = false;
+  return {
+    enter() {
+      if (!open) {
+        effects.enter(tokenType);
+        open = true;
+      }
+    },
+    exit() {
+      if (open) {
+        effects.exit(tokenType);
+        open = false;
+      }
+    },
+  };
+}
+
+function consumeClosingFenceRun(
+  innerEffects: Parameters<Tokenizer>[0],
+  minSize: number,
+  onClosed: State,
+  innerNok: State,
+): State {
+  let size = 0;
+  return start;
+
+  function start(code: Code): State | undefined {
+    if (code !== codes.dollarSign) {
+      return innerNok(code);
+    }
+    innerEffects.enter("mathFlowFenceSequence");
+    return step(code);
+  }
+
+  function step(code: Code): State | undefined {
+    if (code === codes.dollarSign) {
+      size++;
+      innerEffects.consume(code);
+      return step;
+    }
+    if (size >= minSize) {
+      innerEffects.exit("mathFlowFenceSequence");
+      return markdownSpace(code)
+        ? consumeSpaces(innerEffects, afterSpaces)(code)
+        : afterSpaces(code);
+    }
+    return innerNok(code);
+  }
+
+  function afterSpaces(code: Code): State | undefined {
+    return code === codes.eof || markdownLineEnding(code) ? onClosed(code) : innerNok(code);
+  }
+}
+
+function isOpeningDelimiter(code: Code): boolean {
+  return (
+    code === codes.leftParenthesis ||
+    code === codes.leftSquareBracket ||
+    code === codes.leftCurlyBrace
+  );
+}
+
+function isMathStarter(code: Code): boolean {
+  return code !== codes.eof && (asciiAlphanumeric(code) || code === codes.backslash);
+}
+
 function tokenizeMathFlow(
   this: TokenizeContext,
   effects: Parameters<Tokenizer>[0],
@@ -118,13 +188,13 @@ function tokenizeMathFlow(
   nok: State,
 ): State {
   const self = this;
+  const valueToken = createTokenToggle(effects, "mathFlowValue");
   let initialPrefix = 0;
   let sizeOpen = 0;
   let requireClose = false;
-  let inValue = false;
   let hasContent = false;
+  let lineHasNonSpace = false;
   let backslashRun = 0;
-  let inContentLine = false;
 
   const closeLineStart: Construct = {
     partial: true,
@@ -134,6 +204,11 @@ function tokenizeMathFlow(
   const closeAtEndOfLine: Construct = {
     partial: true,
     tokenize: tokenizeCloseAtEndOfLine,
+  };
+
+  const atLeastOpenDollars: Construct = {
+    partial: true,
+    tokenize: tokenizeAtLeastOpenDollars,
   };
 
   return start;
@@ -172,41 +247,28 @@ function tokenizeMathFlow(
         : effects.check(nonLazyContinuation, atNonLazyBreak, after)(code);
     }
     // Non-space content on the opening line (e.g. `$$E = mc^2$$` or `$$ \begin{aligned}...`):
-    // require a matching closing `$$` so typos like `$$50` never swallow the rest of the post.
+    // require a matching closing `$$` without blank lines or trailing text on the closing line
+    // so typos like `$$50` or inline equations like `$$a$$ and $$b$$` never swallow the Message.
     requireClose = true;
-    return firstLineContent(code);
+    lineHasNonSpace = false;
+    return bodyLineChunk(code);
   }
 
-  function firstLineContent(code: Code): State | undefined {
-    if (code === codes.eof) {
-      return nok(code);
-    }
-    if (markdownLineEnding(code)) {
-      exitValueIfOpen();
-      return effects.check(nonLazyContinuation, atNonLazyBreak, nok)(code);
-    }
-    if (code === codes.dollarSign && backslashRun % 2 === 0) {
-      return effects.check(closeAtEndOfLine, finishInlineClose, consumeDollarInLine)(code);
-    }
-    enterValueIfNeeded();
-    backslashRun = code === codes.backslash ? backslashRun + 1 : 0;
-    if (!markdownSpace(code)) {
-      hasContent = true;
-    }
-    effects.consume(code);
-    return firstLineContent;
+  function rejectFenceOrConsumeDollar(code: Code): State | undefined {
+    return effects.check(atLeastOpenDollars, nok, consumeSingleDollar)(code);
   }
 
-  function consumeDollarInLine(code: Code): State | undefined {
-    enterValueIfNeeded();
+  function consumeSingleDollar(code: Code): State | undefined {
+    valueToken.enter();
     backslashRun = 0;
     hasContent = true;
+    lineHasNonSpace = true;
     effects.consume(code);
-    return requireClose ? (inContentLine ? bodyLineChunk : firstLineContent) : bodyLineChunk;
+    return bodyLineChunk;
   }
 
   function finishInlineClose(code: Code): State | undefined {
-    exitValueIfOpen();
+    valueToken.exit();
     if (!hasContent) {
       return nok(code);
     }
@@ -255,51 +317,45 @@ function tokenizeMathFlow(
       return requireClose ? nok(code) : after(code);
     }
     if (markdownLineEnding(code)) {
-      return effects.check(nonLazyContinuation, atNonLazyBreak, requireClose ? nok : after)(code);
+      // A blank line while waiting for a required closing `$$` ends the attempt so unclosed
+      // typos like `$$50 total.` never swallow subsequent paragraphs or math blocks.
+      if (requireClose) {
+        return nok(code);
+      }
+      return effects.check(nonLazyContinuation, atNonLazyBreak, after)(code);
     }
     backslashRun = 0;
-    inContentLine = true;
+    lineHasNonSpace = false;
     return bodyLineChunk(code);
   }
 
   function bodyLineChunk(code: Code): State | undefined {
     if (code === codes.eof) {
-      exitValueIfOpen();
+      valueToken.exit();
       return requireClose ? nok(code) : after(code);
     }
     if (markdownLineEnding(code)) {
-      exitValueIfOpen();
-      inContentLine = false;
+      valueToken.exit();
+      if (requireClose && !lineHasNonSpace) {
+        return nok(code);
+      }
       return effects.check(nonLazyContinuation, atNonLazyBreak, requireClose ? nok : after)(code);
     }
     if (requireClose && code === codes.dollarSign && backslashRun % 2 === 0) {
-      return effects.check(closeAtEndOfLine, finishInlineClose, consumeDollarInLine)(code);
+      return effects.check(closeAtEndOfLine, finishInlineClose, rejectFenceOrConsumeDollar)(code);
     }
-    enterValueIfNeeded();
+    valueToken.enter();
     backslashRun = code === codes.backslash ? backslashRun + 1 : 0;
     if (!markdownSpace(code)) {
       hasContent = true;
+      lineHasNonSpace = true;
     }
     effects.consume(code);
     return bodyLineChunk;
   }
 
-  function enterValueIfNeeded(): void {
-    if (!inValue) {
-      effects.enter("mathFlowValue");
-      inValue = true;
-    }
-  }
-
-  function exitValueIfOpen(): void {
-    if (inValue) {
-      effects.exit("mathFlowValue");
-      inValue = false;
-    }
-  }
-
   function after(code: Code): State | undefined {
-    exitValueIfOpen();
+    valueToken.exit();
     effects.exit("mathFlow");
     return ok(code);
   }
@@ -310,7 +366,6 @@ function tokenizeMathFlow(
     innerOk: State,
     innerNok: State,
   ): State {
-    let size = 0;
     return startBefore;
 
     function startBefore(code: Code): State | undefined {
@@ -328,34 +383,12 @@ function tokenizeMathFlow(
     }
 
     function beforeSequenceClose(code: Code): State | undefined {
-      if (code === codes.dollarSign) {
-        innerEffects.enter("mathFlowFenceSequence");
-        return sequenceClose(code);
-      }
-      return innerNok(code);
+      return consumeClosingFenceRun(innerEffects, sizeOpen, finish, innerNok)(code);
     }
 
-    function sequenceClose(code: Code): State | undefined {
-      if (code === codes.dollarSign) {
-        size++;
-        innerEffects.consume(code);
-        return sequenceClose;
-      }
-      if (size >= sizeOpen) {
-        innerEffects.exit("mathFlowFenceSequence");
-        return markdownSpace(code)
-          ? consumeSpaces(innerEffects, afterCloseSpaces)(code)
-          : afterCloseSpaces(code);
-      }
-      return innerNok(code);
-    }
-
-    function afterCloseSpaces(code: Code): State | undefined {
-      if (code === codes.eof || markdownLineEnding(code)) {
-        innerEffects.exit("mathFlowFence");
-        return innerOk(code);
-      }
-      return innerNok(code);
+    function finish(code: Code): State | undefined {
+      innerEffects.exit("mathFlowFence");
+      return innerOk(code);
     }
   }
 
@@ -365,31 +398,31 @@ function tokenizeMathFlow(
     innerOk: State,
     innerNok: State,
   ): State {
-    let size = 0;
-    return startClose;
+    return consumeClosingFenceRun(innerEffects, sizeOpen, innerOk, innerNok);
+  }
 
-    function startClose(code: Code): State | undefined {
+  function tokenizeAtLeastOpenDollars(
+    this: TokenizeContext,
+    innerEffects: Parameters<Tokenizer>[0],
+    innerOk: State,
+    innerNok: State,
+  ): State {
+    let size = 0;
+    return startCheck;
+
+    function startCheck(code: Code): State | undefined {
       innerEffects.enter("mathFlowFenceSequence");
-      return sequenceClose(code);
+      return step(code);
     }
 
-    function sequenceClose(code: Code): State | undefined {
+    function step(code: Code): State | undefined {
       if (code === codes.dollarSign) {
         size++;
         innerEffects.consume(code);
-        return sequenceClose;
+        return step;
       }
-      if (size >= sizeOpen) {
-        innerEffects.exit("mathFlowFenceSequence");
-        return markdownSpace(code)
-          ? consumeSpaces(innerEffects, afterSpaces)(code)
-          : afterSpaces(code);
-      }
-      return innerNok(code);
-    }
-
-    function afterSpaces(code: Code): State | undefined {
-      return code === codes.eof || markdownLineEnding(code) ? innerOk(code) : innerNok(code);
+      innerEffects.exit("mathFlowFenceSequence");
+      return size >= sizeOpen ? innerOk(code) : innerNok(code);
     }
   }
 }
@@ -404,12 +437,12 @@ function previousDollar(this: TokenizeContext, code: Code): boolean {
   return true;
 }
 
-const closeDoubleCheck: Construct = {
+const exactDoubleDollarCheck: Construct = {
   partial: true,
-  tokenize: tokenizeCloseDoubleCheck,
+  tokenize: tokenizeExactDoubleDollarCheck,
 };
 
-function tokenizeCloseDoubleCheck(
+function tokenizeExactDoubleDollarCheck(
   this: TokenizeContext,
   innerEffects: Parameters<Tokenizer>[0],
   innerOk: State,
@@ -440,12 +473,10 @@ function tokenizeMathText(
   ok: State,
   nok: State,
 ): State {
-  let sizeOpen = 0;
+  const dataToken = createTokenToggle(effects, "mathTextData");
   let backslashRun = 0;
   let hasNonSpace = false;
-  let inData = false;
   let prevCode: Code = codes.eof;
-  let openedToken: Token | undefined;
 
   return start;
 
@@ -453,54 +484,52 @@ function tokenizeMathText(
     if (code !== codes.dollarSign) {
       return nok(code);
     }
-    openedToken = effects.enter("mathText");
-    effects.enter("mathTextSequence");
-    return consumeOpen(code);
+    return effects.check(exactDoubleDollarCheck, startDouble, startSingle)(code);
   }
 
-  function consumeOpen(code: Code): State | undefined {
+  function startSingle(code: Code): State | undefined {
+    effects.enter("mathText");
+    effects.enter("mathTextSequence");
+    effects.consume(code);
+    return afterSingleOpen;
+  }
+
+  function afterSingleOpen(code: Code): State | undefined {
     if (code === codes.dollarSign) {
-      sizeOpen++;
-      effects.consume(code);
-      return consumeOpen;
-    }
-    if (sizeOpen > 2) {
+      // Three or more `$` (since exactDoubleDollarCheck already failed) stay literal text.
       return nok(code);
     }
-    if (sizeOpen === 2 && openedToken !== undefined) {
-      openedToken.type = "mathTextDisplay";
-    }
     effects.exit("mathTextSequence");
-    if (sizeOpen === 1) {
-      // Single-dollar inline math forbids whitespace immediately after the opening `$`.
-      if (code === codes.eof || markdownLineEndingOrSpace(code)) {
-        return nok(code);
-      }
-      return scanSingle(code);
+    // Single-dollar inline math forbids whitespace immediately after the opening `$`.
+    if (code === codes.eof || markdownLineEndingOrSpace(code)) {
+      return nok(code);
     }
-    return scanDouble(code);
+    return scanSingle(code);
   }
 
-  function enterDataIfNeeded(): void {
-    if (!inData) {
-      effects.enter("mathTextData");
-      inData = true;
-    }
+  function startDouble(code: Code): State | undefined {
+    effects.enter("mathTextDisplay");
+    effects.enter("mathTextSequence");
+    effects.consume(code);
+    return consumeSecondOpen;
   }
 
-  function exitDataIfOpen(): void {
-    if (inData) {
-      effects.exit("mathTextData");
-      inData = false;
-    }
+  function consumeSecondOpen(code: Code): State | undefined {
+    effects.consume(code);
+    effects.exit("mathTextSequence");
+    return scanDouble;
   }
 
   function scanSingle(code: Code): State | undefined {
     if (code === codes.eof) {
       return nok(code);
     }
+    if (code === codes.graveAccent && backslashRun % 2 === 0) {
+      // Never swallow inline Markdown code spans (e.g. ``Cost $5 and `$x$` ``).
+      return nok(code);
+    }
     if (markdownLineEnding(code)) {
-      exitDataIfOpen();
+      dataToken.exit();
       effects.enter("lineEnding");
       effects.consume(code);
       effects.exit("lineEnding");
@@ -510,17 +539,17 @@ function tokenizeMathText(
     }
     if (code === codes.dollarSign && backslashRun % 2 === 0) {
       // Closing `$` cannot follow whitespace, precede `$`, precede an ASCII digit (`$5 and $10`),
-      // or follow `(` right before an identifier (`($5) and ($x$)`).
+      // or follow an opening delimiter right before a math starter (`($5) and ($\alpha$)`).
       if (!hasNonSpace || prevCode === codes.eof || markdownLineEndingOrSpace(prevCode)) {
         return nok(code);
       }
-      exitDataIfOpen();
+      dataToken.exit();
       effects.enter("mathTextSequence");
       effects.consume(code);
       effects.exit("mathTextSequence");
       return afterSingleClose;
     }
-    enterDataIfNeeded();
+    dataToken.enter();
     backslashRun = code === codes.backslash ? backslashRun + 1 : 0;
     prevCode = code;
     if (!markdownLineEndingOrSpace(code)) {
@@ -537,7 +566,7 @@ function tokenizeMathText(
     if (code !== codes.eof && asciiDigit(code)) {
       return nok(code);
     }
-    if (prevCode === codes.leftParenthesis && code !== codes.eof && asciiAlphanumeric(code)) {
+    if (isOpeningDelimiter(prevCode) && isMathStarter(code)) {
       return nok(code);
     }
     effects.exit("mathText");
@@ -548,19 +577,24 @@ function tokenizeMathText(
     if (code === codes.eof) {
       return nok(code);
     }
+    if (code === codes.graveAccent && backslashRun % 2 === 0) {
+      return nok(code);
+    }
     if (markdownLineEnding(code)) {
-      exitDataIfOpen();
+      dataToken.exit();
       effects.enter("lineEnding");
       effects.consume(code);
       effects.exit("lineEnding");
       backslashRun = 0;
+      prevCode = code;
       return scanDouble;
     }
     if (code === codes.dollarSign && backslashRun % 2 === 0) {
-      return effects.check(closeDoubleCheck, finishDouble, consumeDollarInDouble)(code);
+      return effects.check(exactDoubleDollarCheck, finishDouble, consumeDollarInDouble)(code);
     }
-    enterDataIfNeeded();
+    dataToken.enter();
     backslashRun = code === codes.backslash ? backslashRun + 1 : 0;
+    prevCode = code;
     if (!markdownLineEndingOrSpace(code)) {
       hasNonSpace = true;
     }
@@ -569,8 +603,9 @@ function tokenizeMathText(
   }
 
   function consumeDollarInDouble(code: Code): State | undefined {
-    enterDataIfNeeded();
+    dataToken.enter();
     backslashRun = 0;
+    prevCode = code;
     hasNonSpace = true;
     effects.consume(code);
     return scanDouble;
@@ -580,21 +615,33 @@ function tokenizeMathText(
     if (!hasNonSpace) {
       return nok(code);
     }
-    exitDataIfOpen();
+    dataToken.exit();
     effects.enter("mathTextSequence");
-    return consumeDoubleClose(0)(code);
+    effects.consume(code);
+    return consumeSecondClose;
   }
 
-  function consumeDoubleClose(count: number): State {
-    return (code: Code) => {
-      if (count < 2 && code === codes.dollarSign) {
-        effects.consume(code);
-        return consumeDoubleClose(count + 1);
-      }
-      effects.exit("mathTextSequence");
-      effects.exit("mathTextDisplay");
-      return ok(code);
-    };
+  function consumeSecondClose(code: Code): State | undefined {
+    effects.consume(code);
+    effects.exit("mathTextSequence");
+    return afterDoubleClose;
+  }
+
+  function afterDoubleClose(code: Code): State | undefined {
+    if (code === codes.dollarSign) {
+      return nok(code);
+    }
+    if (code !== codes.eof && asciiDigit(code)) {
+      return nok(code);
+    }
+    if (
+      (isOpeningDelimiter(prevCode) || markdownLineEndingOrSpace(prevCode)) &&
+      isMathStarter(code)
+    ) {
+      return nok(code);
+    }
+    effects.exit("mathTextDisplay");
+    return ok(code);
   }
 }
 

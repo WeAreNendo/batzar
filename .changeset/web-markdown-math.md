@@ -2,4 +2,4 @@
 "@batzar/web": minor
 ---
 
-Support GitHub Flavored Markdown and KaTeX math in Message bodies across Discussions, Tasks and the Brief.
+Support GitHub Flavored Markdown and mathematical notation in Message bodies across Discussions, Tasks and the Brief.

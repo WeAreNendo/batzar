@@ -2209,6 +2209,21 @@ describe("the sign-in area", () => {
     }
     expect(combinedCss).toContain("KaTeX_Main");
     expect(combinedCss).toContain("prose-message");
+    expect(combinedCss).toContain(".dark");
+    expect(combinedCss).toContain("message-math-display");
+    expect(combinedCss).toContain("message-table-scroll");
+
+    // Every emitted KaTeX woff2 font referenced by the stylesheet is served 200 OK.
+    const katexFonts = [
+      ...new Set(
+        [...combinedCss.matchAll(/url\((\/_astro\/KaTeX_[^)]+\.woff2)\)/g)].map((m) => m[1] ?? ""),
+      ),
+    ];
+    expect(katexFonts.length).toBeGreaterThanOrEqual(1);
+    for (const fontHref of katexFonts) {
+      const fontResponse = await get(site, fontHref);
+      expect(fontResponse.status, fontHref).toBe(200);
+    }
 
     // Public home page does not carry KaTeX CSS.
     const homeHtml = await (await get(site, "/")).text();

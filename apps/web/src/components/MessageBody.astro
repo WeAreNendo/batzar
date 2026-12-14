@@ -14,9 +14,6 @@ const html = renderMessageMarkdown(body);
 ---
 
 <div
-  class:list={[
-    "prose-message min-w-0 text-sm/relaxed text-card-foreground wrap-anywhere",
-    className,
-  ]}
+  class:list={["prose-message text-card-foreground wrap-anywhere", className]}
   set:html={html}
 />

@@ -232,6 +232,29 @@ describe("renderMessageMarkdown: math and currency handling", () => {
     expect(inlineDisplay?.querySelector(".katex-display")).not.toBeNull();
   });
 
+  test("handles mid-line $$...$$ equations, multiple inline display expressions and unclosed $$ typos", () => {
+    const midLine = renderMessageMarkdown("$$E = mc^2$$ where $E$ is energy.\n\n$$F = ma$$");
+    const midLineFrag = parseHtml(midLine);
+    expect(midLineFrag.querySelectorAll("span.message-math-inline-display")).toHaveLength(1);
+    expect(midLineFrag.querySelectorAll("span.message-math-inline")).toHaveLength(1);
+    expect(midLineFrag.querySelectorAll("div.message-math-display")).toHaveLength(1);
+    expect(midLineFrag.querySelector(".katex-error")).toBeNull();
+    expect(midLineFrag.textContent).toContain("where");
+
+    const pair = renderMessageMarkdown("$$a$$ and $$b$$");
+    const pairFrag = parseHtml(pair);
+    expect(pairFrag.querySelectorAll("span.message-math-inline-display")).toHaveLength(2);
+    expect(pairFrag.querySelectorAll("div.message-math-display")).toHaveLength(0);
+    expect(pairFrag.querySelector(".katex-error")).toBeNull();
+
+    const typoBeforeBlock = renderMessageMarkdown("$$50 total.\n\nSome prose.\n\n$$\nx = 1\n$$");
+    const typoFrag = parseHtml(typoBeforeBlock);
+    expect(typoFrag.querySelectorAll("div.message-math-display")).toHaveLength(1);
+    expect(typoFrag.querySelector(".katex-error")).toBeNull();
+    expect(typoFrag.textContent).toContain("$$50 total.");
+    expect(typoFrag.textContent).toContain("Some prose.");
+  });
+
   test("preserves currency prose like $5 and $10 without math formatting", () => {
     const cases = [
       "It costs $5 and $10.",
@@ -244,6 +267,7 @@ describe("renderMessageMarkdown: math and currency handling", () => {
       String.raw`Escaped \$x\$ stays literal.`,
       "Single unclosed $50 stays literal.",
       "Unclosed $$50 does not swallow the paragraph.",
+      "Costs $$50 and $$100 per cluster.",
       "Line 1 is $5\nLine 2 is $10.",
     ];
 
@@ -276,6 +300,38 @@ describe("renderMessageMarkdown: math and currency handling", () => {
     expect(frag2.querySelectorAll("span.message-math-inline")).toHaveLength(1);
     expect(frag2.textContent).toContain("($5)");
     expect(frag2.textContent).toContain("($10)");
+
+    const html3 = renderMessageMarkdown(
+      String.raw`Compare ($5) and ($\alpha$), plus [$5] and [$x$] and [$10] and [$\beta$].`,
+    );
+    const frag3 = parseHtml(html3);
+    expect(frag3.querySelectorAll("span.message-math-inline")).toHaveLength(3);
+    expect(frag3.querySelector(".katex-error")).toBeNull();
+    expect(frag3.textContent).toContain("($5)");
+    expect(frag3.textContent).toContain("[$5]");
+    expect(frag3.textContent).toContain("[$10]");
+
+    const html4 = renderMessageMarkdown("Cost $5 and `$x$`; run `echo $USER` for $y$.");
+    const frag4 = parseHtml(html4);
+    expect(frag4.querySelectorAll("span.message-math-inline")).toHaveLength(1);
+    expect([...frag4.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+      "$x$",
+      "echo $USER",
+    ]);
+    expect(frag4.textContent).toContain("Cost $5 and");
+
+    const html5 = renderMessageMarkdown(String.raw`Grave accent $\`{e} = e$ still renders.`);
+    const frag5 = parseHtml(html5);
+    expect(frag5.querySelectorAll("span.message-math-inline")).toHaveLength(1);
+    expect(frag5.querySelector(".katex-error")).toBeNull();
+
+    const html6 = renderMessageMarkdown(
+      String.raw`Stretchy roots $\sqrt{x^2 + y^2}$, wide hat $\widehat{abc}$, and matrix $\begin{pmatrix} a & b \\ c & d \end{pmatrix}$.`,
+    );
+    const frag6 = parseHtml(html6);
+    expect(frag6.querySelectorAll("span.message-math-inline")).toHaveLength(3);
+    expect(frag6.querySelectorAll("svg").length).toBeGreaterThanOrEqual(1);
+    expect(frag6.querySelector(".katex-error")).toBeNull();
   });
 
   test("handles malformed or truncated LaTeX and expansion bombs safely without throwing", () => {
@@ -351,6 +407,8 @@ describe("renderMessageMarkdown: XSS and sanitization hardening", () => {
       "![xss](javascript:alert(1))",
       "![svg](data:image/svg+xml,<svg onload=alert(1)>)",
       "[![badge](https://img.example/a.svg)](https://ci.example/1)",
+      "[![](https://img.example/a.png)](https://ci.example/2)",
+      "[![](javascript:alert(1))](https://ci.example/3)",
       "![ref][badimg]",
       "",
       "[badimg]: data:text/html,<script>alert(1)</script>",
@@ -363,6 +421,8 @@ describe("renderMessageMarkdown: XSS and sanitization hardening", () => {
     expect(anchors.map((a) => [a.getAttribute("href"), a.textContent])).toEqual([
       ["https://example.com/chart.png", "chart"],
       ["https://ci.example/1", "badge"],
+      ["https://ci.example/2", "https://img.example/a.png"],
+      ["https://ci.example/3", "[image]"],
     ]);
     for (const anchor of anchors) {
       expect(anchor.getAttribute("rel")).toBe(messageLinkRel);
@@ -425,8 +485,10 @@ describe("renderMessageMarkdown: XSS and sanitization hardening", () => {
       "SELECT",
       "BUTTON",
     ]);
+    expect(frag.querySelector("sup")?.textContent).toBe("1");
     for (const el of frag.querySelectorAll("*")) {
       expect(forbidden.has(el.tagName), el.tagName).toBe(false);
+      expect(el.hasAttribute("id"), `${el.tagName}#${el.getAttribute("id")}`).toBe(false);
       for (const attr of el.attributes) {
         expect(attr.name.toLowerCase().startsWith("on"), attr.name).toBe(false);
       }
