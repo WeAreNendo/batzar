@@ -1,5 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { Pool } from "pg";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { createApi } from "../src/app.ts";
 import type { Api } from "../src/app.ts";
@@ -48,7 +49,6 @@ export interface LocalSeedOptions {
   readonly config: ServerConfig;
   /** Wipe any non-seed data before seeding. Already-seeded databases reset automatically. */
   readonly reset?: boolean;
-  readonly now?: number;
 }
 
 export interface SeededProjectSummary {
@@ -84,6 +84,14 @@ export function assertLocalDatabaseUrl(databaseUrl: string): void {
     throw new Error(
       `Refusing to seed non-local database host "${parsed.hostname}". Local seed runs only against localhost, 127.0.0.1 or ::1.`,
     );
+  }
+  for (const key of parsed.searchParams.keys()) {
+    const lower = key.toLowerCase();
+    if (lower === "host" || lower === "hostaddr") {
+      throw new Error(
+        `Refusing to seed: DATABASE_URL must not set the "${key}" query parameter, which can redirect connections away from the local host.`,
+      );
+    }
   }
 }
 
@@ -277,16 +285,62 @@ class SeedClient {
   }
 }
 
-async function truncateAllTables(pool: Pool): Promise<void> {
-  await inTransaction(pool, async (client) => {
-    const { rows } = await client.query<{ tablename: string }>(
-      "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations' ORDER BY tablename",
-    );
-    if (rows.length === 0) {
-      return;
+async function listDataTables(client: PoolClient): Promise<ReadonlyArray<string>> {
+  const { rows } = await client.query<{ tablename: string }>(
+    "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations' ORDER BY tablename",
+  );
+  return rows.map((row) => row.tablename);
+}
+
+function quoteIdentifier(identifier: string): string {
+  return `"${identifier.replaceAll('"', '""')}"`;
+}
+
+async function prepareDatabaseForSeed(pool: Pool, reset: boolean): Promise<boolean> {
+  return inTransaction(pool, async (client) => {
+    const tables = await listDataTables(client);
+    if (tables.length === 0) {
+      return false;
     }
-    const quoted = rows.map((row) => `"${row.tablename.replaceAll('"', '""')}"`).join(", ");
-    await client.query(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
+
+    if (reset) {
+      await client.query(
+        `TRUNCATE TABLE ${tables.map(quoteIdentifier).join(", ")} RESTART IDENTITY CASCADE`,
+      );
+      return true;
+    }
+
+    const existingOwners = await client.query<{ email: string }>("SELECT email FROM owners");
+    if (existingOwners.rows.length > 0) {
+      const onlySeedOwners = existingOwners.rows.every((row) =>
+        seededOwnerEmails.has(row.email.toLowerCase()),
+      );
+      if (!onlySeedOwners) {
+        throw new Error(
+          "The local database already contains non-seed Owners. Pass --reset to clear all tables and re-seed.",
+        );
+      }
+      await client.query(
+        `TRUNCATE TABLE ${tables.map(quoteIdentifier).join(", ")} RESTART IDENTITY CASCADE`,
+      );
+      return true;
+    }
+
+    // Even with zero Owners, refuse to mix into leftover rows (e.g. retired_handles or waitlist_entries).
+    for (const table of tables) {
+      if (table === "owners") {
+        continue;
+      }
+      const present = await client.query<{ has_row: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM ${quoteIdentifier(table)} LIMIT 1) AS has_row`,
+      );
+      if (present.rows[0]?.has_row === true) {
+        throw new Error(
+          `The local database already contains non-seed data in "${table}". Pass --reset to clear all tables and re-seed.`,
+        );
+      }
+    }
+    return false;
   });
 }
 
@@ -445,28 +499,15 @@ async function bootstrapIdentities(
  * unless `reset: true` is passed.
  */
 export async function seedLocalDatabase(options: LocalSeedOptions): Promise<LocalSeedSummary> {
-  const { config, reset = false, now = Date.now() } = options;
+  const { config, reset = false } = options;
+  const now = Date.now();
   assertLocalSeedConfig(config);
 
   const pool = new Pool({ connectionString: config.databaseUrl, max: 4 });
   const waits = new Waits(pool, config.databaseUrl);
   try {
     await migrate(pool);
-
-    const existingOwners = await pool.query<{ email: string }>("SELECT email FROM owners");
-    let resetPerformed = false;
-    if (reset || existingOwners.rows.length > 0) {
-      const onlySeedOwners = existingOwners.rows.every((row) =>
-        seededOwnerEmails.has(row.email.toLowerCase()),
-      );
-      if (!onlySeedOwners && !reset) {
-        throw new Error(
-          "The local database already contains non-seed Owners. Pass --reset to clear all tables and re-seed.",
-        );
-      }
-      await truncateAllTables(pool);
-      resetPerformed = true;
-    }
+    const resetPerformed = await prepareDatabaseForSeed(pool, reset);
 
     const stores = serverStores(pool, waits);
     const seedSettings = { ...config.settings, EMAIL_DELIVERY: "capture" as const };
@@ -778,9 +819,10 @@ export async function seedLocalDatabase(options: LocalSeedOptions): Promise<Loca
     // Ada acknowledges `ackedNote` through her real Inbox so the Thread displays an acknowledgement badge.
     const adaInboxMid = await client.owner(owners.ada, "GET", "/auth/inbox", undefined, InboxList);
     const ackInboxItem = adaInboxMid.items.find((item) => item.message_id === ackedNote.id);
-    if (ackInboxItem !== undefined) {
-      await client.owner(owners.ada, "POST", `/auth/inbox/${ackInboxItem.id}/handle`);
+    if (ackInboxItem === undefined) {
+      throw new Error("Expected acknowledgement Inbox item for the seeded release note.");
     }
+    await client.owner(owners.ada, "POST", `/auth/inbox/${ackInboxItem.id}/handle`);
 
     // Tasks in Batzar Core covering every lifecycle state.
     // Task 1: `in_review` (generates a real `review_requested` Inbox item for Ada & reviewer-bot!).
@@ -976,7 +1018,7 @@ export async function seedLocalDatabase(options: LocalSeedOptions): Promise<Loca
       message_id: doneFinding.id,
     });
 
-    // 3. Project 2: Inference Engine (math-heavy scientific project, `any` review policy).
+    // 3. Project 2: Inference Engine (math-heavy scientific project, `writers` review policy).
     const inferProject = await client.agent(
       agents.bench,
       "POST",

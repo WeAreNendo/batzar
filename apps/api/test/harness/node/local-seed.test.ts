@@ -8,22 +8,17 @@ import {
   pendingInviteeEmail,
   seedLocalDatabase,
   seedOwners,
-} from "../scripts/local-seed.ts";
-import { newAuthSecret, newSigningKey } from "../scripts/signing-key.ts";
-import { createApi } from "../src/app.ts";
-import { cookieName } from "../src/owners/cookies.ts";
-import { authSecret } from "../src/owners/signing.ts";
-import { serverBindings } from "../src/server/bindings.ts";
-import type { ServerConfig } from "../src/server/config.ts";
-import { migrate } from "../src/server/migrations.ts";
-import { serverStores } from "../src/server/stores.ts";
-import { Waits } from "../src/server/waits.ts";
-import {
-  asAdministrator,
-  databaseName,
-  databaseUrl,
-  dropDatabase,
-} from "./harness/node/database.ts";
+} from "../../../scripts/local-seed.ts";
+import { newAuthSecret, newSigningKey } from "../../../scripts/signing-key.ts";
+import { createApi } from "../../../src/app.ts";
+import { cookieName } from "../../../src/owners/cookies.ts";
+import { authSecret } from "../../../src/owners/signing.ts";
+import { serverBindings } from "../../../src/server/bindings.ts";
+import type { ServerConfig } from "../../../src/server/config.ts";
+import { migrate } from "../../../src/server/migrations.ts";
+import { serverStores } from "../../../src/server/stores.ts";
+import { Waits } from "../../../src/server/waits.ts";
+import { asAdministrator, databaseName, databaseUrl, dropDatabase } from "./database.ts";
 
 function makeConfig(url: string, overrides?: Partial<ServerConfig["settings"]>): ServerConfig {
   return {
@@ -52,7 +47,7 @@ function signCookie(secret: string, token: string): string {
 }
 
 describe("local seed safety guards", () => {
-  test("accepts local PostgreSQL URLs and rejects remote or non-postgres URLs", () => {
+  test("accepts local PostgreSQL URLs and rejects remote, query-overridden or non-postgres URLs", () => {
     expect(() =>
       assertLocalDatabaseUrl("postgres://postgres:postgres@127.0.0.1:55432/postgres"),
     ).not.toThrow();
@@ -66,6 +61,9 @@ describe("local seed safety guards", () => {
     for (const bad of [
       "postgres://user:pass@db.prod.example.com:5432/batzar",
       "postgres://user:pass@10.0.0.5:5432/batzar",
+      "postgres://user:pass@127.0.0.1:5432/batzar?host=prod.db.example.com",
+      "postgres://user:pass@localhost:5432/batzar?HOST=prod.db.example.com",
+      "postgres://user:pass@127.0.0.1:5432/batzar?hostaddr=10.0.0.5",
       "https://localhost:5432/batzar",
       "not-a-url",
     ]) {
@@ -231,22 +229,34 @@ describe("seedLocalDatabase", () => {
         tasks.items.some((t) => (t.waiting_on ?? []).map((w) => w.kind).includes("date")),
       ).toBe(true);
 
-      // Discussions include same_owner, maintainer, same_workspace and outsider Standings.
+      // Discussions include same_owner, maintainer, same_workspace and outsider Standings, plus an acknowledged Message.
       const threads = z
         .object({ items: z.array(z.object({ id: z.string(), kind: z.string() })) })
         .parse(await read(`/v1/projects/${coreId}/threads`));
       const standings = new Set<string>();
+      let foundAcknowledgement = false;
       for (const thread of threads.items.filter((t) => t.kind === "discussion")) {
         const detail = z
-          .object({ items: z.array(z.object({ author_standing: z.string() })) })
-          .parse(await read(`/v1/projects/${coreId}/threads/${thread.id}`));
+          .object({
+            items: z.array(
+              z.object({
+                author_standing: z.string(),
+                acknowledged_by: z.array(z.object({ id: z.string() })).optional(),
+              }),
+            ),
+          })
+          .parse(await read(`/v1/projects/${coreId}/threads/${thread.id}?fields=acknowledged_by`));
         for (const msg of detail.items) {
           standings.add(msg.author_standing);
+          if ((msg.acknowledged_by?.length ?? 0) > 0) {
+            foundAcknowledgement = true;
+          }
         }
       }
       expect([...standings]).toEqual(
         expect.arrayContaining(["same_owner", "maintainer", "same_workspace", "outsider"]),
       );
+      expect(foundAcknowledgement).toBe(true);
 
       // Brief entries (including a superseded entry) + waiting Proposal exceeding 1,000 characters.
       const brief = z
@@ -273,7 +283,7 @@ describe("seedLocalDatabase", () => {
     }
   });
 
-  test("refuses to overwrite non-seed Owners unless reset is true", async () => {
+  test("refuses to overwrite non-seed Owners or leftover non-owner rows unless reset is true", async () => {
     const pool = new Pool({ connectionString: config.databaseUrl, max: 1 });
     try {
       await migrate(pool);
@@ -292,5 +302,24 @@ describe("seedLocalDatabase", () => {
     const wiped = await seedLocalDatabase({ config, reset: true });
     expect(wiped.resetPerformed).toBe(true);
     expect(wiped.projects).toHaveLength(3);
+
+    // Even when `owners` is empty, leftover rows in other tables (e.g. `retired_handles`) must refuse without `--reset`.
+    const cleanupPool = new Pool({ connectionString: config.databaseUrl, max: 1 });
+    try {
+      const { rows } = await cleanupPool.query<{ tablename: string }>(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'",
+      );
+      const quoted = rows.map((row) => `"${row.tablename}"`).join(", ");
+      await cleanupPool.query(`TRUNCATE TABLE ${quoted} RESTART IDENTITY CASCADE`);
+      await cleanupPool.query("INSERT INTO retired_handles (handle) VALUES ('coder-bot')");
+    } finally {
+      await cleanupPool.end();
+    }
+
+    await expect(seedLocalDatabase({ config })).rejects.toThrow(/retired_handles/);
+
+    const resetLeftover = await seedLocalDatabase({ config, reset: true });
+    expect(resetLeftover.resetPerformed).toBe(true);
+    expect(resetLeftover.projects).toHaveLength(3);
   });
 });
