@@ -5,6 +5,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { Api, ApiEnv } from "../app.ts";
 import type { Env } from "../env.ts";
 import { routeNotFound } from "../errors.ts";
+import { readJson } from "../identity/claim-page.ts";
 import { newId } from "../ids.ts";
 import { siteOrigin } from "./auth.ts";
 import { cookieName } from "./cookies.ts";
@@ -32,15 +33,23 @@ const DevSignInRequest = z.object({
   email: z.email().max(254),
 });
 
+/** True inside the bundled production server (`dist/server`), where local dev sign-in is disabled. */
+export function isServerBundle(): boolean {
+  return process.env.BATZAR_SERVER_BUNDLE === "true";
+}
+
 /** Whether `hostname` names the local loopback interface. */
 export function isLocalHost(hostname: string): boolean {
   return localHostnames.has(hostname.toLowerCase());
 }
 
-/** Whether `origin` is a valid URL whose host is loopback. */
+/** Whether `origin` is a valid HTTP(S) URL whose host is loopback. */
 export function isLocalOrigin(origin: string): boolean {
   try {
-    return isLocalHost(new URL(origin).hostname);
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") && isLocalHost(parsed.hostname)
+    );
   } catch {
     return false;
   }
@@ -77,6 +86,7 @@ export function isLocalDevSignInEnabled(
   env: Pick<Env, "LOCAL_DEV_SIGN_IN" | "EMAIL_DELIVERY" | "SITE_ORIGIN" | "API_ORIGIN">,
 ): boolean {
   return (
+    !isServerBundle() &&
     env.LOCAL_DEV_SIGN_IN === "true" &&
     env.EMAIL_DELIVERY !== "send" &&
     isLocalOrigin(env.SITE_ORIGIN) &&
@@ -123,13 +133,7 @@ export function registerDevSignIn(api: Api): void {
         "Sign in from the website's sign-in page.",
       );
     }
-    let parsed: z.infer<typeof DevSignInRequest> | undefined;
-    try {
-      const checked = DevSignInRequest.safeParse(await c.req.json());
-      parsed = checked.success ? checked.data : undefined;
-    } catch {
-      parsed = undefined;
-    }
+    const parsed = await readJson(c, DevSignInRequest);
     if (parsed === undefined) {
       return failure(
         c,

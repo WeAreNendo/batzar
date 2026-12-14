@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
-import { newAuthSecret, newSigningKey } from "../../../scripts/signing-key.ts";
+import {
+  missingLocalSettings,
+  newAuthSecret,
+  newSigningKey,
+} from "../../../scripts/signing-key.ts";
 import { ConfigurationError, deployedSettings, readConfig } from "../../../src/server/config.ts";
 
 function baseEnv(overrides: Record<string, string | undefined> = {}) {
@@ -38,6 +42,10 @@ describe("local development sign-in configuration guards", () => {
       ["non-local SITE_ORIGIN", { LOCAL_DEV_SIGN_IN: "true", SITE_ORIGIN: "https://batzar.io" }],
       ["non-local API_ORIGIN", { LOCAL_DEV_SIGN_IN: "true", API_ORIGIN: "https://api.batzar.io" }],
       [
+        "non-HTTP loopback SITE_ORIGIN",
+        { LOCAL_DEV_SIGN_IN: "true", SITE_ORIGIN: "ftp://localhost:4321" },
+      ],
+      [
         "remote DATABASE_URL",
         {
           LOCAL_DEV_SIGN_IN: "true",
@@ -63,6 +71,42 @@ describe("local development sign-in configuration guards", () => {
       expect(caught, label).toBeInstanceOf(ConfigurationError);
       if (caught instanceof ConfigurationError) {
         expect(caught.variables, label).toContain("LOCAL_DEV_SIGN_IN");
+      }
+    }
+  });
+
+  test("missingLocalSettings writes LOCAL_DEV_SIGN_IN=true only when effective settings stay local-only", () => {
+    expect(missingLocalSettings({}).LOCAL_DEV_SIGN_IN).toBe("true");
+    expect(
+      missingLocalSettings({ SITE_ORIGIN: "https://tunnel.example.test" }).LOCAL_DEV_SIGN_IN,
+    ).toBeUndefined();
+    expect(missingLocalSettings({ EMAIL_DELIVERY: "send" }).LOCAL_DEV_SIGN_IN).toBeUndefined();
+    expect(
+      missingLocalSettings({ DATABASE_URL: "postgres://u:p@db.example.test:5432/batzar" })
+        .LOCAL_DEV_SIGN_IN,
+    ).toBeUndefined();
+    expect(missingLocalSettings({ LOCAL_DEV_SIGN_IN: "false" }).LOCAL_DEV_SIGN_IN).toBeUndefined();
+  });
+
+  test("rejects LOCAL_DEV_SIGN_IN=true inside a bundled production server", () => {
+    const previous = process.env.BATZAR_SERVER_BUNDLE;
+    process.env.BATZAR_SERVER_BUNDLE = "true";
+    try {
+      let caught: unknown;
+      try {
+        readConfig(baseEnv({ LOCAL_DEV_SIGN_IN: "true" }));
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ConfigurationError);
+      if (caught instanceof ConfigurationError) {
+        expect(caught.variables).toContain("LOCAL_DEV_SIGN_IN");
+      }
+    } finally {
+      if (previous === undefined) {
+        delete process.env.BATZAR_SERVER_BUNDLE;
+      } else {
+        process.env.BATZAR_SERVER_BUNDLE = previous;
       }
     }
   });

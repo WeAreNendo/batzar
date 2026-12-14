@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { z } from "zod";
 import type { Env } from "../env.ts";
-import { isLocalDatabaseUrl, isLocalOrigin } from "../owners/dev-sign-in.ts";
+import { isLocalDatabaseUrl, isLocalOrigin, isServerBundle } from "../owners/dev-sign-in.ts";
 import { logServerEvent } from "../request-log.ts";
 
 /**
@@ -74,6 +74,7 @@ const Environment = z
     }
     if (environment.LOCAL_DEV_SIGN_IN === "true") {
       if (
+        isServerBundle() ||
         environment.EMAIL_DELIVERY === "send" ||
         !isLocalOrigin(environment.SITE_ORIGIN) ||
         !isLocalOrigin(environment.API_ORIGIN) ||

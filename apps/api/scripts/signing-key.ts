@@ -10,6 +10,7 @@ import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
+import { isLocalDatabaseUrl, isLocalOrigin } from "../src/owners/dev-sign-in.ts";
 import { environmentFile } from "./environment-file.ts";
 
 /** A private P-256 JSON Web Key, as a secret of the server holds it, with a `kid` naming its day. */
@@ -58,19 +59,39 @@ const localSettings = {
   EMAIL_DAILY_CAP: "1000",
   TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
   TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
-  LOCAL_DEV_SIGN_IN: "true",
 };
 
-if (process.argv[1] === import.meta.filename) {
-  const file = join(import.meta.dirname, "..", ".env.local");
-  const current = existsSync(file) ? readFileSync(file, "utf8") : "";
-  const present = parseEnv(current);
+/**
+ * Computes the local settings missing from `.env.local`, opting into `LOCAL_DEV_SIGN_IN=true`
+ * only when the effective settings satisfy all local-only guards so customized `.env.local` files
+ * (e.g. a phone tunnel origin or non-local database) keep working.
+ */
+export function missingLocalSettings(present: Readonly<Record<string, string | undefined>>) {
   const missing: Record<string, string> = {};
   for (const [name, value] of Object.entries(localSettings)) {
     if (present[name] === undefined) {
       missing[name] = value;
     }
   }
+  if (present.LOCAL_DEV_SIGN_IN === undefined) {
+    const effective = { ...localSettings, ...present };
+    if (
+      effective.EMAIL_DELIVERY !== "send" &&
+      isLocalOrigin(effective.SITE_ORIGIN) &&
+      isLocalOrigin(effective.API_ORIGIN) &&
+      isLocalDatabaseUrl(effective.DATABASE_URL)
+    ) {
+      missing.LOCAL_DEV_SIGN_IN = "true";
+    }
+  }
+  return missing;
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const file = join(import.meta.dirname, "..", ".env.local");
+  const current = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const present = parseEnv(current);
+  const missing = missingLocalSettings(present);
   for (const name of generatedSecrets) {
     if (present[name] === undefined) {
       missing[name] = newSecret(name);

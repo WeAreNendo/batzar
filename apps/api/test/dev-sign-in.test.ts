@@ -31,17 +31,38 @@ describe("local development sign-in endpoints", () => {
       (await postFromSite("/auth/dev/sign-in", { email: "ada@local.batzar.test" })).status,
     ).toBe(404);
 
-    const nonLocalRes = await sendWith(
-      { LOCAL_DEV_SIGN_IN: "true" },
-      "https://batzar.test/auth/dev/owners",
-    );
-    expect(nonLocalRes.status).toBe(404);
+    const disabledConfigs: Array<[string, Record<string, string | boolean>, string]> = [
+      [
+        "non-local SITE_ORIGIN and API_ORIGIN",
+        { LOCAL_DEV_SIGN_IN: "true" },
+        "https://batzar.test",
+      ],
+      [
+        "local SITE_ORIGIN with non-local API_ORIGIN",
+        {
+          LOCAL_DEV_SIGN_IN: "true",
+          SITE_ORIGIN: localSite,
+          API_ORIGIN: "https://api.batzar.test",
+        },
+        localSite,
+      ],
+      ["EMAIL_DELIVERY=send", { ...localEnabled, emailServiceDown: true }, localSite],
+    ];
+    for (const [label, overrides, origin] of disabledConfigs) {
+      const ownersRes = await sendWith(overrides, `${origin}/auth/dev/owners`);
+      expect(ownersRes.status, `${label}: GET /auth/dev/owners`).toBe(404);
 
-    const sendingRes = await sendWith(
-      { ...localEnabled, emailServiceDown: true },
-      `${localSite}/auth/dev/owners`,
-    );
-    expect(sendingRes.status).toBe(404);
+      const signInRes = await sendWith(overrides, `${origin}/auth/dev/sign-in`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin },
+        body: JSON.stringify({ email: "ada@local.batzar.test" }),
+      });
+      expect(signInRes.status, `${label}: POST /auth/dev/sign-in`).toBe(404);
+
+      const provRes = await sendWith(overrides, `${origin}/auth/providers`);
+      expect(provRes.status, `${label}: GET /auth/providers`).toBe(200);
+      expect(await provRes.json(), `${label}: providers`).not.toHaveProperty("local_dev_owners");
+    }
   });
 
   test("lists local Owners, signs in with a real HttpOnly cookie, and ends previous sessions when switching", async () => {
@@ -72,12 +93,26 @@ describe("local development sign-in endpoints", () => {
       expect.arrayContaining([ownerA.ownerId, ownerB.ownerId]),
     );
 
+    const missingOrigin = await sendWith(localEnabled, `${localSite}/auth/dev/sign-in`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: emailA }),
+    });
+    expect(missingOrigin.status).toBe(403);
+
     const badOrigin = await sendWith(localEnabled, `${localSite}/auth/dev/sign-in`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: "https://evil.test" },
       body: JSON.stringify({ email: emailA }),
     });
     expect(badOrigin.status).toBe(403);
+
+    const nonJson = await sendWith(localEnabled, `${localSite}/auth/dev/sign-in`, {
+      method: "POST",
+      headers: { "content-type": "text/plain", origin: localSite },
+      body: JSON.stringify({ email: emailA }),
+    });
+    expect(nonJson.status).toBe(400);
 
     const unknown = await sendWith(localEnabled, `${localSite}/auth/dev/sign-in`, {
       method: "POST",

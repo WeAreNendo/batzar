@@ -55,6 +55,7 @@ export default defineConfig({
       },
       outDir: "dist/server",
       platform: "node",
+      define: { "process.env.BATZAR_SERVER_BUNDLE": '"true"' },
       deps: { alwaysBundle: [/./], onlyBundle: false },
     },
     // The load test of issue #174 (load/README.md), copied to the server for a run, never deployed.
