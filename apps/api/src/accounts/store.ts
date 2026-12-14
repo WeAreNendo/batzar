@@ -207,6 +207,18 @@ export interface OwnerStore {
   ) => Promise<AccountDeletion>;
   /** The Owner who holds the address `email`, for the operator's command (#109). */
   readonly idOf: (email: string) => Promise<string | undefined>;
+  /** Local Owners for the local-only development sign-in switcher (#325), oldest first. */
+  listLocal(
+    limit: number,
+  ): Promise<Array<{ readonly id: string; readonly name: string; readonly email: string }>>;
+  /** Creates a website session row for local-only development sign-in (#325). */
+  createSession(session: {
+    readonly id: string;
+    readonly ownerId: string;
+    readonly token: string;
+    readonly createdAt: number;
+    readonly expiresAt: number;
+  }): Promise<void>;
 }
 
 /** A Workspace as the deletion of an account names it (#109). */

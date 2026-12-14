@@ -689,3 +689,66 @@ describe("joining the Waitlist", () => {
     expect(await alert()).toBe("The check that you are a person failed. Try again.");
   });
 });
+
+describe("local development one-click sign-in", () => {
+  test("stays hidden when /auth/providers omits local_dev_owners", async () => {
+    render(<SignIn />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Continue with GitHub/ })).toBeTruthy(),
+    );
+    expect(screen.queryByText(/Local development/i)).toBeNull();
+  });
+
+  test("signs in with one click on localhost and honours ?next=", async () => {
+    window.history.replaceState(null, "", "/sign-in?next=%2Finbox");
+    replies.set("/auth/providers", {
+      body: {
+        providers: [],
+        local_dev_owners: [
+          { id: "own_ada", name: "Ada Lovelace", email: "ada@local.batzar.test" },
+          { id: "own_claire", name: "Claire Moreau", email: "claire@local.batzar.test" },
+        ],
+      },
+    });
+    replies.set("/auth/dev/sign-in", { body: { signed_in: true, owner_id: "own_ada" } });
+
+    render(<SignIn />);
+    const adaButton = await screen.findByRole("button", { name: /Sign in as Ada Lovelace/ });
+    expect(screen.getByText(/Local development/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sign in as Claire Moreau/ })).toBeTruthy();
+
+    await userEvent.click(adaButton);
+    await waitFor(() => expect(left).toEqual(["/inbox"]));
+    expect(sentTo("/auth/dev/sign-in")).toEqual([{ email: "ada@local.batzar.test" }]);
+  });
+
+  test("shows an error when local development sign-in is refused", async () => {
+    replies.set("/auth/providers", {
+      body: {
+        providers: [],
+        local_dev_owners: [{ id: "own_ada", name: "Ada Lovelace", email: "ada@local.batzar.test" }],
+      },
+    });
+    replies.set("/auth/dev/sign-in", refusal(404, "owner_not_found"));
+
+    render(<SignIn />);
+    await userEvent.click(await screen.findByRole("button", { name: /Sign in as Ada Lovelace/ }));
+    expect(await alert()).toBe("The API says owner_not_found. The API's hint.");
+    expect(left).toEqual([]);
+  });
+
+  test("ignores local_dev_owners on non-local hostnames", async () => {
+    vi.spyOn(window.location, "hostname", "get").mockReturnValue("batzar.io");
+    replies.set("/auth/providers", {
+      body: {
+        providers: [{ id: "github", name: "GitHub" }],
+        local_dev_owners: [{ id: "own_ada", name: "Ada Lovelace", email: "ada@local.batzar.test" }],
+      },
+    });
+    render(<SignIn />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Continue with GitHub/ })).toBeTruthy(),
+    );
+    expect(screen.queryByText(/Local development/i)).toBeNull();
+  });
+});

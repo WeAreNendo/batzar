@@ -7,6 +7,9 @@ export type { Email };
 
 /** The settings of a deployment, which its environment gives the server (src/server/config.ts). */
 export interface Settings {
+  readonly SITE_ORIGIN?: string;
+  readonly API_ORIGIN?: string;
+  readonly LOCAL_DEV_SIGN_IN?: string;
   readonly EMAIL_DAILY_CAP?: string;
   readonly EMAIL_DELIVERY?: string;
   readonly TURNSTILE_SITE_KEY?: string;

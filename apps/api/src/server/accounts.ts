@@ -577,6 +577,20 @@ function owners(pool: Pool): OwnerStore {
       ]);
       return rows[0]?.name;
     },
+    async listLocal(limit) {
+      const { rows } = await pool.query<{ id: string; name: string; email: string }>(
+        "SELECT id, name, email FROM owners ORDER BY created_at ASC, email ASC LIMIT $1",
+        [limit],
+      );
+      return rows;
+    },
+    async createSession(session) {
+      await pool.query(
+        `INSERT INTO owner_sessions (id, expires_at, token, created_at, updated_at, owner_id)
+         VALUES ($1, $2, $3, $4, $4, $5)`,
+        [session.id, at(session.expiresAt), session.token, at(session.createdAt), session.ownerId],
+      );
+    },
   };
 }
 

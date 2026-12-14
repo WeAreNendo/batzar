@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, FingerprintIcon, MailIcon } from "lucide-react";
+import { ArrowLeftIcon, FingerprintIcon, MailIcon, UserRoundIcon } from "lucide-react";
 import type { ComponentType, FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import { call } from "../../auth/client.ts";
@@ -38,8 +38,51 @@ type Step =
   // When the code stops working, by this browser's clock.
   | { name: "code"; email: string; expiresAt: number };
 
+type LocalDevOwner = {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string;
+};
+
 /** What the page waits for: one request at a time. */
-type Busy = Provider["id"] | "passkey" | "send" | "verify";
+type Busy = Provider["id"] | "passkey" | "send" | "verify" | `dev:${string}`;
+
+const localHostnames = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/** Local Owners advertised by `GET /auth/providers` during strictly local development (#325). */
+function localDevOwnersIn(body: unknown): Array<LocalDevOwner> {
+  if (
+    typeof window === "undefined" ||
+    !localHostnames.has(window.location.hostname.toLowerCase())
+  ) {
+    return [];
+  }
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("local_dev_owners" in body) ||
+    !Array.isArray(body.local_dev_owners)
+  ) {
+    return [];
+  }
+  const owners: Array<LocalDevOwner> = [];
+  const rawList: ReadonlyArray<unknown> = body.local_dev_owners;
+  for (const item of rawList) {
+    if (
+      typeof item === "object" &&
+      item !== null &&
+      "id" in item &&
+      typeof item.id === "string" &&
+      "name" in item &&
+      typeof item.name === "string" &&
+      "email" in item &&
+      typeof item.email === "string"
+    ) {
+      owners.push({ id: item.id, name: item.name, email: item.email });
+    }
+  }
+  return owners;
+}
 
 /** The identifiers in the answer of `GET /auth/providers`. */
 function offeredIn(body: unknown): Array<unknown> {
@@ -90,6 +133,7 @@ export function SignIn() {
   const [notice, setNotice] = useState<string | undefined>();
   // Undefined until the API has said which are offered.
   const [offered, setOffered] = useState<Array<Provider> | undefined>();
+  const [localOwners, setLocalOwners] = useState<Array<LocalDevOwner>>([]);
   const [providersUnread, setProvidersUnread] = useState(false);
   const turnstile = useTurnstile("sign-in-code");
   const root = useRef<HTMLDivElement>(null);
@@ -105,6 +149,7 @@ export function SignIn() {
     void call("/auth/providers").then((answer) => {
       const ids = answer.ok ? offeredIn(answer.body) : [];
       setOffered(knownProviders.filter(({ id }) => ids.includes(id)));
+      setLocalOwners(answer.ok ? localDevOwnersIn(answer.body) : []);
       setProvidersUnread(!answer.ok);
     });
     // Back from a provider with the browser's button: the page is as it was left, waiting.
@@ -188,6 +233,20 @@ export function SignIn() {
     });
   }
 
+  function withLocalOwner(owner: LocalDevOwner): void {
+    void run(`dev:${owner.email}`, async (current) => {
+      const signed = await call("/auth/dev/sign-in", { email: owner.email });
+      if (!current()) {
+        return undefined;
+      }
+      if (signed.ok) {
+        window.location.assign(signedInPage());
+        return undefined;
+      }
+      return signed.message ?? "Local development sign-in failed. Reload the page and try again.";
+    });
+  }
+
   function sendCode(email: string): void {
     const again = step.name === "code";
     void run("send", async (current) => {
@@ -245,6 +304,42 @@ export function SignIn() {
       {step.name === "ways" ? (
         <div className="grid gap-5">
           <Refusal>{error}</Refusal>
+          {localOwners.length > 0 ? (
+            <div
+              className="grid gap-2 rounded-lg border border-dashed border-border bg-muted/30 p-3"
+              data-local-dev-owners
+            >
+              <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+                Local development
+              </p>
+              {localOwners.map((owner) => {
+                const key = `dev:${owner.email}` as const;
+                const label = owner.name.trim() === "" ? owner.email : owner.name;
+                return (
+                  <Action
+                    key={owner.id}
+                    variant="secondary"
+                    className="h-auto justify-start py-2.5 text-left"
+                    icon={<UserRoundIcon />}
+                    working={busy === key}
+                    disabled={busy !== undefined}
+                    onClick={() => withLocalOwner(owner)}
+                  >
+                    <span className="flex min-w-0 flex-col">
+                      <span className="truncate">
+                        {busy === key ? `Signing in as ${label}…` : `Sign in as ${label}`}
+                      </span>
+                      {owner.name.trim() === "" ? null : (
+                        <span className="truncate text-xs font-normal text-muted-foreground">
+                          {owner.email}
+                        </span>
+                      )}
+                    </span>
+                  </Action>
+                );
+              })}
+            </div>
+          ) : null}
           {offered === undefined || offered.length > 0 ? (
             <div
               className="grid gap-2"
