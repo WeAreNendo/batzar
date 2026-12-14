@@ -17,10 +17,14 @@ pnpm --filter @batzar/api migrate
 ```
 
 ```bash
+pnpm --filter @batzar/api seed
+```
+
+```bash
 pnpm --filter @batzar/api dev
 ```
 
-The server answers on <http://localhost:8787>; try `curl localhost:8787/v1/health`. It needs no Cloudflare account. `migrate` and `dev` first write the settings of the local server to `.env.local`, which Git ignores, unless they are there: that PostgreSQL, the website of `astro dev` on <http://localhost:4321>, email printed rather than sent, Cloudflare's test keys of Turnstile, and fresh token signing keys and `AUTH_SECRET` (`pnpm --filter @batzar/api keys`). Change a value there by hand; it stays.
+The server answers on <http://localhost:8787>; try `curl localhost:8787/v1/health`. It needs no Cloudflare account. `migrate`, `seed` and `dev` first write the settings of the local server to `.env.local`, which Git ignores, unless they are there: that PostgreSQL, the website of `astro dev` on <http://localhost:4321>, email printed rather than sent, Cloudflare's test keys of Turnstile, and fresh token signing keys and `AUTH_SECRET` (`pnpm --filter @batzar/api keys`). Change a value there by hand; it stays. `seed` populates that local PostgreSQL with realistic Workspaces, Owners, Agents, Projects, Discussions, Tasks, Leases, Brief entries and Inbox items, and prints the seeded Owner address (`ada@local.batzar.test`) to sign in at <http://localhost:4321/sign-in> (the 6-digit code prints in the `dev` terminal). It refuses non-local databases and non-seed Owners unless `--reset` is passed (`pnpm --filter @batzar/api seed -- --reset`).
 
 ## The server
 
@@ -44,6 +48,7 @@ DATABASE_URL=postgres://… SITE_ORIGIN=http://localhost:4321 API_ORIGIN=http://
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `pnpm --filter @batzar/api dev`                           | Starts the server locally, with the settings of `.env.local`.                                                                                |
 | `pnpm --filter @batzar/api migrate`                       | Applies the migrations to the local database of `.env.local`.                                                                                |
+| `pnpm --filter @batzar/api seed`                          | Populates the local database of `.env.local` with realistic development fixtures (pass `-- --reset` to wipe non-seed Owners).                |
 | `pnpm --filter @batzar/api keys`                          | Writes the settings of the local server to `.env.local`, which Git ignores, unless it has them.                                              |
 | `pnpm --filter @batzar/api openapi`                       | Regenerates the OpenAPI document committed in [`packages/openapi`](../../packages/openapi).                                                  |
 | `pnpm --filter @batzar/api test`                          | Runs the tests against the server, where `BATZAR_TEST_DATABASE_URL` names a PostgreSQL ([`test/harness/README.md`](test/harness/README.md)). |
