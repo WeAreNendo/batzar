@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import type { Api, ApiEnv } from "../app.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ownerAuth, providerErrorURL, siteOrigin } from "./auth.ts";
+import { isLocalDevSignInEnabled, localDevOwners } from "./dev-sign-in.ts";
 import { recentSignInSeconds } from "./policy.ts";
 import { isProviderId, offeredProviders, providerIds, providerNames } from "./providers.ts";
 import { currentOwner, endPreviousSession, forward } from "./routes.ts";
@@ -106,11 +107,13 @@ function redirect(location: string, setCookies: ReadonlyArray<string>): Response
 }
 
 export function registerProviders(api: Api): void {
-  api.get("/auth/providers", (c) => {
+  api.get("/auth/providers", async (c) => {
     c.header("Cache-Control", "no-store");
-    return c.json({
-      providers: offeredProviders(c.env).map((id) => ({ id, name: providerNames[id] })),
-    });
+    const providers = offeredProviders(c.env).map((id) => ({ id, name: providerNames[id] }));
+    if (isLocalDevSignInEnabled(c.env)) {
+      return c.json({ providers, local_dev_owners: await localDevOwners(c.env) });
+    }
+    return c.json({ providers });
   });
 
   api.post("/auth/providers/:provider/sign-in", async (c) => {

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { z } from "zod";
 import type { Env } from "../env.ts";
+import { isLocalDatabaseUrl, isLocalOrigin } from "../owners/dev-sign-in.ts";
 import { logServerEvent } from "../request-log.ts";
 
 /**
@@ -59,6 +60,8 @@ const Environment = z
     OAUTH_GITHUB_CLIENT_SECRET: z.string().min(1).optional(),
     OAUTH_GOOGLE_CLIENT_ID: z.string().min(1).optional(),
     OAUTH_GOOGLE_CLIENT_SECRET: z.string().min(1).optional(),
+    // Local-only development opt-in for one-click Owner sign-in (#325): never deployed.
+    LOCAL_DEV_SIGN_IN: z.enum(["true", "false"]).optional(),
   })
   .superRefine((environment, context) => {
     // Where email goes out, the server has nothing else to send it through.
@@ -69,14 +72,30 @@ const Environment = z
         }
       }
     }
+    if (environment.LOCAL_DEV_SIGN_IN === "true") {
+      if (
+        environment.EMAIL_DELIVERY === "send" ||
+        !isLocalOrigin(environment.SITE_ORIGIN) ||
+        !isLocalOrigin(environment.API_ORIGIN) ||
+        !isLocalDatabaseUrl(environment.DATABASE_URL)
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["LOCAL_DEV_SIGN_IN"],
+          message:
+            "Allowed only on loopback origins and PostgreSQL when EMAIL_DELIVERY is not send.",
+        });
+      }
+    }
   });
 
 /**
- * The variables the server reads but DATABASE_URL, which names its database on the machine: those
- * that a deploy writes to the file of ENVIRONMENT_FILE (scripts/server-bundle.ts).
+ * The variables the server reads but DATABASE_URL (which names its database on the machine) and
+ * LOCAL_DEV_SIGN_IN (local-only, never shipped): those that a deploy writes to the file of
+ * ENVIRONMENT_FILE (scripts/server-bundle.ts).
  */
 export const deployedSettings: ReadonlyArray<string> = Object.keys(Environment.shape).filter(
-  (name) => name !== "DATABASE_URL",
+  (name) => name !== "DATABASE_URL" && name !== "LOCAL_DEV_SIGN_IN",
 );
 
 /** The settings of the API that the server passes on to it, as `c.env` (src/server/bindings.ts). */
@@ -98,6 +117,7 @@ export type ApiSettings = Pick<
   | "OAUTH_GITHUB_CLIENT_SECRET"
   | "OAUTH_GOOGLE_CLIENT_ID"
   | "OAUTH_GOOGLE_CLIENT_SECRET"
+  | "LOCAL_DEV_SIGN_IN"
 >;
 
 export interface ServerConfig {
@@ -153,6 +173,7 @@ export function readConfig(
       OAUTH_GITHUB_CLIENT_SECRET: data.OAUTH_GITHUB_CLIENT_SECRET,
       OAUTH_GOOGLE_CLIENT_ID: data.OAUTH_GOOGLE_CLIENT_ID,
       OAUTH_GOOGLE_CLIENT_SECRET: data.OAUTH_GOOGLE_CLIENT_SECRET,
+      LOCAL_DEV_SIGN_IN: data.LOCAL_DEV_SIGN_IN,
     },
   };
 }

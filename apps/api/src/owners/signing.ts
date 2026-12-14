@@ -32,6 +32,19 @@ export async function keyedHash(secret: string, text: string): Promise<string> {
 }
 
 /**
+ * Signs `value` in Better Auth's cookie format (`<value>.<base64 HMAC>`, URL-encoded), the inverse
+ * of `signedCookieValue`.
+ */
+export async function signCookieValue(secret: string, value: string): Promise<string> {
+  const mac = await crypto.subtle.sign("HMAC", await hmacKey(secret), encoder.encode(value));
+  let binary = "";
+  for (const byte of new Uint8Array(mac)) {
+    binary += String.fromCharCode(byte);
+  }
+  return encodeURIComponent(`${value}.${btoa(binary)}`);
+}
+
+/**
  * The value of a cookie that Better Auth signed (`<value>.<base64 HMAC>`, URL-encoded), or
  * `undefined` when the signature is not ours.
  */

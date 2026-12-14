@@ -46,6 +46,12 @@ export interface Env {
   readonly OAUTH_GITHUB_CLIENT_SECRET?: string;
   readonly OAUTH_GOOGLE_CLIENT_ID?: string;
   readonly OAUTH_GOOGLE_CLIENT_SECRET?: string;
+  /**
+   * Local-only opt-in for one-click Owner sign-in during development (#325). Never copied into
+   * deployed bundles (`scripts/server-bundle.ts`) and refused unless origins and PostgreSQL are
+   * loopback and `EMAIL_DELIVERY` is not `send`.
+   */
+  readonly LOCAL_DEV_SIGN_IN?: string;
   /** The stores of the server, on PostgreSQL (src/server/stores.ts). */
   readonly STORES: Stores;
   /** The coarse limits on calls, per access token or session, and per network address (src/limits.ts). */

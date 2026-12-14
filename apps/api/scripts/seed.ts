@@ -35,7 +35,7 @@ try {
   console.log("  1. Start the API:     pnpm --filter @batzar/api dev");
   console.log("  2. Start the website: pnpm --filter @batzar/web dev");
   console.log(
-    `  3. Sign in at ${site}/sign-in with ${summary.primaryOwner.email} (the 6-digit code prints in the API terminal).`,
+    `  3. Sign in at ${site}/sign-in in one click as ${summary.primaryOwner.name} (${summary.primaryOwner.email}), or with an emailed code printed in the API terminal.`,
   );
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));

@@ -58,6 +58,7 @@ const localSettings = {
   EMAIL_DAILY_CAP: "1000",
   TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
   TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
+  LOCAL_DEV_SIGN_IN: "true",
 };
 
 if (process.argv[1] === import.meta.filename) {
