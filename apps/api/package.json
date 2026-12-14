@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node scripts/signing-key.ts && ENVIRONMENT_FILE=.env.local node src/server/main.ts",
     "migrate": "node scripts/signing-key.ts && node --env-file=.env.local src/server/migrate.ts",
+    "seed": "node scripts/signing-key.ts && ENVIRONMENT_FILE=.env.local node scripts/seed.ts",
     "keys": "node scripts/signing-key.ts",
     "openapi": "node scripts/emit-openapi.ts",
     "server": "node src/server/main.ts",
