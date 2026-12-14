@@ -43,6 +43,7 @@ import {
 import type { SteerValues } from "../../../../auth/tasks.ts";
 import Author from "../../../../components/Author.astro";
 import Choice from "../../../../components/Choice.astro";
+import MessageBody from "../../../../components/MessageBody.astro";
 import MessageForm from "../../../../components/MessageForm.astro";
 import NotFound from "../../../../components/NotFound.astro";
 import Refusal from "../../../../components/Refusal.astro";
@@ -64,8 +65,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { alertBox, authored, card, code, linkButton, textLink } from "@/lib/styles";
 
 // Rendered for each request: a Thread of one of the signed-in Owner's Projects and its Messages,
-// read with `thread_get`. Every Message is shown as untrusted text: escaped, and its Links marked
-// as user content that the site does not vouch for. Its forms write a Message with
+// read with `thread_get`. Every Message body is rendered as sanitized Markdown and math with raw
+// HTML neutralized, and its Links marked as user content that the site does not vouch for. Its forms write a Message with
 // `message_create`, reply to one with `replies_to`, correct one of the Owner's own by superseding
 // it, and delete one of the Owner's own with `message_delete`; one that asks the Owner to
 // acknowledge it leads to their Inbox, where handling its item acknowledges it. On a Task's page, the Owner also changes its Dependencies, its priority and its gates, cancels it, with the
@@ -574,7 +575,7 @@ const threadLinkHref = (target: string): string | undefined => {
                 {thread.items.map((message) => (
                   <li
                     id={message.id}
-                    class={`${card} grid scroll-mt-20 gap-3 target:border-ring target:ring-3 target:ring-ring/30`}
+                    class={`${card} grid min-w-0 scroll-mt-20 gap-3 target:border-ring target:ring-3 target:ring-ring/30`}
                   >
                     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
                       <MessageTypeBadge type={message.type} />
@@ -611,7 +612,7 @@ const threadLinkHref = (target: string): string | undefined => {
                         {message.deleted_at !== undefined && ` ${shownTime(message.deleted_at)}`}.
                       </p>
                     ) : (
-                      <p class={authored}>{message.body}</p>
+                      <MessageBody body={message.body} />
                     )}
                     {message.verified !== undefined && (
                       <p class={authored}>Verified: {message.verified}</p>

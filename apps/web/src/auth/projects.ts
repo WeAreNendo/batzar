@@ -6,8 +6,9 @@ import { ApiFailure } from "./failure.ts";
  * What the signed-in Owner reads of their Projects, through the same API operations as the CLI
  * (`project_list`, `project_get`, `thread_list`, `thread_get`, `task_list`, `task_get`,
  * `session_list`, `brief_get`), with the Owner's own session cookie. Only the fields the pages show are kept.
- * Everything an Author wrote, titles and bodies included, is untrusted text: the pages show it
- * escaped, as Astro does, and never as markup.
+ * Everything an Author wrote is untrusted data: titles and identifiers are shown escaped as plain
+ * text, and Message bodies are rendered through a strictly sanitized GFM Markdown and KaTeX math
+ * pipeline with no raw HTML passthrough.
  */
 
 const authorship = {

@@ -29,6 +29,7 @@ import type { MessageValues, WriteRefused } from "../../auth/writes.ts";
 import { closed, emptyTask, newTask, taskValuesOf } from "../../auth/tasks.ts";
 import type { TaskValues } from "../../auth/tasks.ts";
 import Author from "../../components/Author.astro";
+import MessageBody from "../../components/MessageBody.astro";
 import MessageForm from "../../components/MessageForm.astro";
 import NotFound from "../../components/NotFound.astro";
 import Refusal from "../../components/Refusal.astro";
@@ -46,12 +47,12 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { authored, card, code, linkButton, rowLink, rows, textLink } from "@/lib/styles";
+import { card, code, linkButton, rowLink, rows, textLink } from "@/lib/styles";
 
 // Rendered for each request: one Project of the signed-in Owner, read with the operations of the
-// CLI. Titles and bodies are written by Authors and shown as untrusted text, escaped. Its forms
-// open a Discussion with `discussion_create` and create a Task with `task_create`, then lead to
-// what they made.
+// CLI. Titles are shown as untrusted text, escaped, and Brief bodies as sanitized Markdown and math.
+// Its forms open a Discussion with `discussion_create` and create a Task with `task_create`, then
+// lead to what they made.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -296,11 +297,11 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
             ) : (
               <ol class={rows}>
                 {brief.entries.map((entry) => (
-                  <li class="grid gap-2 px-4 py-3 text-sm">
+                  <li class="grid min-w-0 gap-2 px-4 py-3 text-sm">
                     {entry.body === undefined ? (
                       <p class="text-muted-foreground italic">Its content was deleted.</p>
                     ) : (
-                      <p class={authored}>{entry.body}</p>
+                      <MessageBody body={entry.body} />
                     )}
                     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
                       <MessageTypeBadge type={entry.type} /> by{" "}

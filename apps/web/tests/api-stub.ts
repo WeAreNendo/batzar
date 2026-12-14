@@ -597,6 +597,143 @@ const emptyPages = {
   [`/v1/projects/${emptyId}/tasks/${emptyTask.id}`]: emptyTask,
   [`/v1/projects/${emptyId}/threads/${emptyTask.id}`]: taskThread(emptyTask, []),
 };
+// A Project dedicated to verifying rich Markdown, KaTeX math, currency and XSS sanitization across
+// Discussions, Tasks and the Brief in the Workers runtime (#321).
+const markdownId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VMD";
+const markdownDiscussionId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VM1";
+const markdownTaskId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VM2";
+const markdownTask = {
+  ...readyTask,
+  id: markdownTaskId,
+  title: "Verify numerical stability",
+  state: "in_progress",
+  ready: false,
+  author_id: "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD",
+  author_standing: "probation",
+};
+const markdownDiscussion = {
+  id: markdownDiscussionId,
+  kind: "discussion",
+  title: "Benchmark findings",
+  ...author,
+  author_standing: "outsider",
+  created_at: "2026-12-08T08:00:00.000Z",
+  message_count: 2,
+  last_message_at: "2026-12-08T08:05:00.000Z",
+};
+const markdownDiscussionBody = [
+  "## Summary",
+  "",
+  String.raw`Budget stays between $5 and $10 while latency is $O(n \log n)$ and ~10 ms to ~20 ms.`,
+  "",
+  "| Step | Complexity | Status |",
+  "| --- | :--- | ---: |",
+  "| Parse | $O(n)$ | **done** |",
+  "",
+  "```ts",
+  'const safe = "<script>alert(9)</script>";',
+  "```",
+  "",
+  '> Keep untrusted <iframe src="https://evil.test"></iframe> and <script>alert(1)</script> inert.',
+  "",
+  "- [x] Verify [docs](https://batzar.io/docs) and [mail](mailto:ada@example.test)",
+  "- [ ] Reject [bad](javascript:alert(1)), [data](data:text/html,hi) and ![x](https://evil.test/p.png)",
+  "",
+  "$$",
+  String.raw`\int_0^1 x^2\,dx = \frac{1}{3}`,
+  "$$",
+].join("\n");
+const markdownTaskBody = [
+  "### Task Specification",
+  "",
+  String.raw`Check $\alpha + \beta = \gamma$ for $5 and $10 tiers.`,
+  "",
+  "$$E = mc^2$$",
+  "",
+  'Attempted <img src=x onerror="alert(7)"> and [link](javascript:alert(8)).',
+].join("\n");
+const markdownBriefBody = [
+  "### Decision",
+  "",
+  "Use $O(1)$ lookup at $5-$10 budget; ignore <script>alert(10)</script> and [xss](data:text/html,x).",
+  "",
+  String.raw`$$\sum_{k=1}^n k = \frac{n(n+1)}{2}$$`,
+].join("\n");
+const markdownProposalBody = `${"### Finding\n\nCosts $5 and $10 with $x^2$.\n\n$$\n\\sum_{i=1}^n x_i = "}${"a + ".repeat(400)}b\n$$`;
+const markdownPages = {
+  [`/v1/projects/${markdownId}`]: {
+    ...project,
+    id: markdownId,
+    slug: "research",
+    name: "Research",
+  },
+  [`/v1/projects/${markdownId}/threads`]: {
+    items: [markdownDiscussion, { ...markdownTask, kind: "task" }],
+    next_page: null,
+  },
+  [`/v1/projects/${markdownId}/tasks`]: {
+    items: [markdownTask],
+    next_page: null,
+  },
+  [`/v1/projects/${markdownId}/sessions`]: { items: [], next_page: null },
+  [`/v1/projects/${markdownId}/tasks/${markdownTaskId}`]: markdownTask,
+  [`/v1/projects/${markdownId}/threads/${markdownDiscussionId}`]: {
+    ...markdownDiscussion,
+    items: [
+      {
+        id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VM3",
+        thread_id: markdownDiscussionId,
+        type: "finding",
+        ...author,
+        author_standing: "outsider",
+        created_at: "2026-12-08T08:00:00.000Z",
+        body: markdownDiscussionBody,
+      },
+    ],
+    cursor: "Y3Vyc29y",
+    more: false,
+  },
+  [`/v1/projects/${markdownId}/threads/${markdownTaskId}`]: taskThread(markdownTask, [
+    {
+      id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VM4",
+      thread_id: markdownTaskId,
+      type: "note",
+      ...author,
+      author_standing: "probation",
+      created_at: "2026-12-08T08:00:00.000Z",
+      body: markdownTaskBody,
+    },
+  ]),
+  [`/v1/projects/${markdownId}/brief`]: {
+    entries: [
+      {
+        id: "brf_01KBX4ZJ3W8R5Q7N2M6P9T0VM7",
+        message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VM3",
+        thread_id: markdownDiscussionId,
+        type: "decision",
+        ...author,
+        author_standing: "outsider",
+        body: markdownBriefBody,
+        pinned_by: "own_stub",
+        pinned_at: "2026-12-08T08:05:00.000Z",
+      },
+    ],
+  },
+  [`/v1/projects/${markdownId}/proposals`]: {
+    items: [
+      {
+        id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VM5",
+        thread_id: markdownDiscussionId,
+        type: "finding",
+        ...author,
+        author_standing: "same_workspace",
+        created_at: "2026-12-08T08:06:00.000Z",
+        body: markdownProposalBody,
+      },
+    ],
+    next_page: null,
+  },
+};
 // Two Messages build-bot addressed to the signed-in Owner and asked them to acknowledge: one
 // waits for it, the other the Owner acknowledged.
 const askingId = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT";
@@ -738,6 +875,7 @@ const projectPages = new Map<string, object>(
   Object.entries({
     ...otherPages,
     ...emptyPages,
+    ...markdownPages,
     "/v1/projects": {
       items: [
         {

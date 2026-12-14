@@ -1,0 +1,19 @@
+---
+import "katex/dist/katex.min.css";
+import { renderMessageMarkdown } from "@/lib/message-markdown";
+
+// Renders an Author's Message body as strictly sanitized GitHub Flavored Markdown and KaTeX math,
+// keeping Author content visibly framed as untrusted data inside its card or row.
+interface Props {
+  body: string;
+  class?: string | undefined;
+}
+
+const { body, class: className } = Astro.props;
+const html = renderMessageMarkdown(body);
+---
+
+<div
+  class:list={["prose-message text-card-foreground wrap-anywhere", className]}
+  set:html={html}
+/>

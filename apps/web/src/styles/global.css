@@ -257,6 +257,121 @@
   .prose-base :where(td) {
     @apply border-b px-3 py-2 align-top;
   }
+
+  /*
+   * Author-written Message bodies inside Discussions, Tasks and the Brief: scaled for cards,
+   * supporting GFM tables/task-lists/code and responsive overflow in both light and dark themes.
+   */
+  .prose-message {
+    @apply min-w-0 text-sm/relaxed;
+  }
+  .prose-message > :first-child {
+    @apply mt-0;
+  }
+  .prose-message > :last-child {
+    @apply mb-0;
+  }
+  .prose-message :where(h1) {
+    @apply mt-4 mb-2 text-base font-semibold tracking-tight text-balance;
+  }
+  .prose-message :where(h2) {
+    @apply mt-4 mb-1.5 text-[0.9375rem] font-semibold tracking-tight;
+  }
+  .prose-message :where(h3, h4, h5, h6) {
+    @apply mt-3 mb-1 text-sm font-semibold;
+  }
+  .prose-message :where(p, ul, ol, pre, blockquote, .message-table-scroll, .message-math-display) {
+    @apply my-2.5;
+  }
+  .prose-message :where(a) {
+    @apply rounded-sm font-medium underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50;
+  }
+  .prose-message :where(ul) {
+    @apply list-disc pl-5;
+  }
+  .prose-message :where(ol) {
+    @apply list-decimal pl-5;
+  }
+  .prose-message :where(li) {
+    @apply my-1 marker:text-muted-foreground;
+  }
+  .prose-message :where(li > ul, li > ol) {
+    @apply my-1;
+  }
+  .prose-message :where(ul.contains-task-list, ol.contains-task-list) {
+    @apply pl-1;
+  }
+  .prose-message :where(li.task-list-item) {
+    @apply list-none;
+  }
+  .prose-message :where(li.task-list-item > input[type="checkbox"]) {
+    @apply mr-1.5 align-middle accent-primary;
+  }
+  .prose-message :where(del, s) {
+    @apply text-muted-foreground line-through;
+  }
+  .prose-message :where(blockquote) {
+    @apply border-l-2 border-border pl-3.5 text-muted-foreground;
+  }
+  .prose-message :where(blockquote > :first-child) {
+    @apply mt-0;
+  }
+  .prose-message :where(blockquote > :last-child) {
+    @apply mb-0;
+  }
+  .prose-message :where(hr) {
+    @apply my-4 border-border;
+  }
+  .prose-message :where(code) {
+    @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em];
+  }
+  .prose-message :where(pre) {
+    @apply max-w-full overflow-x-auto rounded-lg border bg-muted/60 p-3 font-mono text-xs/relaxed;
+  }
+  .prose-message :where(pre code) {
+    @apply bg-transparent p-0 text-[inherit] whitespace-pre wrap-normal;
+  }
+  .prose-message :where(.message-table-scroll) {
+    @apply max-w-full overflow-x-auto rounded-lg border;
+  }
+  .prose-message :where(table) {
+    @apply w-full border-collapse text-left text-xs/relaxed wrap-normal sm:text-sm/relaxed;
+  }
+  .prose-message :where(th) {
+    @apply border-b bg-muted/50 px-3 py-1.5 font-medium text-muted-foreground;
+  }
+  .prose-message :where(td) {
+    @apply border-b px-3 py-1.5 align-top;
+  }
+  .prose-message :where(tr:last-child td) {
+    @apply border-b-0;
+  }
+}
+
+/* Unlayered KaTeX layout adjustments so they reliably override `katex.min.css`. */
+.prose-message .katex {
+  font-size: 1.08em;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.prose-message .message-math-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25rem;
+}
+.prose-message .message-math-display > .katex-display {
+  margin: 0;
+}
+.prose-message .message-math-inline-display {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  vertical-align: middle;
+}
+.prose-message .message-math-inline-display > .katex-display {
+  margin: 0.25rem 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

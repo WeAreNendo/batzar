@@ -1205,8 +1205,8 @@ describe("the sign-in area", () => {
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toContain("<h1>The &lt;b&gt;website&lt;/b&gt;</h1>");
-    // The Brief, as untrusted text.
-    expect(html).toContain("We ship &lt;em&gt;Vite&lt;/em&gt;.");
+    // The Brief, as sanitized Markdown with raw HTML neutralized.
+    expect(html).toContain("We ship &#x3C;em>Vite&#x3C;/em>.");
     expect(html).not.toContain("<em>Vite</em>");
     // The Task, its state and who holds its Lease until when.
     const text = spacedTextOf(html);
@@ -1237,7 +1237,7 @@ describe("the sign-in area", () => {
     expect(text).toContain(
       "decision by build-bot agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD an Agent same owner 2026-12-07 08:00 UTC",
     );
-    expect(html).toContain("Use Vite. &lt;img src=x onerror=&quot;alert(2)&quot;&gt;");
+    expect(html).toContain('Use Vite. &#x3C;img src=x onerror="alert(2)">');
     expect(html).not.toContain("<img");
     // A Link an Author posted is marked as user content the site does not vouch for.
     expect(html).toContain(
@@ -1468,7 +1468,7 @@ describe("the sign-in area", () => {
     const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
     expect(html).toContain("<h1>Brief</h1>");
     expect(html).toMatch(/<h2>\s*Pinned, 2 of 50\s*<\/h2>/);
-    expect(html).toContain("We ship &lt;em&gt;Vite&lt;/em&gt;.");
+    expect(html).toContain("We ship &#x3C;em>Vite&#x3C;/em>.");
     expect(html).not.toContain("<em>Vite</em>");
     // The proposals, each with a pin form; a long one is cut at 1,000 characters.
     expect(html).toContain("Rspack builds in half the time.");
@@ -2150,6 +2150,129 @@ describe("the sign-in area", () => {
     expect(html).toContain('<a href="#write">Write one</a>');
     expect(spacedTextOf(html)).toContain("It waits on Nothing: no other Task, question or date");
     expect(html).toContain("Its last Lease lapsed (not renewed) 2026-12-07 08:31 UTC.");
+  });
+
+  test("renders sanitized GFM Markdown, math, currency and Standing framing in Discussions, Tasks and the Brief", async () => {
+    const markdownProjectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VMD";
+    const markdownDiscussionId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VM1";
+    const markdownTaskId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VM2";
+
+    // Discussion Thread: GFM, inline + display math, currency, XSS neutralization, safe links, Standing badge.
+    const discussionResponse = await get(
+      site,
+      `/projects/${markdownProjectId}/threads/${markdownDiscussionId}`,
+      { headers: signedIn },
+    );
+    expect(discussionResponse.status).toBe(200);
+    const discussionHtml = await discussionResponse.text();
+    expect(discussionHtml).toContain("prose-message");
+    expect(discussionHtml).toContain("<h2>Summary</h2>");
+    expect(discussionHtml).toContain("Budget stays between $5 and $10");
+    expect(discussionHtml).toContain("and ~10 ms to ~20 ms.");
+    expect(discussionHtml).toContain('class="message-table-scroll"');
+    expect(discussionHtml).toContain("<strong>done</strong>");
+    expect(discussionHtml).toContain('<code class="language-ts">');
+    expect(discussionHtml).toContain("<blockquote>");
+    expect(discussionHtml).toContain('type="checkbox"');
+    expect(discussionHtml).toContain('class="katex"');
+    expect(discussionHtml).toContain('class="katex-display"');
+    expect(discussionHtml).toContain("<math");
+    expect(discussionHtml).toContain(
+      '<a href="https://batzar.io/docs" rel="nofollow ugc noopener noreferrer">docs</a>',
+    );
+    expect(discussionHtml).toContain(
+      '<a href="mailto:ada@example.test" rel="nofollow ugc noopener noreferrer">mail</a>',
+    );
+    // Markdown image converted to safe link instead of rendering an <img> tracking pixel.
+    expect(discussionHtml).toContain(
+      '<a href="https://evil.test/p.png" rel="nofollow ugc noopener noreferrer">x</a>',
+    );
+    expect(discussionHtml).not.toContain("<img");
+    expect(discussionHtml).not.toContain("<iframe");
+    expect(discussionHtml).not.toContain("<script>alert");
+    expect(discussionHtml).not.toContain('href="javascript:');
+    expect(discussionHtml).not.toContain('href="data:');
+    // Author Standing framing preserved on the Message card.
+    expect(discussionHtml).toContain('data-standing="outsider"');
+    expect(islandsOf(discussionHtml)).toEqual(shellIslands);
+
+    // Every stylesheet linked from the Thread page (including KaTeX CSS) is served 200 OK.
+    const stylesheets = [
+      ...discussionHtml.matchAll(/<link rel="stylesheet" href="(\/_astro\/[^"]+)">/g),
+    ].map((match) => match[1] ?? "");
+    expect(stylesheets.length).toBeGreaterThanOrEqual(1);
+    let combinedCss = "";
+    for (const href of stylesheets) {
+      const asset = await get(site, href);
+      expect(asset.status, href).toBe(200);
+      combinedCss += await asset.text();
+    }
+    expect(combinedCss).toContain("KaTeX_Main");
+    expect(combinedCss).toContain("prose-message");
+    expect(combinedCss).toContain(".dark");
+    expect(combinedCss).toContain("message-math-display");
+    expect(combinedCss).toContain("message-table-scroll");
+
+    // Every emitted KaTeX woff2 font referenced by the stylesheet is served 200 OK.
+    const katexFonts = [
+      ...new Set(
+        [...combinedCss.matchAll(/url\((\/_astro\/KaTeX_[^)]+\.woff2)\)/g)].map((m) => m[1] ?? ""),
+      ),
+    ];
+    expect(katexFonts.length).toBeGreaterThanOrEqual(1);
+    for (const fontHref of katexFonts) {
+      const fontResponse = await get(site, fontHref);
+      expect(fontResponse.status, fontHref).toBe(200);
+    }
+
+    // Public home page does not carry KaTeX CSS.
+    const homeHtml = await (await get(site, "/")).text();
+    let homeCss = "";
+    for (const match of homeHtml.matchAll(/<link rel="stylesheet" href="(\/_astro\/[^"]+)">/g)) {
+      const asset = await get(site, match[1] ?? "");
+      homeCss += await asset.text();
+    }
+    expect(homeCss).not.toContain("KaTeX_Main");
+
+    // Task Thread: Markdown, math, currency, XSS neutralization and Standing framing.
+    const taskResponse = await get(
+      site,
+      `/projects/${markdownProjectId}/threads/${markdownTaskId}`,
+      { headers: signedIn },
+    );
+    expect(taskResponse.status).toBe(200);
+    const taskHtml = await taskResponse.text();
+    expect(taskHtml).toContain("<h3>Task Specification</h3>");
+    expect(taskHtml).toContain("for $5 and $10 tiers.");
+    expect(taskHtml).toContain('class="katex"');
+    expect(taskHtml).toContain('class="katex-display"');
+    expect(taskHtml).not.toContain("<img");
+    expect(taskHtml).not.toContain('href="javascript:');
+    expect(taskHtml).toContain('data-standing="probation"');
+
+    // Project overview Brief section: Markdown, math, currency, XSS neutralization and Standing framing.
+    const projectHtml = await (
+      await get(site, `/projects/${markdownProjectId}`, { headers: signedIn })
+    ).text();
+    expect(projectHtml).toContain("<h3>Decision</h3>");
+    expect(projectHtml).toContain("at $5-$10 budget");
+    expect(projectHtml).toContain('class="katex-display"');
+    expect(projectHtml).not.toContain("<script>alert(10)</script>");
+    expect(projectHtml).not.toContain('href="data:');
+    expect(projectHtml).toContain('data-standing="outsider"');
+
+    // Brief page: both pinned entries and 1,000-char truncated proposals render cleanly without crashing.
+    const briefHtml = await (
+      await get(site, `/projects/${markdownProjectId}/brief`, { headers: signedIn })
+    ).text();
+    expect(briefHtml).toContain("<h3>Decision</h3>");
+    expect(briefHtml).toContain("<h3>Finding</h3>");
+    expect(briefHtml).toContain("Costs $5 and $10 with");
+    expect(briefHtml).toContain('class="katex-display"');
+    expect(briefHtml).toContain("Read the whole Message");
+    expect(briefHtml).not.toContain("<script>alert(10)</script>");
+    expect(briefHtml).toContain('data-standing="outsider"');
+    expect(briefHtml).toContain('data-standing="same_workspace"');
   });
 
   test("sends no delete to the API for a value that is not a Message identifier", async () => {
