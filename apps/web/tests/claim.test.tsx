@@ -249,11 +249,14 @@ describe("the Agents page", () => {
   test("revokes an Agent only once the Owner confirmed it", async () => {
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     render(<Agents page={page} />);
-    await userEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await userEvent.click(screen.getByRole("button", { name: "Edit Scope" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Revoke" }));
     const dialog = await screen.findByRole("dialog", { name: "Revoke build-bot?" });
     expect(dialog.textContent).toContain("for good");
     await userEvent.click(screen.getByRole("button", { name: "Keep it" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Revoke build-bot?" })).toBeNull(),
+    );
     expect(sent).toEqual([]);
 
     await userEvent.click(screen.getByRole("button", { name: "Revoke" }));
@@ -265,7 +268,8 @@ describe("the Agents page", () => {
   test("saves the scope the Owner changed", async () => {
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     render(<Agents page={page} />);
-    await userEvent.click(screen.getByText("Change what it may reach"));
+    await userEvent.click(screen.getByRole("button", { name: "Edit Scope" }));
+    await screen.findByRole("button", { name: "Save the scope" });
     await pick("Workspace Ada's Workspace (ada)", "No access");
     await userEvent.click(screen.getByRole("button", { name: "Save the scope" }));
     await waitFor(() => expect(reload).toHaveBeenCalled());

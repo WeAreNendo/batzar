@@ -40,7 +40,7 @@ export async function readDeletionPlan(
       headers: { cookie: request.headers.get("cookie") ?? "" },
     }),
   );
-  if (response.status === 400) {
+  if (response.status === 400 || response.status === 404) {
     return undefined;
   }
   if (!response.ok) {
@@ -104,17 +104,22 @@ export async function readLinkedProviders(
   return z.object({ providers: z.array(LinkedProvider) }).parse(await response.json()).providers;
 }
 
+/** A provider this deployment offers for sign-in and account linking. */
+export const OfferedProvider = z.object({ id: z.string(), name: z.string() });
+
+export type OfferedProvider = z.infer<typeof OfferedProvider>;
+
 /**
- * The names of the providers this deployment offers to sign in with, from the API's
+ * The providers this deployment offers to sign in with, from the API's
  * `GET /auth/providers`: none when the API could not say.
  */
-export async function readOfferedProviders(api: Api, request: Request): Promise<Array<string>> {
+export async function readOfferedProviders(
+  api: Api,
+  request: Request,
+): Promise<Array<OfferedProvider>> {
   const response = await api.fetch(new Request(new URL("/auth/providers", request.url)));
   if (!response.ok) {
     return [];
   }
-  return z
-    .object({ providers: z.array(z.object({ name: z.string() })) })
-    .parse(await response.json())
-    .providers.map(({ name }) => name);
+  return z.object({ providers: z.array(OfferedProvider) }).parse(await response.json()).providers;
 }

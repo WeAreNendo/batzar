@@ -53,7 +53,7 @@ export function TurnstileLine({ turnstile, waitsFor }: { turnstile: Turnstile; w
   const { check, container } = turnstile;
   const passing = check === "passed" || check === "checking";
   return (
-    <div className="mt-6">
+    <div className="mt-5">
       {passing ? (
         <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
           <span

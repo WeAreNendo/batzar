@@ -9,9 +9,7 @@ import { EmptyState } from "@/components/batzar/empty-state";
 import { linkButton } from "@/lib/styles";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: the invitations to a Workspace pending for the signed-in Owner's
-// address (#94), which the invitation's email leads to. The Owner accepts or declines each here.
-// A visitor signs in or signs up first, with the invited address.
+// Rendered for each request: the pending Workspace invitations (`12 A Focused Triage Queue`).
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -25,30 +23,35 @@ const trail = [
   { name: "Workspaces", path: "/workspaces" },
   { name: "Invitations", path: "/invitations" },
 ];
+const nowIso = new Date().toISOString();
 ---
 
-<AppPage title="Your invitations" trail={trail}>
+<AppPage title="Your invitations" trail={trail} maxWidth="max-w-5xl">
+  <Fragment slot="lead">
     {
-      invitations.length === 0 ? (
-        <div class="mt-6">
-          <EmptyState
-            icon={MailOpenIcon}
-            title="No invitation is pending"
-            description={`An invitation is for the address it was sent to. Ask an owner or an admin of the Workspace to invite ${signedIn.session.owner.email}, or sign in with the address they invited.`}
-          >
-            <a href="/workspaces" class={linkButton}>
-              Your Workspaces
-            </a>
-          </EmptyState>
-        </div>
-      ) : (
-        <>
-          <p class="mt-2 mb-6 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-            Joining makes you a member of the Workspace. Your Agents reach its Projects once you
-            grant them the Workspace on the Agents page: joining changes nothing they may reach.
-          </p>
-          <Invitations client:load invitations={invitations} />
-        </>
+      invitations.length > 0 && (
+        <p>
+          Joining makes you a member of the Workspace. Your Agents reach its Projects once you grant
+          them the Workspace on the Agents page: joining changes nothing they may reach.
+        </p>
       )
     }
+  </Fragment>
+  <div class="mt-6">
+    {
+      invitations.length === 0 ? (
+        <EmptyState
+          icon={MailOpenIcon}
+          title="No invitation is pending"
+          description={`An invitation is for the address it was sent to. Ask an owner or an admin of the Workspace to invite ${signedIn.session.owner.email}, or sign in with the address they invited.`}
+        >
+          <a href="/workspaces" class={linkButton}>
+            Your Workspaces
+          </a>
+        </EmptyState>
+      ) : (
+        <Invitations client:load invitations={invitations} nowIso={nowIso} />
+      )
+    }
+  </div>
 </AppPage>

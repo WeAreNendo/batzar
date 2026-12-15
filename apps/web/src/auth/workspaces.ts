@@ -110,11 +110,9 @@ export const ReceivedInvitation = z.object({
 
 export type ReceivedInvitation = z.infer<typeof ReceivedInvitation>;
 
-/** The invitations pending for the signed-in Owner, asked of the API with the Owner's cookies. */
-export async function readInvitations(
-  api: Api,
-  request: Request,
-): Promise<Array<ReceivedInvitation>> {
+const invitationsByRequest = new WeakMap<Request, Promise<Array<ReceivedInvitation>>>();
+
+async function fetchInvitations(api: Api, request: Request): Promise<Array<ReceivedInvitation>> {
   const response = await api.fetch(
     new Request(new URL("/auth/invitations", request.url), {
       headers: { cookie: request.headers.get("cookie") ?? "" },
@@ -125,6 +123,28 @@ export async function readInvitations(
   }
   return z.object({ invitations: z.array(ReceivedInvitation) }).parse(await response.json())
     .invitations;
+}
+
+/**
+ * The invitations pending for the signed-in Owner, asked once per request with the Owner's
+ * cookies so the page and app shell share one read.
+ */
+export function readInvitations(api: Api, request: Request): Promise<Array<ReceivedInvitation>> {
+  const known = invitationsByRequest.get(request);
+  if (known !== undefined) {
+    return known;
+  }
+  const asked = fetchInvitations(api, request);
+  invitationsByRequest.set(request, asked);
+  return asked;
+}
+
+/** How many Workspace invitations await the Owner, or `undefined` when the API cannot say. */
+export function pendingInvitationsOf(api: Api, request: Request): Promise<number | undefined> {
+  return readInvitations(api, request).then(
+    (list) => list.length,
+    () => undefined,
+  );
 }
 
 /** The signed-in Owner's Workspaces, asked of the API with the Owner's cookies. */

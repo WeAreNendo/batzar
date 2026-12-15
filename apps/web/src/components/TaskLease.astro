@@ -1,9 +1,10 @@
 ---
-import { kindName, shownTime } from "../auth/projects.ts";
+import { kindName } from "../auth/projects.ts";
 import type { Task } from "../auth/projects.ts";
 import { LeaseBadge, StandingBadge } from "@/components/batzar/badges";
+import RelativeTime from "./RelativeTime.astro";
 
-// Who holds a Task, in amber, since when and until when; or that nobody does, and how its last
+// Who holds a Task, in amber, taken when and expiring when; or that nobody does, and how its last
 // Lease lapsed.
 interface Props {
   task: Task;
@@ -26,14 +27,14 @@ const { lease, lapse } = Astro.props.task;
         </>
       )}
       <span>
-        since {shownTime(lease.taken_at)}, until {shownTime(lease.expires_at)} unless renewed.
+        · expires <RelativeTime date={lease.expires_at} />
       </span>
     </span>
   ) : lapse === undefined ? (
-    <span>Nobody holds it.</span>
+    <span>Unassigned</span>
   ) : (
     <span>
-      Its last Lease lapsed ({lapse.reason.replaceAll("_", " ")}) {shownTime(lapse.at)}.
+      Last lease lapsed ({lapse.reason.replaceAll("_", " ")}) <RelativeTime date={lapse.at} />
     </span>
   )
 }

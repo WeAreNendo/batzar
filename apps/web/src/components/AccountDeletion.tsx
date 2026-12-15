@@ -2,24 +2,31 @@ import type { FormEvent } from "react";
 import { useState } from "react";
 import { call } from "../auth/client.ts";
 import { BusyButton } from "@/components/batzar/busy-button";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
 /**
- * The confirmation of an account's deletion (#109): the Owner types the address they sign in
- * with, then the API deletes the account and expires the session, and the browser leaves for the
- * home page. A refusal, such as a sign-in that is not recent enough, is shown as the API words it.
+ * Inline confirmation of an account's deletion (`16` inline card on `/account`, #109): the
+ * Owner types the address they sign in with, then the API deletes the account and expires the
+ * session, leaving for the home page.
  */
 export function AccountDeletion({ email, allowed }: { email: string; allowed: boolean }) {
+  const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
+  const matches = typed.trim() === email;
+
   function confirm(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    const typed = String(new FormData(event.currentTarget).get("email") ?? "").trim();
+    if (!allowed || busy) {
+      return;
+    }
+    const submitted = String(new FormData(event.currentTarget).get("email") ?? "").trim();
     setBusy(true);
     setError(undefined);
-    void call("/auth/account/delete", { email: typed }).then((answer) => {
+    void call("/auth/account/delete", { email: submitted }).then((answer) => {
       if (answer.ok) {
         window.location.assign("/");
         return;
@@ -41,19 +48,39 @@ export function AccountDeletion({ email, allowed }: { email: string; allowed: bo
             name="email"
             type="email"
             autoComplete="off"
+            value={typed}
+            onChange={(event) => {
+              setTyped(event.target.value);
+              setError(undefined);
+            }}
             required
-            disabled={!allowed}
+            disabled={!allowed || busy}
           />
+          {typed.length > 0 && (
+            <FieldDescription className={matches ? "text-success" : undefined}>
+              {matches ? "Matches your account email." : `Type ${email} exactly to confirm.`}
+            </FieldDescription>
+          )}
         </Field>
         {error === undefined ? null : <FieldError>{error}</FieldError>}
-        <BusyButton
-          type="submit"
-          variant="destructive"
-          busy={busy || !allowed}
-          className="justify-self-start"
-        >
-          Delete my account for good
-        </BusyButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <BusyButton type="submit" variant="destructive" busy={busy} disabled={!allowed}>
+            Delete my account for good
+          </BusyButton>
+          {typed.length > 0 && !busy && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setTyped("");
+                setError(undefined);
+              }}
+            >
+              Cancel
+            </Button>
+          )}
+        </div>
       </form>
     </div>
   );

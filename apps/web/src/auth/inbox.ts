@@ -59,6 +59,20 @@ const kinds = new Map<string, KindShown>([
   ["lease_expiring", { name: "Lease lapsing", asks: "A Lease about to lapse." }],
   ["lease_lapsed", { name: "Lease lapsed", asks: "A Lease that lapsed: its Task is open again." }],
   [
+    "task_ready",
+    {
+      name: "Task ready",
+      asks: "A Task you created or wait on is ready to be taken.",
+    },
+  ],
+  [
+    "task_reviewed",
+    {
+      name: "Task reviewed",
+      asks: "A review verdict was recorded on a Task.",
+    },
+  ],
+  [
     "task_landed",
     {
       name: "Landed",

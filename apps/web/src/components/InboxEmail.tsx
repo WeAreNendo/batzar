@@ -59,6 +59,7 @@ export function InboxEmail({ settings }: { settings: InboxEmailSettings }) {
   return (
     <div data-island="inbox-email">
       <SettingsSection
+        id="inbox-email"
         title="Inbox email"
         description={
           <p>

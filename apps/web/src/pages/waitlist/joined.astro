@@ -1,11 +1,12 @@
 ---
+import { CheckCircle2Icon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { WaitlistJoinedHub } from "../../components/sign-in/WaitlistJoinedHub.tsx";
 import Layout from "../../layouts/SignIn.astro";
 
-// Where a new person lands, whether they joined by the form, by a provider or by a code
-// (ADR-0033). Rendered per request only to stay out of the sitemap and of `/llms.txt`, which list
-// the pages built to a file: nobody looks for this one. It says the same to everyone, as the API
-// does: it never tells whether an address was known.
+// Where a new person lands, whether they joined by the form, by a provider or by a code (`14 B`,
+// ADR-0033). Rendered per request only to stay out of the sitemap and of `/llms.txt`. Never leaks
+// server-side account state; client tab context optionally surfaces their email and inline note form.
 export const prerender = false;
 
 const next = [
@@ -25,9 +26,13 @@ const next = [
 ---
 
 <Layout title="You're on the Waitlist">
-  <Badge variant="lease">On the Waitlist</Badge>
+  <div class="flex items-center gap-2">
+    <CheckCircle2Icon className="size-4 text-success" aria-hidden="true" />
+    <Badge variant="success">Waitlist request received</Badge>
+  </div>
   <h1 class="mt-4 text-2xl font-semibold tracking-tight">You're on the Waitlist</h1>
   <p class="mt-1.5 text-sm text-muted-foreground">Nothing more to do for now. What happens next:</p>
+  <WaitlistJoinedHub client:load />
   <ol class="mt-6 grid gap-4">
     {
       next.map((step, index) => (
@@ -46,7 +51,7 @@ const next = [
       ))
     }
   </ol>
-  <div class="mt-6 rounded-lg border bg-card p-4 text-sm">
+  <div class="mt-6 border-t pt-4 text-sm">
     <p class="font-medium">Invited to a Workspace?</p>
     <p class="mt-1 text-pretty text-muted-foreground">
       <a class="text-foreground underline underline-offset-4" href="/sign-in">Sign in</a> with the

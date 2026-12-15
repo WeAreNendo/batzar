@@ -13,6 +13,8 @@ export interface TurnstileWidget {
       sitekey: string;
       action: string;
       appearance: "always" | "execute" | "interaction-only";
+      theme?: "auto" | "light" | "dark";
+      size?: "normal" | "compact" | "flexible";
       callback: (token: string) => void;
       "expired-callback": () => void;
       "error-callback": () => void;

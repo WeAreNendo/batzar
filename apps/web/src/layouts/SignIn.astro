@@ -26,20 +26,20 @@ const canonical = new URL(servedPath(Astro.url.pathname), Astro.site ?? Astro.ur
   <body
     class="grid place-items-center bg-[radial-gradient(45%_40%_at_50%_0%,color-mix(in_oklch,var(--lease)_12%,transparent),transparent)] px-4 py-10 sm:py-16"
   >
-    <div class="w-full max-w-sm">
-      <div
-        class="rounded-2xl border bg-card/60 p-6 shadow-[0_30px_80px_-30px_rgb(0_0_0/0.7)] backdrop-blur sm:p-8"
-      >
-        <Wordmark />
+    <div class="w-full max-w-md">
+      <div class="rounded-xl border bg-card p-6 text-card-foreground sm:p-8">
+        <header>
+          <Wordmark />
+        </header>
         <main class="mt-8">
           <slot />
         </main>
       </div>
-      <div
-        class="mt-6 text-center text-sm text-pretty text-muted-foreground [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4"
+      <footer
+        class="mt-6 text-center text-sm text-pretty text-muted-foreground [&_a]:rounded-sm [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4 [&_a]:outline-none [&_a]:focus-visible:ring-3 [&_a]:focus-visible:ring-ring/50"
       >
         <slot name="after" />
-      </div>
+      </footer>
     </div>
   </body>
 </html>

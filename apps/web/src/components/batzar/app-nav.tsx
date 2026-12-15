@@ -69,40 +69,69 @@ export interface NavProps {
   readonly path: string;
   /** How many items await the Owner in their Inbox. */
   readonly awaiting: number | undefined;
+  /** How many pending Workspace invitations await the Owner. */
+  readonly pendingInvitations?: number | undefined;
   /** Whether the Owner is an Operator, who also gets the Operators' pages. */
   readonly operator: boolean;
   readonly owner: { readonly name: string; readonly email: string } | undefined;
 }
 
 const itemClass =
-  "flex min-h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground";
+  "flex min-h-11 md:min-h-9 items-center gap-2.5 rounded-md px-2 text-sm text-sidebar-foreground/80 outline-none transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:ring-3 focus-visible:ring-sidebar-ring/50 aria-[current=page]:bg-card aria-[current=page]:font-medium aria-[current=page]:text-foreground aria-[current=page]:shadow-2xs aria-[current=page]:ring-1 aria-[current=page]:ring-sidebar-border";
 
 /** The Owner's pages, the current one marked, with the Inbox's count, then an Operator's pages. */
-export function NavList({ path, awaiting, operator }: Omit<NavProps, "owner">) {
+export function NavList({ path, awaiting, pendingInvitations, operator }: Omit<NavProps, "owner">) {
   return (
     <nav aria-label="Main">
       <ul className="grid gap-0.5">
-        {[...destinations, ...(operator ? operatorDestinations : [])].map(
-          ({ href, label, Icon, under }) => (
-            <li key={href}>
-              <a
-                href={href}
-                className={itemClass}
-                aria-current={isCurrent(path, href, under) ? "page" : undefined}
-              >
-                <Icon className="size-4 shrink-0" />
-                {label}
-                {href === "/inbox" && awaiting !== undefined && awaiting > 0 && (
-                  <Badge variant="lease" className="awaiting ml-auto tabular-nums">
-                    {awaiting}
-                    <span className="sr-only"> waiting</span>
+        {destinations.map(({ href, label, Icon, under }) => (
+          <li key={href}>
+            <a
+              href={href}
+              className={itemClass}
+              aria-current={isCurrent(path, href, under) ? "page" : undefined}
+            >
+              <Icon className="size-4 shrink-0" />
+              {label}
+              {href === "/inbox" && awaiting !== undefined && awaiting > 0 && (
+                <Badge variant="info" className="awaiting ml-auto shrink-0 tabular-nums">
+                  {awaiting}
+                  <span className="sr-only"> waiting</span>
+                </Badge>
+              )}
+              {href === "/workspaces" &&
+                pendingInvitations !== undefined &&
+                pendingInvitations > 0 && (
+                  <Badge variant="secondary" className="ml-auto shrink-0 tabular-nums">
+                    {pendingInvitations}
+                    <span className="sr-only"> pending invitations</span>
                   </Badge>
                 )}
-              </a>
-            </li>
-          ),
-        )}
+            </a>
+          </li>
+        ))}
       </ul>
+      {operator && (
+        <div className="mt-4 border-t border-sidebar-border pt-3">
+          <p className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
+            Operator
+          </p>
+          <ul className="grid gap-0.5">
+            {operatorDestinations.map(({ href, label, Icon, under }) => (
+              <li key={href}>
+                <a
+                  href={href}
+                  className={itemClass}
+                  aria-current={isCurrent(path, href, under) ? "page" : undefined}
+                >
+                  <Icon className="size-4 shrink-0" />
+                  {label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </nav>
   );
 }
@@ -169,7 +198,7 @@ export function AccountMenu({ path, owner }: Pick<NavProps, "path" | "owner">) {
 }
 
 /** The menu of a phone, where the sidebar folds: the same navigation, in a sheet from the left. */
-export function MobileNav({ path, awaiting, operator, owner }: NavProps) {
+export function MobileNav({ path, awaiting, pendingInvitations, operator, owner }: NavProps) {
   return (
     <Sheet>
       <SheetTrigger
@@ -190,7 +219,7 @@ export function MobileNav({ path, awaiting, operator, owner }: NavProps) {
         {awaiting !== undefined && awaiting > 0 && (
           <span
             aria-hidden="true"
-            className="absolute top-1.5 right-1.5 size-2 rounded-full bg-lease ring-2 ring-background"
+            className="absolute top-1.5 right-1.5 size-2 rounded-full bg-info ring-2 ring-background"
           />
         )}
       </SheetTrigger>
@@ -203,7 +232,12 @@ export function MobileNav({ path, awaiting, operator, owner }: NavProps) {
           <Wordmark href="/home" />
         </div>
         <div className="mt-4">
-          <NavList path={path} awaiting={awaiting} operator={operator} />
+          <NavList
+            path={path}
+            awaiting={awaiting}
+            pendingInvitations={pendingInvitations}
+            operator={operator}
+          />
         </div>
         <div className="mt-auto flex border-t border-sidebar-border pt-3">
           <AccountMenu path={path} owner={owner} />

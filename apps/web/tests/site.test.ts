@@ -177,8 +177,7 @@ function entriesOf(html: string): Array<string> {
 }
 
 /** A Task's Lease as a page says it: its holder, the time left, their Standing and its dates. */
-const heldByBuildBot =
-  /Held by build-bot \d+ min an Agent same owner since 2026-12-07 08:01 UTC, until 2026-12-07 08:31 UTC unless renewed\./;
+const heldByBuildBot = /Held by build-bot \d+ min an Agent same owner · expires .+?/;
 
 /** A write the website sent the API: its method and path, and its JSON body if any. */
 interface Echoed {
@@ -199,8 +198,11 @@ function echoed(html: string): Echoed {
 /** The use cases, in the order of the home page, each with its page at `/use-cases/<slug>`. */
 const useCaseSlugs = ["research", "one-repository", "fleet", "team", "open-source"];
 
-/** The islands of the app shell: the sidebar's account and theme menus, then a phone's menu and theme menu. */
-const shellIslands = ["AccountMenu", "ThemeToggle", "MobileNav", "ThemeToggle"];
+/**
+ * The islands of the app shell: the sidebar's quick jump, account and theme menus, then a phone's
+ * menu and theme menu.
+ */
+const shellIslands = ["CommandJump", "AccountMenu", "ThemeToggle", "MobileNav", "ThemeToggle"];
 
 /** The state of each step of the guided start, in order. */
 function stepStates(html: string): Array<string | undefined> {
@@ -733,22 +735,26 @@ describe("the sign-in area", () => {
       "batzar.session_token=extended; Path=/; HttpOnly",
     ]);
     const html = await response.text();
-    expect(html).toContain("Hello, Ada");
+    expect(html).toContain("Your account");
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Account"/);
     expect(html).toContain("w-abcd2345");
     expect(html).toContain('value="Work laptop"');
     expect(html).toContain('aria-label="Remove Work laptop"');
-    expect(spacedTextOf(html)).toContain("Last used 2026-12-05.");
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-05T18:30:00\.000Z"/);
+    expect(html).toContain('title="Dec 5, 2026, 18:30 UTC"');
     expect(html).toContain("Add a passkey on this device");
     expect(html).toContain("Sign out");
   });
 
-  test("lists the providers linked to the account, each with a button to unlink it", async () => {
+  test("lists offered providers alongside linked ones, each with unlink or link controls", async () => {
     const html = await (await get(site, "/account", { headers: signedIn })).text();
     const items = [...html.matchAll(/<li data-provider="(\w+)".*?<\/li>/gs)];
     expect(items.map(([, id]) => id)).toEqual(["github"]);
-    expect(spacedTextOf(items[0]?.[0] ?? "")).toBe("GitHub Linked 2026-12-10. Unlink");
+    expect(items[0]?.[0]).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-10T09:00:00\.000Z"/);
+    expect(spacedTextOf(items[0]?.[0] ?? "")).toMatch(/^GitHub Linked .+ Unlink$/);
     expect(items[0]?.[0]).toContain('aria-label="Unlink GitHub"');
+    expect(html).toContain('data-offered-provider="google"');
+    expect(html).toContain("Link Google");
     // The stand-in's sign-in is not recent, which unlinking needs.
     expect(spacedTextOf(html)).toContain(
       "Unlinking a provider needs a sign-in from the last 10 minutes",
@@ -774,31 +780,34 @@ describe("the sign-in area", () => {
     expect(html).toContain("4 hours after the first item that waits");
   });
 
-  test("names what deleting the account does before the Owner confirms it", async () => {
-    const response = await get(site, "/account/delete", {
+  test("names what deleting the account does inline on the account page before confirming", async () => {
+    const response = await get(site, "/account", {
       headers: { cookie: "batzar.session_token=signed-in" },
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
+    expect(html).toContain('id="delete-account"');
     expect(html).toContain("cannot be undone");
     expect(html).toContain("2 Agents are");
     expect(html).toContain("your personal Workspace (w-abcd2345), with 3 Projects");
     expect(html).toContain("You leave Platform team (platform)");
     expect(html).toContain("deleted person or Agent");
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="AccountDeletion"/);
-    expect(
-      await (
-        await get(site, "/account", { headers: { cookie: "batzar.session_token=signed-in" } })
-      ).text(),
-    ).toContain('href="/account/delete"');
+    expect(html).toContain("Delete my account for good");
   });
 
-  test("sends a visitor without a session from the deletion page to sign-in", async () => {
-    const response = await get(site, "/account/delete");
-    expect(response.status).toBe(303);
-    expect(response.headers.get("Location")).toBe("/sign-in?next=%2Faccount%2Fdelete");
+  test("redirects /account/delete to sign-in when signed out and to /account#delete-account when signed in", async () => {
+    const signedOut = await get(site, "/account/delete");
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("Location")).toBe("/sign-in?next=%2Faccount%2Fdelete");
+
+    const signedInRedirect = await get(site, "/account/delete", {
+      headers: { cookie: "batzar.session_token=signed-in" },
+    });
+    expect(signedInRedirect.status).toBe(303);
+    expect(signedInRedirect.headers.get("Location")).toBe("/account#delete-account");
   });
 
   test("sends a visitor without a session from the claim page to sign-in, and back after it", async () => {
@@ -887,7 +896,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fhome");
   });
 
-  test("shows a new Owner the guided start, each step with what to do and commands to copy", async () => {
+  test("shows a new Owner the guided start, each milestone with what to do and commands to copy", async () => {
     const response = await get(site, "/home", {
       headers: { cookie: "batzar.session_token=new-owner" },
     });
@@ -895,9 +904,9 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const html = await response.text();
     expect(html).toContain("Welcome, Grace");
-    expect(html).toContain("0 of 3 done");
-    expect(stepStates(html)).toEqual(["current", "later", "later"]);
-    for (const title of ["Connect an Agent", "Claim it", "Create or join a Project"]) {
+    expect(html).toContain("0 of 2 done");
+    expect(stepStates(html)).toEqual(["current", "later"]);
+    for (const title of ["Connect &amp; claim an Agent", "Create or join a Project"]) {
       expect(html).toContain(title);
     }
     const origin = (await site.url).origin;
@@ -906,20 +915,21 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/claude mcp add --transport http batzar http:\/\/[^ ]+\/mcp/);
     expect(html).toContain(`Follow ${origin}/setup to set up Batzar for this repository.`);
     expect(html).toContain("batzar auth register &amp;&amp; batzar auth claim");
-    expect(html).toContain("batzar project create");
-    expect(islandsOf(html).filter((island) => island === "CopyCommand").length).toBe(6);
+    expect(islandsOf(html)).toContain("ConnectAgentTabs");
+    expect(islandsOf(html).filter((island) => island === "CopyCommand").length).toBe(1);
     expect(html).not.toContain("Open the Inbox");
   });
 
-  test("ticks the first two steps once the Owner claimed an Agent, and leaves the Project", async () => {
+  test("ticks the first milestone once the Owner claimed an Agent, and leaves the Project", async () => {
     const html = await (
       await get(site, "/home", { headers: { cookie: "batzar.session_token=claimed-owner" } })
     ).text();
-    expect(html).toContain("2 of 3 done");
-    expect(stepStates(html)).toEqual(["done", "done", "current"]);
-    // A step done says what Batzar saw, in place of what to do.
+    expect(html).toContain("1 of 2 done");
+    expect(stepStates(html)).toEqual(["done", "current"]);
+    // A milestone done says what Batzar saw, in place of what to do.
     expect(html).toContain("You have an Agent of your own.");
     expect(html).not.toContain("install.sh");
+    expect(html).toContain("batzar project create");
     expect(islandsOf(html).filter((island) => island === "CopyCommand").length).toBe(1);
     expect(html).toMatch(/<li class="step[^"]*"[^>]*data-state="current"[^>]*aria-current="step"/);
   });
@@ -946,13 +956,14 @@ describe("the sign-in area", () => {
       projects.indexOf("Docs"),
     );
     expect(projects).toContain("1 Lease");
-    expect(projects).toContain("Active 2026-12-07 08:01 UTC");
+    expect(projects).toMatch(/Active <time\b[^>]*\bdatetime="2026-12-07T08:01:00\.000Z"/);
     expect(projects).toContain("No activity yet");
     expect(html).toMatch(/<a href="\/projects"[^>]*>All Projects/);
     // The Agents not revoked, with their last activity, active Project and Leases.
     const agents = html.slice(html.indexOf('<ul class="agents'));
     expect(agents).toContain("build-bot");
-    expect(agents).toContain("Last active 2026-12-06 18:30 UTC");
+    expect(agents).toMatch(/Last active <time\b[^>]*\bdatetime="2026-12-06T18:30:00\.000Z"/);
+    expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
     expect(agents).toContain("At work in");
     expect(agents).toContain("holding 1 Lease");
     expect(agents).not.toContain("old-bot");
@@ -980,8 +991,8 @@ describe("the sign-in area", () => {
     expect(eleventhPos).toBeGreaterThan(tenthPos);
     expect(olderPos).toBeGreaterThan(eleventhPos);
     expect(projects).toContain("2 Leases");
-    expect(projects).toContain("Active 2026-12-08 12:00 UTC");
-    expect(projects).toContain("Active 2026-12-08 11:00 UTC");
+    expect(projects).toMatch(/Active <time\b[^>]*\bdatetime="2026-12-08T12:00:00\.000Z"/);
+    expect(projects).toMatch(/Active <time\b[^>]*\bdatetime="2026-12-08T11:00:00\.000Z"/);
 
     const agents = html.slice(html.indexOf('<ul class="agents'));
     expect(agents).toContain("Tenth busy");
@@ -1039,7 +1050,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fagents");
   });
 
-  test("shows a signed-in Owner their Agents: scope, last activity, identity expiry, revocation", async () => {
+  test("shows a signed-in Owner their Agents: active directory, scope summary, last activity, identity expiry", async () => {
     const response = await get(site, "/agents", {
       headers: { cookie: "batzar.session_token=signed-in" },
     });
@@ -1048,17 +1059,15 @@ describe("the sign-in area", () => {
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Agents"[^>]*\bclient="load"/);
+    expect(spacedTextOf(html)).toContain("Active (1)");
+    expect(spacedTextOf(html)).toContain("Revoked (1)");
+    expect(spacedTextOf(html)).toContain("All (2)");
     expect(html).toContain("build-bot");
     expect(html).toContain("It may read 1 Workspace of its Owner, as its Owner can.");
-    expect(html).toContain("2026-12-06 18:30 UTC");
-    expect(html).toContain("2027-12-01 09:00 UTC");
-    expect(html).toContain("Change what it may reach");
-    expect(html).toMatch(/<input\b[^>]*\bname="workspace:ws_stub"[^>]*\bvalue="read"/);
-    expect(html).toContain("Revoke");
-    // The revoked Agent is shown as revoked, with nothing left to change.
-    expect(html).toContain("old-bot");
-    expect(html).toContain("2026-12-02 10:00 UTC");
-    expect(html.match(/>Revoke</g)?.length).toBe(1);
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-06T18:30:00\.000Z"/);
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2027-12-01T09:00:00\.000Z"/);
+    expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+    expect(html).toContain("Edit Scope");
   });
 
   test("sends a visitor without a session from the Workspaces page to sign-in", async () => {
@@ -1067,7 +1076,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fworkspaces");
   });
 
-  test("shows a signed-in Owner their Workspaces: Members, roles, Projects, and the forms to create and rename", async () => {
+  test("shows a signed-in Owner their Workspaces directory, and deep-linked detail with Members, Projects, and quotas", async () => {
     const response = await get(site, "/workspaces", { headers: signedIn });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -1075,55 +1084,69 @@ describe("the sign-in area", () => {
     const html = await response.text();
     expect(html).toContain("You created 1 of the 5 Workspaces an Owner may create");
     const { ws_stub: personal = "", ws_team: team = "", ws_theirs: theirs = "" } = cardsOf(html);
-    expect(spacedTextOf(team)).toContain("Platform team platform-team You are its owner.");
-    expect(spacedTextOf(team)).toContain("Bob member");
-    expect(spacedTextOf(theirs)).toContain("An Owner with no name owner");
-    expect(linksOf(personal)).toContainEqual([
+    expect(spacedTextOf(personal)).toContain("Ada&#x27;s Workspace w-abcd2345 Owner Personal");
+    expect(spacedTextOf(team)).toContain("Platform team platform-team Owner");
+    expect(spacedTextOf(team)).toContain("Pending invites 1");
+    expect(spacedTextOf(theirs)).toContain("Their team their-team Member");
+    expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Workspaces"[^>]*\bclient="load"/);
+    expect(html).toContain("Create a Workspace");
+
+    const personalDetail = await (
+      await get(site, "/workspaces?workspace=ws_stub", { headers: signedIn })
+    ).text();
+    expect(linksOf(personalDetail)).toContainEqual([
       "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
       "Website",
     ]);
-    expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Workspaces"[^>]*\bclient="load"/);
-    expect(html).toContain("Create a Workspace");
-    // Each Workspace the Owner is an owner or an admin of can be renamed, and not the one where
-    // they are a member.
-    expect(team).toContain('aria-label="Rename Platform team or change its slug"');
-    expect(html.match(/aria-label="Rename [^"]* or change its slug"/g)?.length).toBe(2);
-    // The brakes of each Workspace, and the form to tune them where the Owner may.
-    expect(spacedTextOf(team)).toContain(
-      "300 Set for the Workspace, from 10 to 1200 writes an hour",
-    );
-    expect(spacedTextOf(personal)).toContain(
-      "120 The platform default, from 10 to 1200 writes an hour",
-    );
-    expect(html.match(/aria-label="Tune the brakes of [^"]* Projects"/g)?.length).toBe(2);
+    expect(personalDetail).toContain("Save identity");
+    expect(personalDetail).toContain("Save quotas");
+    expect(personalDetail).not.toContain('aria-label="Leave ');
+    expect(personalDetail).not.toMatch(/<h3[^>]*>Invitations<\/h3>/);
+
+    const teamDetail = await (
+      await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })
+    ).text();
+    expect(spacedTextOf(teamDetail)).toContain("Bob Member");
+    expect(teamDetail).toContain("Save identity");
+    expect(teamDetail).toContain('value="300"');
+    expect(teamDetail).toContain("Save quotas");
+
+    const theirsDetail = await (
+      await get(site, "/workspaces?workspace=ws_theirs", { headers: signedIn })
+    ).text();
+    expect(spacedTextOf(theirsDetail)).toContain("An Owner with no name Owner");
+    expect(spacedTextOf(theirsDetail)).toContain("120 Platform default, 10–1200 writes an hour");
+    expect(theirsDetail).not.toContain("Save identity");
+    expect(theirsDetail).not.toContain("Save quotas");
   });
 
   test("lets an owner remove another Member of a team Workspace, and any Member leave one", async () => {
-    const html = await (await get(site, "/workspaces", { headers: signedIn })).text();
-    const { ws_stub: personal = "", ws_team: team = "", ws_theirs: theirs = "" } = cardsOf(html);
-    // Ada, an owner of the team Workspace, may remove Bob, its member, and nobody elsewhere.
-    expect(team).toContain('aria-label="Remove Bob from Platform team"');
-    expect(html.match(/aria-label="Remove /g)?.length).toBe(1);
-    // She may leave either team Workspace, the one where she is a member included, never her
-    // personal Workspace.
-    expect(team).toContain('aria-label="Leave Platform team"');
-    expect(theirs).toContain('aria-label="Leave Their team"');
-    expect(personal).not.toContain("Leave");
-    // Where she is a member, she may only leave.
-    expect(theirs.match(/<button/g)?.length).toBe(1);
+    const teamDetail = await (
+      await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })
+    ).text();
+    expect(teamDetail).toContain('aria-label="Remove Bob from Platform team"');
+    expect(teamDetail).toContain('aria-label="Leave Platform team"');
+
+    const theirsDetail = await (
+      await get(site, "/workspaces?workspace=ws_theirs", { headers: signedIn })
+    ).text();
+    expect(theirsDetail).not.toContain('aria-label="Remove ');
+    expect(theirsDetail).toContain('aria-label="Leave Their team"');
   });
 
   test("shows the owners and admins of a team Workspace its invitations, with an address only while pending", async () => {
-    const html = await (await get(site, "/workspaces", { headers: signedIn })).text();
+    const html = await (
+      await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })
+    ).text();
     const shown = spacedTextOf(html);
-    expect(shown).toContain(
-      "grace@example.com pending Sent by Ada on 2026-12-05 09:00 UTC, valid until 2026-12-12 09:00 UTC",
-    );
-    expect(shown).toContain("Accepted by Bob On 2026-12-03 09:00 UTC");
-    expect(shown).toContain("An invitation declined On 2026-12-04 09:00 UTC");
-    // No list of invitations for the personal Workspace, nor where the Owner is a member.
+    expect(shown).toContain("grace@example.com pending Sent by Ada");
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-05T09:00:00\.000Z"/);
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-12T09:00:00\.000Z"/);
+    expect(shown).toContain("Accepted by Bob");
+    expect(shown).toContain("An invitation declined");
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-03T09:00:00\.000Z"/);
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-04T09:00:00\.000Z"/);
     expect(html.match(/<h3[^>]*>Invitations<\/h3>/g)?.length).toBe(1);
-    // The form to invite, and to withdraw the pending invitation, for the team Workspace only.
     expect(html.match(/aria-label="Invite an Owner to [^"]*"/g)).toEqual([
       'aria-label="Invite an Owner to Platform team"',
     ]);
@@ -1145,10 +1168,10 @@ describe("the sign-in area", () => {
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toMatch(/<h2[^>]*>Data team<\/h2>/);
-    expect(html).toContain("from Eve");
-    expect(html).toContain("valid until 2026-12-13 09:00 UTC");
+    expect(html).toContain("Invited by Eve");
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-13T09:00:00\.000Z"/);
     expect(html).toMatch(/<h2[^>]*>US team<\/h2>/);
-    expect(html).toContain("from an Owner");
+    expect(html).toContain("Invited by an Owner");
     expect(html).toContain("joining changes nothing they may reach");
     expect(html).toMatch(
       /<astro-island\b[^>]*\bcomponent-export="Invitations"[^>]*\bclient="load"/,
@@ -1212,16 +1235,16 @@ describe("the sign-in area", () => {
     const text = spacedTextOf(html);
     expect(text).toContain("Move to Astro In progress Waits on 1 Task");
     expect(text).toMatch(heldByBuildBot);
-    // The active Session.
-    expect(text).toContain("build-bot agt_stub an Agent same workspace holding 1 Lease");
-    // The Maintainers, a person and an Agent, with their Standing (#102).
-    expect(text).toContain(
-      "Maintainers: you a person same owner agt_stub an Agent same owner Change them",
-    );
-    // The Discussion, its title escaped, its Author's kind and Standing.
+    // The active Session (handle inline, raw ULID tucked into title tooltip).
+    expect(text).toContain("build-bot same workspace holding 1 Lease");
+    expect(html).toContain('title="Agent · agt_stub"');
+    // The Maintainers strip, human-first without raw IDs or redundant same_owner clutter.
+    expect(text).toContain("Maintainers: you Agent · agt_stub Change them");
+    // The Discussion, its title escaped, compact Author fallback, tooltip on raw ID.
     expect(html).toContain("Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?");
     expect(html).not.toContain("<script>alert(1)</script>");
-    expect(text).toContain("agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD an Agent same owner 2 Messages");
+    expect(text).toContain("Agent · …0VCD 2 Messages");
+    expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
     // The page needs no script of its own: its islands are the app shell's.
     expect(islandsOf(html)).toEqual(shellIslands);
   });
@@ -1234,9 +1257,10 @@ describe("the sign-in area", () => {
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     const text = spacedTextOf(html);
-    expect(text).toContain(
-      "decision by build-bot agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD an Agent same owner 2026-12-07 08:00 UTC",
-    );
+    expect(text).toContain("build-bot decision");
+    expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:00:00\.000Z"/);
+    expect(text).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
+    expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
     expect(html).toContain('Use Vite. &#x3C;img src=x onerror="alert(2)">');
     expect(html).not.toContain("<img");
     // A Link an Author posted is marked as user content the site does not vouch for.
@@ -1250,8 +1274,10 @@ describe("the sign-in area", () => {
     expect(html).toContain("javascript:alert(3)");
     expect(html).not.toMatch(/href="javascript:/);
     // A Message an Owner wrote, then deleted.
-    expect(text).toContain("a person outsider");
-    expect(html).toContain("Its content was deleted 2026-12-07 08:13 UTC.");
+    expect(text).toContain("Owner · …0VCG");
+    expect(text).toContain("outsider");
+    expect(spacedTextOf(html)).toMatch(/Message deleted .+/);
+    expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:13:00\.000Z"/);
     // The page needs no script of its own: its islands are the app shell's.
     expect(islandsOf(html)).toEqual(shellIslands);
   });
@@ -1384,7 +1410,7 @@ describe("the sign-in area", () => {
     const project = await (
       await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
     ).text();
-    expect(project).toContain("<code>agt_stub</code>");
+    expect(project).toContain('title="Agent · agt_stub"');
     expect(project).toContain(`<a href="${settings}">Change them</a>`);
     const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
     expect(html).toContain("<h2>Maintainers</h2>");
@@ -1474,7 +1500,7 @@ describe("the sign-in area", () => {
     expect(html).toContain("Rspack builds in half the time.");
     expect(html).toContain('<input type="hidden" name="intent" value="pin">');
     expect(html).toContain('name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB"');
-    expect(html).toContain("Read the whole Message");
+    expect(html).toContain("Read full message");
     expect(html).not.toContain("Long. ".repeat(170));
     expect(html).toContain(`${briefPage}?page_token=bmV4dA`);
     // The entry's correction comes first among what replaces it.
@@ -1484,7 +1510,7 @@ describe("the sign-in area", () => {
     expect(html).toContain('<input type="hidden" name="intent" value="unpin">');
     // Each proposal may be dismissed, without pinning it.
     expect(html).toMatch(
-      /value="dismiss">[\s\S]*?name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB"[\s\S]*?Dismiss it/,
+      /value="dismiss">[\s\S]*?name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB"[\s\S]*?Dismiss/,
     );
     // A correction not among the proposals shown is offered all the same.
     expect(html).toContain(
@@ -1619,8 +1645,10 @@ describe("the sign-in area", () => {
 
   test("shows replies, answered questions and Links to a Thread, and offers a reply to each Message", async () => {
     const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
-    expect(html).toMatch(/In reply to <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ">/);
-    expect(html).toMatch(/Answered by <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK">/);
+    // Nested replies omit the redundant text "In reply to", while keeping Elbow indentation.
+    expect(html).not.toContain("In reply to");
+    expect(html).toContain('id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"');
+    expect(html).toMatch(/<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"[^>]*>\s*Answered\s*<\/a>/);
     // A Link of type thread leads to the Thread on this site, never elsewhere, its title escaped.
     expect(html).toContain(
       `thread: <a href="/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC">The &lt;i&gt;Task&lt;/i&gt;</a>`,
@@ -1699,9 +1727,9 @@ describe("the sign-in area", () => {
 
   test("lets the Owner correct and delete their own Messages only", async () => {
     const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
-    expect(html.match(/Correct it/g)).toHaveLength(1);
-    expect(html).toContain(`<a href="?supersede=${ownMessage}#write">Correct it</a>`);
-    expect(html.match(/Delete its content/g)).toHaveLength(1);
+    expect(html.match(/>Edit<\/a>/g)).toHaveLength(1);
+    expect(html).toContain(`<a href="?supersede=${ownMessage}#write">Edit</a>`);
+    expect(html.match(/>\s*Delete\s*<\/button>/g)).toHaveLength(1);
     expect(html).toContain(`<input type="hidden" name="message_id" value="${ownMessage}">`);
 
     const correcting = await (
@@ -1756,7 +1784,7 @@ describe("the sign-in area", () => {
     expect(response.status).toBe(429);
     const html = await response.text();
     expect(html).toContain("You and your Agents have made 600 writes.");
-    expect(html).toMatch(/Try again after \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC\./);
+    expect(html).toMatch(/Try again .*<time\b[^>]*\bdatetime="[^"]+"/);
     expect(html).toContain("Once more, over quota.");
   });
 
@@ -1847,7 +1875,7 @@ describe("the sign-in area", () => {
       })
     ).text();
     expect(html).toContain('<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VAP">Approved</a>');
-    expect(html).toContain("whoever holds its Lease lands the work");
+    expect(html).toContain("close with a result once landed");
   });
 
   test("shows a Task: its state, its Lease, its Dependencies and its holder's call for help, which the Owner answers", async () => {
@@ -1855,9 +1883,7 @@ describe("the sign-in area", () => {
     expect(html).toContain("<h2>This Task</h2>");
     expect(spacedTextOf(html)).toMatch(heldByBuildBot);
     expect(html).toContain("Write the &lt;b&gt;docs&lt;/b&gt;");
-    expect(html).toContain('<a href="?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD#write">Answer it</a>');
-    // No Lease and no result for an Owner: the page says so instead of offering them.
-    expect(html).toContain("You take no Lease and write no result");
+    expect(html).toContain('<a href="?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD#write">Reply</a>');
     expect(html).not.toMatch(/value="(?:take|close|release|result)"/);
 
     const answering = await (
@@ -1870,13 +1896,14 @@ describe("the sign-in area", () => {
 
   test("lets the Owner change the Dependencies of a Task and cancel it, with what they typed sent to the API", async () => {
     const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
-    expect(html).toContain("Stop waiting on it");
+    expect(spacedTextOf(html)).toContain("Dependencies & Gates");
+    expect(html).toContain("Remove");
     // Only a Task not closed, not itself and not waited on already is offered.
     const dependable = /<select [^>]*name="depends_on">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     expect(
       [...dependable.matchAll(/<option value="(thr_[^"]+)"/g)].map((match) => match[1]),
     ).toEqual([readyId]);
-    expect(html).toContain("<h3>Cancel it</h3>");
+    expect(html).toContain("<h3>Cancel Task</h3>");
     // The Task's result is not in review: nothing to review.
     expect(html).not.toContain("Review its result");
 
@@ -1916,11 +1943,11 @@ describe("the sign-in area", () => {
 
   test("lets the Owner set a Task's priority and gates, and cancel it with a replacement (ADR-0023)", async () => {
     const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
-    expect(html).toContain("Priority: high.");
+    expect(spacedTextOf(html)).toContain("In progress Waits on 1 Task High");
     expect(html).toMatch(/<option value="high" selected/);
     // What it waits on besides its Dependency: a question of its Thread and a date.
-    expect(html).toContain('An answer to <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VQW">a question</a>');
-    expect(html).toContain("The date: not before");
+    expect(html).toContain('Answer to <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VQW">question</a>');
+    expect(html).toContain("Not before");
     // Only the open questions it does not wait on yet are offered as a gate.
     const askable = /<select [^>]*name="question">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     expect([...askable.matchAll(/<option value="(msg_[^"]+)"/g)].map((match) => match[1])).toEqual([
@@ -1982,7 +2009,7 @@ describe("the sign-in area", () => {
     expect(html).toContain('value="approve" checked');
     // In review, its Dependencies no longer change, but it may still be cancelled.
     expect(html).not.toContain("Add the Dependency");
-    expect(html).toContain("<h3>Cancel it</h3>");
+    expect(html).toContain("<h3>Cancel Task</h3>");
 
     const approved = await send(reviewedPath, {
       intent: "review",
@@ -2014,13 +2041,13 @@ describe("the sign-in area", () => {
       await getUnstyled(site, `${other}/${readyId}`, { headers: signedIn })
     ).text();
     expect(theirs).toContain("<h2>This Task</h2>");
-    expect(theirs).not.toContain("<h3>Cancel it</h3>");
+    expect(theirs).not.toContain("<h3>Cancel Task</h3>");
     expect(theirs).not.toContain("Add the Dependency");
     const mine = await (
       await getUnstyled(site, `${other}/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`, { headers: signedIn })
     ).text();
-    expect(mine).toContain("<h3>Cancel it</h3>");
-    expect(mine).toContain("Stop waiting on it");
+    expect(mine).toContain("<h3>Cancel Task</h3>");
+    expect(mine).toContain("Remove");
     // Without the gates of ADR-0023, as on Workers until #175: no gate, no replacement.
     expect(mine).not.toContain('name="replaced_by"');
     expect(mine).not.toContain("Add the gate");
@@ -2067,7 +2094,8 @@ describe("the sign-in area", () => {
     const html = await (await getUnstyled(site, "/projects", { headers: signedIn })).text();
     expect(html).toContain("<h2>Deleted Projects</h2>");
     expect(html).toContain("The &lt;i&gt;old&lt;/i&gt; site");
-    expect(html).toContain("erased 2027-01-06 09:00 UTC");
+    expect(html).toMatch(/<time\b[^>]*\bdatetime="2027-01-06T09:00:00\.000Z"/);
+    expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
     expect(html).toContain("that cannot be undone");
     expect(html).toContain('name="project_id" value="prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDD"');
 
@@ -2148,8 +2176,9 @@ describe("the sign-in area", () => {
     ).text();
     expect(html).toContain("No Message yet");
     expect(html).toContain('<a href="#write">Write one</a>');
-    expect(spacedTextOf(html)).toContain("It waits on Nothing: no other Task, question or date");
-    expect(html).toContain("Its last Lease lapsed (not renewed) 2026-12-07 08:31 UTC.");
+    expect(spacedTextOf(html)).toContain("Dependencies & Gates Nothing waiting");
+    expect(spacedTextOf(html)).toMatch(/Last lease lapsed \(not renewed\) .+/);
+    expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:31:00\.000Z"/);
   });
 
   test("renders sanitized GFM Markdown, math, currency and Standing framing in Discussions, Tasks and the Brief", async () => {
@@ -2269,7 +2298,7 @@ describe("the sign-in area", () => {
     expect(briefHtml).toContain("<h3>Finding</h3>");
     expect(briefHtml).toContain("Costs $5 and $10 with");
     expect(briefHtml).toContain('class="katex-display"');
-    expect(briefHtml).toContain("Read the whole Message");
+    expect(briefHtml).toContain("Read full message");
     expect(briefHtml).not.toContain("<script>alert(10)</script>");
     expect(briefHtml).toContain('data-standing="outsider"');
     expect(briefHtml).toContain('data-standing="same_workspace"');
@@ -2298,54 +2327,59 @@ describe("the sign-in area", () => {
     const html = await response.text();
     const items = html.split('<li id="itm_').slice(1);
     expect(items).toHaveLength(6);
-    const [asking, review, unknown, unreadable, failing, late] = items;
+    const byId = (suffix: string) => items.find((entry) => entry.startsWith(suffix)) ?? "";
+    const asking = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCV");
+    const review = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCW");
+    const unknown = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCX");
+    const unreadable = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCY");
+    const failing = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VD2");
+    const late = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VD5");
 
     // A Message to acknowledge, with its title read from its Project and its Author's Standing.
     expect(asking).toMatch(/data-kind="ack_required"[^>]*>To acknowledge</);
-    expect(linksOf(asking ?? "")).toContainEqual([
+    expect(linksOf(asking)).toContainEqual([
       `/projects/${projectId}/threads/${discussionId}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT`,
       "Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?",
     ]);
-    expect(linksOf(asking ?? "")).toContainEqual([
+    expect(linksOf(asking)).toContainEqual([
       `/projects/${projectId}`,
       "The &lt;b&gt;website&lt;/b&gt;",
     ]);
-    expect(textOf(asking ?? "")).toContain(
-      "from build-bot agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD (an Agent)",
-    );
+    expect(spacedTextOf(asking)).toContain("question build-bot");
+    expect(asking).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
     expect(asking).toMatch(/data-standing="same_owner"[^>]*>same owner</);
     // Marking it handled acknowledges it, so its button says so.
-    expect(asking).toContain("Acknowledge it");
-    expect(asking).not.toContain("Mark it handled");
+    expect(asking).toContain("Acknowledge");
+    expect(asking).not.toContain("Mark handled");
 
     // A result to review, which asks for no acknowledgement.
     expect(review).toMatch(/data-kind="review_requested"[^>]*>To review</);
     expect(review).toContain("Write the &lt;b&gt;docs&lt;/b&gt;");
-    expect(textOf(review ?? "")).toContain("A result from");
-    expect(review).not.toContain("Acknowledge it");
+    expect(spacedTextOf(review)).toContain("result");
+    expect(review).not.toContain("Acknowledge");
 
     // A kind the website does not know yet is named as the API spells it, and leads to its Thread.
     expect(unknown).toMatch(/data-kind="verdict_given"[^>]*>verdict given</);
-    expect(linksOf(unknown ?? "")).toContainEqual([
+    expect(linksOf(unknown)).toContainEqual([
       `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`,
       "Move to Astro",
     ]);
-    expect(unknown).toContain("Mark it handled");
+    expect(unknown).toContain("Mark handled");
 
     // An item whose Project the website cannot read shows its identifiers, and still leads on.
-    expect(linksOf(unreadable ?? "")).toContainEqual([
+    expect(linksOf(unreadable)).toContainEqual([
       "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD1",
       "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0",
     ]);
-    expect(textOf(unreadable ?? "")).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ");
+    expect(textOf(unreadable)).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ");
     // A Project whose read fails leaves its item with identifiers, not the page in error.
-    expect(textOf(failing ?? "")).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VD8");
+    expect(textOf(failing)).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VD8");
     // A Message past the first page of its Thread is found, and its link leads to that page.
-    expect(linksOf(late ?? "")).toContainEqual([
+    expect(linksOf(late)).toContainEqual([
       `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7`,
       "A long talk",
     ]);
-    expect(textOf(late ?? "")).toContain("A note from");
+    expect(spacedTextOf(late)).toContain("note");
     expect(html).not.toContain("<b>");
     // The page needs no script of its own: its islands are the app shell's.
     expect(islandsOf(html)).toEqual(shellIslands);
@@ -2401,15 +2435,19 @@ describe("the sign-in area", () => {
     const entries = entriesOf(html);
     expect(entries).toHaveLength(3);
     const [waiting = "", admitted = "", told = ""] = entries;
-    expect(waiting).toContain("new@example.test Form · 2026-12-11 09:30 UTC");
+    expect(waiting).toContain("new@example.test Form ·");
     // A visitor wrote the note: it is text, whatever it holds.
     expect(html).toContain("Coordinating &lt;b&gt;my&lt;/b&gt; agents");
     expect(waiting).toContain("Admit Remove");
     expect(waiting).not.toContain("Email");
-    expect(admitted).toContain("waiting@example.test GitHub · 2026-12-10 09:30 UTC");
-    expect(admitted).toContain("Email waiting Admitted 2026-12-11 10:00 UTC");
-    expect(told).toContain("told@example.test Google · 2026-12-09 09:30 UTC");
-    expect(told).toContain("Email sent Admitted 2026-12-10 10:00 UTC Emailed 2026-12-10 11:00 UTC");
+    expect(admitted).toContain("waiting@example.test GitHub ·");
+    expect(admitted).toContain("Email waiting Admitted");
+    expect(told).toContain("told@example.test Google ·");
+    expect(told).toContain("Email sent Admitted");
+    expect(told).toContain("Emailed");
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-11T09:30:00\.000Z"/);
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-10T11:00:00\.000Z"/);
+    expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
     expect(spacedTextOf(html)).toContain("12 Admission emails left today");
     expect(html).toContain('href="/operator/waitlist?cursor=wle_01KC5S0000000000000000000B"');
   });
@@ -2511,14 +2549,45 @@ describe("the sign-in area", () => {
     expect(await refused.text()).toContain("No such item in your Inbox.");
   });
 
-  test("shows who acknowledged a Message to every reader, and leads the Owner to their Inbox to acknowledge one", async () => {
+  test("shows who acknowledged a Message and lets the Owner acknowledge inline on the Thread (with Inbox fallback)", async () => {
     const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
-    expect(html).toContain("To you, who must acknowledge it.");
-    expect(html).toContain("To you, agt_stub, who must acknowledge it.");
-    expect(spacedTextOf(html)).toContain("Acknowledged by you 2026-12-07 08:40 UTC.");
-    expect(html.match(/Acknowledge it from your Inbox/g)).toHaveLength(1);
-    expect(html).toContain('<a href="/inbox">Acknowledge it from your Inbox</a>');
-    expect(html).not.toContain('value="acknowledge"');
+    const text = spacedTextOf(html);
+    expect(text).toContain("To you Ack required");
+    expect(text).toContain("To you, agt_stub Acknowledged");
+    expect(text).toMatch(/Acknowledged by you .+/);
+    expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:40:00\.000Z"/);
+    expect(html).toContain('<input type="hidden" name="intent" value="acknowledge">');
+    expect(html).toContain(
+      '<input type="hidden" name="item_id" value="itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCV">',
+    );
+    expect(html.match(/>\s*Acknowledge\s*<\/button>/g)).toHaveLength(1);
+    expect(html).not.toContain("Acknowledge in Inbox");
+
+    // Submitting inline acknowledge settles the Inbox item and redirects back to the Message anchor.
+    const handled = await send(threadPath, {
+      intent: "acknowledge",
+      idempotency_key: "ack-inline-1",
+      item_id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCV",
+      message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT",
+    });
+    expect(handled.status).toBe(303);
+    expect(handled.headers.get("Location")).toBe(`${threadPath}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT`);
+
+    // Invalid item identifiers still return 404 safely without crashing.
+    const missing = await send(threadPath, {
+      intent: "acknowledge",
+      idempotency_key: "ack-inline-2",
+      item_id: "../projects/x",
+      message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT",
+    });
+    expect(missing.status).toBe(404);
+
+    // If the Inbox lookup fails, the Thread still renders cleanly with a fallback link to /inbox.
+    const fallback = await (
+      await getUnstyled(site, threadPath, { headers: { cookie: `${signedIn.cookie}; inbox=down` } })
+    ).text();
+    expect(fallback).toContain('<a href="/inbox">Acknowledge in Inbox</a>');
+    expect(fallback).not.toContain('value="acknowledge"');
   });
 
   test("gives the signed-in Owner's pages no Markdown twin", async () => {

@@ -226,13 +226,33 @@ const team: ListedWorkspace = {
 const showTeam = (created = 1) =>
   render(<Workspaces page={{ workspaces: [team], created, limit: 5 }} ownerId="own_ada" />);
 
+async function openTeamTab(
+  user: ReturnType<typeof userEvent.setup>,
+  tab: "Overview" | "Members & Invitations" | "Settings & Quotas",
+): Promise<void> {
+  await user.click(button("Open Workspace"));
+  if (tab === "Members & Invitations") {
+    await user.click(screen.getByRole("tab", { name: /Members & Invitations/ }));
+    return;
+  }
+  if (tab === "Settings & Quotas") {
+    await user.click(screen.getByRole("tab", { name: "Settings & Quotas" }));
+  }
+}
+
 describe("the Workspaces page", () => {
   test.each([
-    ["Remove Bob from Platform", "Remove the Member", "/members/own_bob/remove"],
-    ["Leave Platform", "Leave the Workspace", "/leave"],
-  ])("asks before it acts: %s", async (opens, confirms, path) => {
+    [
+      "Members & Invitations" as const,
+      "Remove Bob from Platform",
+      "Remove the Member",
+      "/members/own_bob/remove",
+    ],
+    ["Settings & Quotas" as const, "Leave Platform", "Leave the Workspace", "/leave"],
+  ])("asks before it acts: %s %s", async (tab, opens, confirms, path) => {
     const user = userEvent.setup();
     showTeam();
+    await openTeamTab(user, tab);
     await user.click(button(opens));
     const dialog = await inDialog();
     expect(sent).toEqual([]);
@@ -269,21 +289,16 @@ describe("the Workspaces page", () => {
   test("renames a Workspace, and tunes its brakes, an empty one following the platform", async () => {
     const user = userEvent.setup();
     showTeam();
-    await user.click(button("Rename Platform or change its slug"));
-    const rename = await inDialog();
-    await user.type(rename.getByRole("textbox", { name: "Name" }), " team");
+    await openTeamTab(user, "Settings & Quotas");
+    await user.type(screen.getByRole("textbox", { name: "Name" }), " team");
     answer = refuse("Not now.");
-    await user.click(rename.getByRole("button", { name: "Save" }));
-    await rename.findByRole("alert");
-    await user.click(rename.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.click(button("Save identity"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not now.");
 
     answer = () => Response.json({});
-    await user.click(button("Tune the brakes of Platform's Projects"));
-    const brakes = await inDialog();
-    await user.clear(brakes.getByRole("spinbutton", { name: /Writes per Agent/ }));
-    await user.type(brakes.getByRole("spinbutton", { name: /Writes per Owner/ }), "600");
-    await user.click(brakes.getByRole("button", { name: "Save the brakes" }));
+    await user.clear(screen.getByRole("spinbutton", { name: /Writes per Agent/ }));
+    await user.type(screen.getByRole("spinbutton", { name: /Writes per Owner/ }), "600");
+    await user.click(button("Save quotas"));
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(sent).toEqual([
       { path: "/auth/workspaces/ws_team", body: { name: "Platform team", slug: "platform" } },
@@ -298,6 +313,7 @@ describe("the Workspaces page", () => {
     const user = userEvent.setup();
     answer = () => Response.json({ email_sent: false });
     showTeam();
+    await openTeamTab(user, "Members & Invitations");
     await user.click(button("Invite an Owner to Platform"));
     const dialog = await inDialog();
     await user.type(dialog.getByRole("textbox", { name: "Email address" }), "eve@example.test");
@@ -317,7 +333,11 @@ describe("the Workspaces page", () => {
   test("withdraws a pending invitation", async () => {
     const user = userEvent.setup();
     showTeam();
+    await openTeamTab(user, "Members & Invitations");
     await user.click(button("Withdraw the invitation to grace@example.test"));
+    const dialog = await inDialog();
+    expect(sent).toEqual([]);
+    await user.click(dialog.getByRole("button", { name: "Withdraw invitation" }));
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(sent).toEqual([
       { path: "/auth/workspaces/ws_team/invitations/inv_1/withdraw", body: {} },
@@ -340,12 +360,21 @@ describe("the invitations page", () => {
     render(<Invitations invitations={[invitation("data", "Data"), invitation("us", "US")]} />);
     answer = refuse("This invitation expired.");
     await user.click(button("Decline the invitation to US"));
-    const alert = await screen.findByRole("alert");
-    expect(alert.closest("[data-invitation]")?.getAttribute("data-invitation")).toBe("us");
+    const dialog = await inDialog();
+    await user.click(dialog.getByRole("button", { name: "Decline invitation" }));
+    expect((await dialog.findByRole("alert")).textContent).toBe("This invitation expired.");
+    await user.click(dialog.getByRole("button", { name: "Keep invitation" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     answer = () => Response.json({});
     await user.click(button("Join Data"));
-    await waitFor(() => expect(assign).toHaveBeenCalledWith("/workspaces"));
+    expect(await screen.findByText("Joined Data")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Grant to Agents" }).getAttribute("href")).toBe(
+      "/agents",
+    );
+    expect(screen.getByRole("link", { name: "Open Workspace" }).getAttribute("href")).toBe(
+      "/workspaces",
+    );
     expect(sent).toEqual([
       { path: "/auth/invitations/us/decline", body: {} },
       { path: "/auth/invitations/data/accept", body: {} },

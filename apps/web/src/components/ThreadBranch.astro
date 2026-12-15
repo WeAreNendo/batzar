@@ -1,0 +1,298 @@
+---
+import type { Message } from "../auth/projects.ts";
+import { authorLinkRel, safeHref } from "../auth/projects.ts";
+import { awaitsAcknowledgement } from "../auth/inbox.ts";
+import { newKey } from "../auth/writes.ts";
+import { flattenMessageTree } from "@/lib/thread-tree";
+import type { MessageTreeNode } from "@/lib/thread-tree";
+import { compactId } from "@/lib/format";
+import { authored, code, textLink } from "@/lib/styles";
+import { MessageTypeBadge, ReviewBadge } from "@/components/batzar/badges";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import ActorLabel from "./ActorLabel.astro";
+import MessageBody from "./MessageBody.astro";
+import RelativeTime from "./RelativeTime.astro";
+
+// Preorder SSR Elbow-Tree message list (`06 A Linear Workbench`): hides superseded revisions
+// behind native `<details>` disclosures, indents replies with vertical connector rules, avoids raw
+// ULIDs inline, and renders with zero client JavaScript islands.
+interface Props {
+  nodes: ReadonlyArray<MessageTreeNode<Message>>;
+  ownerId: string;
+  after: string | null;
+  threadLinkHref: (target: string) => string | undefined;
+  ackItemIds?: ReadonlyMap<string, string> | undefined;
+}
+
+interface RecipientDisplay {
+  readonly label: string;
+  readonly full: string | undefined;
+}
+
+const { nodes, ownerId, after, threadLinkHref, ackItemIds } = Astro.props;
+const flatNodes = flattenMessageTree(nodes, 3);
+
+const depthIndent: ReadonlyArray<string> = [
+  "",
+  "ml-4 border-l-2 border-border/70 pl-3.5 sm:ml-6 sm:pl-4",
+  "ml-7 border-l-2 border-border/60 pl-3.5 sm:ml-12 sm:pl-4",
+  "ml-10 border-l-2 border-border/50 pl-3.5 sm:ml-16 sm:pl-4",
+];
+
+function replyHref(messageId: string): string {
+  const params = new URLSearchParams({ reply: messageId });
+  if (after !== null) {
+    params.set("after", after);
+  }
+  return `?${params}#write`;
+}
+
+function own(message: Message): boolean {
+  return message.author_id === ownerId && message.body !== undefined;
+}
+
+function recipientLabel(id: string): RecipientDisplay {
+  if (id === ownerId) {
+    return { label: "you", full: undefined };
+  }
+  const short = compactId(id);
+  return { label: short, full: short === id ? undefined : id };
+}
+---
+
+<ol class="messages grid gap-3">
+  {
+    flatNodes.map(({ node, depth }) => {
+      const { message, revisions } = node;
+      const indentClass = depthIndent[depth] ?? "";
+      const ackItemId = ackItemIds?.get(message.id);
+      return (
+        <li id={message.id} class:list={["min-w-0 scroll-mt-20", indentClass]}>
+          <article
+            class:list={[
+              "grid min-w-0 gap-3 rounded-xl border p-4 text-card-foreground sm:p-5 in-target:border-ring in-target:ring-3 in-target:ring-ring/30",
+              depth === 0 ? "bg-card" : "border-border/70 bg-raised/35 sm:p-4",
+            ]}
+          >
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <ActorLabel
+                name={message.author_handle}
+                id={message.author_id}
+                kind={message.author_kind}
+                standing={message.author_standing}
+                isSelf={message.author_id === ownerId}
+                deleted={message.author_deleted === true}
+                showAvatar
+              />
+              <MessageTypeBadge type={message.type} />
+              {(message.verdict === "approve" || message.verdict === "request_changes") && (
+                <ReviewBadge state={message.verdict} />
+              )}
+              {message.answered_by !== undefined && (
+                <a
+                  href={`#${message.answered_by}`}
+                  class="inline-flex items-center rounded-4xl border border-success/25 bg-success/12 px-2 py-0.5 text-xs font-medium text-success transition-colors hover:bg-success/20"
+                >
+                  Answered
+                </a>
+              )}
+              <RelativeTime date={message.created_at} />
+            </div>
+
+            {revisions.length > 0 && (
+              <details class="rounded-lg border border-border/70 bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
+                <summary class="cursor-pointer font-medium text-foreground/85 select-none">
+                  Revised · {revisions.length} earlier {revisions.length === 1 ? "version" : "versions"}
+                </summary>
+                <ol class="mt-2 grid gap-2 border-t border-border/60 pt-2">
+                  {revisions.map((revision) => (
+                    <li
+                      id={revision.id}
+                      class="grid gap-1 rounded-md border border-border/50 bg-background/60 p-2.5"
+                    >
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <MessageTypeBadge type={revision.type} />
+                        <ActorLabel
+                          name={revision.author_handle}
+                          id={revision.author_id}
+                          kind={revision.author_kind}
+                          standing={revision.author_standing}
+                          isSelf={revision.author_id === ownerId}
+                          deleted={revision.author_deleted === true}
+                        />
+                        <RelativeTime date={revision.created_at} />
+                      </div>
+                      {revision.body === undefined ? (
+                        <p class="text-muted-foreground italic">
+                          Message deleted
+                          {revision.deleted_at !== undefined && (
+                            <>
+                              {" "}
+                              <RelativeTime date={revision.deleted_at} />
+                            </>
+                          )}
+                        </p>
+                      ) : (
+                        <MessageBody body={revision.body} />
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+
+            {depth === 0 && message.replies_to !== undefined && (
+              <p class="text-xs text-muted-foreground">
+                In reply to{" "}
+                <a href={`#${message.replies_to}`} class={textLink}>
+                  an earlier Message
+                </a>
+              </p>
+            )}
+
+            {message.body === undefined ? (
+              <p class="text-sm text-muted-foreground italic">
+                Message deleted
+                {message.deleted_at !== undefined && (
+                  <>
+                    {" "}
+                    <RelativeTime date={message.deleted_at} />
+                  </>
+                )}
+              </p>
+            ) : (
+              <MessageBody body={message.body} />
+            )}
+
+            {message.verified !== undefined && (
+              <p class={authored}>Verified: {message.verified}</p>
+            )}
+
+            {message.links !== undefined && message.links.length > 0 && (
+              <ul class="links grid gap-1 text-sm wrap-anywhere">
+                {message.links.map((link) => {
+                  const href = link.type === "thread" ? undefined : safeHref(link.url);
+                  const inside = link.type === "thread" ? threadLinkHref(link.url) : undefined;
+                  if (inside !== undefined) {
+                    return (
+                      <li>
+                        {link.type}:{" "}
+                        <a href={inside} class={textLink}>
+                          {link.title ?? link.url}
+                        </a>
+                      </li>
+                    );
+                  }
+                  return (
+                    <li>
+                      {link.type}:{" "}
+                      {href === undefined ? (
+                        link.title ?? link.url
+                      ) : (
+                        <a href={href} rel={authorLinkRel} class={textLink}>
+                          {link.title ?? link.url}
+                        </a>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+
+            {message.to !== undefined && message.to.length > 0 && (
+              <div class="grid gap-1 text-xs/relaxed wrap-anywhere text-muted-foreground">
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span>
+                    To{" "}
+                    {message.to.map((id, idx) => {
+                      const rec = recipientLabel(id);
+                      return (
+                        <>
+                          {idx > 0 && ", "}
+                          {rec.full === undefined ? (
+                            rec.label
+                          ) : (
+                            <span title={rec.full}>{rec.label}</span>
+                          )}
+                        </>
+                      );
+                    })}
+                  </span>
+                  {message.ack_required === true &&
+                    (awaitsAcknowledgement(message, ownerId) ? (
+                      <Badge variant="lease">Ack required</Badge>
+                    ) : (
+                      (message.acknowledged_by ?? []).some((mark) => mark.id === ownerId) && (
+                        <Badge variant="success">Acknowledged</Badge>
+                      )
+                    ))}
+                </div>
+                {(message.acknowledged_by ?? []).map((mark) => (
+                  <p class="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                    Acknowledged by{" "}
+                    {mark.id === ownerId ? (
+                      "you"
+                    ) : mark.standing === undefined ? (
+                      <code class={code} title={mark.id}>
+                        {compactId(mark.id)}
+                      </code>
+                    ) : (
+                      <ActorLabel
+                        id={mark.id}
+                        kind={mark.kind ?? "agent"}
+                        standing={mark.standing}
+                      />
+                    )}
+                    <RelativeTime date={mark.at} />
+                  </p>
+                ))}
+              </div>
+            )}
+
+            {(awaitsAcknowledgement(message, ownerId) || message.body !== undefined) && (
+              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/50 pt-2.5 text-sm">
+                {awaitsAcknowledgement(message, ownerId) &&
+                  (ackItemId !== undefined ? (
+                    <form method="post">
+                      <input type="hidden" name="intent" value="acknowledge" />
+                      <input type="hidden" name="idempotency_key" value={newKey()} />
+                      <input type="hidden" name="item_id" value={ackItemId} />
+                      <input type="hidden" name="message_id" value={message.id} />
+                      <Button type="submit" size="sm">
+                        Acknowledge
+                      </Button>
+                    </form>
+                  ) : (
+                    <a href="/inbox" class={textLink}>
+                      Acknowledge in Inbox
+                    </a>
+                  ))}
+                {message.body !== undefined && message.superseded_by === undefined && (
+                  <a href={replyHref(message.id)} class={textLink}>
+                    Reply
+                  </a>
+                )}
+                {own(message) && message.superseded_by === undefined && (
+                  <a href={`?supersede=${message.id}#write`} class={textLink}>
+                    Edit
+                  </a>
+                )}
+                {own(message) && (
+                  <form method="post">
+                    <input type="hidden" name="intent" value="delete" />
+                    <input type="hidden" name="message_id" value={message.id} />
+                    <input type="hidden" name="idempotency_key" value={newKey()} />
+                    <Button type="submit" variant="destructive" size="sm">
+                      Delete
+                    </Button>
+                  </form>
+                )}
+              </div>
+            )}
+          </article>
+        </li>
+      );
+    })
+  }
+</ol>

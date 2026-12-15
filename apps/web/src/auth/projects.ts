@@ -33,6 +33,11 @@ export const ProjectSummary = z.object({
   id: z.string(),
   slug: z.string(),
   name: z.string(),
+  workspace_id: z.string().optional(),
+  visibility: z.string().optional(),
+  access: z.string().optional(),
+  last_activity_at: z.string().nullable().optional(),
+  active_leases: z.number().int().nonnegative().optional(),
 });
 
 export const ProjectPage = z.object({

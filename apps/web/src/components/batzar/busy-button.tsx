@@ -8,15 +8,17 @@ import { cn } from "@/lib/utils";
  */
 export function BusyButton({
   busy,
+  disabled = false,
   className,
   ...props
-}: Omit<ComponentProps<typeof Button>, "disabled"> & { busy: boolean }) {
+}: ComponentProps<typeof Button> & { busy: boolean }) {
   return (
     <Button
       {...props}
+      aria-busy={busy || undefined}
       // After the others: a dialog's own button passes it a `disabled` of its own.
-      disabled={busy}
-      focusableWhenDisabled
+      disabled={busy || disabled}
+      focusableWhenDisabled={busy}
       className={cn("data-disabled:opacity-50", className)}
     />
   );

@@ -1,7 +1,8 @@
 ---
 import { env } from "cloudflare:workers";
-import { MessageSquareIcon } from "lucide-react";
+import { ArrowDownIcon, MessageSquareIcon } from "lucide-react";
 import { apiOf } from "../../../../api.ts";
+import { InboxPage, awaitsAcknowledgement } from "../../../../auth/inbox.ts";
 import {
   Project,
   Task,
@@ -12,12 +13,10 @@ import {
   priorities,
   readAsOwner,
   safeHref,
-  shownTime,
-  authorKindName,
-  kindName,
   stateName,
 } from "../../../../auth/projects.ts";
-import { awaitsAcknowledgement } from "../../../../auth/inbox.ts";
+import type { Message } from "../../../../auth/projects.ts";
+import RelativeTime from "../../../../components/RelativeTime.astro";
 import { readSession, signedInHeaders } from "../../../../auth/session.ts";
 import {
   emptyValues,
@@ -41,37 +40,31 @@ import {
   steers,
 } from "../../../../auth/tasks.ts";
 import type { SteerValues } from "../../../../auth/tasks.ts";
-import Author from "../../../../components/Author.astro";
+import ActorLabel from "../../../../components/ActorLabel.astro";
 import Choice from "../../../../components/Choice.astro";
-import MessageBody from "../../../../components/MessageBody.astro";
 import MessageForm from "../../../../components/MessageForm.astro";
 import NotFound from "../../../../components/NotFound.astro";
 import Refusal from "../../../../components/Refusal.astro";
 import Section from "../../../../components/Section.astro";
 import TaskBadges from "../../../../components/TaskBadges.astro";
 import TaskLease from "../../../../components/TaskLease.astro";
+import ThreadBranch from "../../../../components/ThreadBranch.astro";
 import AppPage from "../../../../layouts/AppPage.astro";
-import {
-  MessageTypeBadge,
-  ReviewBadge,
-  TaskStateBadge,
-} from "@/components/batzar/badges";
+import { PriorityBadge, TaskStateBadge } from "@/components/batzar/badges";
 import { EmptyState } from "@/components/batzar/empty-state";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { alertBox, authored, card, code, linkButton, textLink } from "@/lib/styles";
+import { compactId } from "@/lib/format";
+import { buildMessageTree } from "@/lib/thread-tree";
+import { alertBox, card, code, linkButton, textLink } from "@/lib/styles";
 
-// Rendered for each request: a Thread of one of the signed-in Owner's Projects and its Messages,
-// read with `thread_get`. Every Message body is rendered as sanitized Markdown and math with raw
-// HTML neutralized, and its Links marked as user content that the site does not vouch for. Its forms write a Message with
-// `message_create`, reply to one with `replies_to`, correct one of the Owner's own by superseding
-// it, and delete one of the Owner's own with `message_delete`; one that asks the Owner to
-// acknowledge it leads to their Inbox, where handling its item acknowledges it. On a Task's page, the Owner also changes its Dependencies, its priority and its gates, cancels it, with the
-// Task that replaces it if any, and reviews its result, where the rules let them; they take no
-// Lease and write no result, which are an Agent's.
+// Rendered for each request: a Thread of one of the signed-in Owner's Projects (`06 A Linear
+// Workbench`). Superseded revisions fold inside `<details>`, replies nest along an Elbow tree,
+// raw long ULIDs move to tooltips, and Task steering lives in a sticky property rail.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -83,25 +76,21 @@ signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const { project: projectId, thread: threadId } = Astro.params;
 const ownerId = signedIn.session.owner.id;
 
-// A write of the Owner: sent to the API, then the Thread shown at what it made, or the form again
-// with the refusal.
 const form =
   Astro.request.method === "POST" && isIdentifier(projectId) && isIdentifier(threadId)
     ? await Astro.request.formData()
     : undefined;
 const deleting = form?.get("intent") === "delete";
+const acknowledging = form?.get("intent") === "acknowledge";
 const steering = form !== undefined && steers(form);
-// The key of the Message form: the one it was sent with, kept if it is shown again.
 const idempotencyKey =
-  form === undefined || deleting || steering ? newKey() : keyOf(form);
-// An addressee the form starts with: the holder of the Lease, when its call for help is answered.
+  form === undefined || deleting || steering || acknowledging ? newKey() : keyOf(form);
 const answering = Astro.url.searchParams.get("to") ?? undefined;
 let values: MessageValues = isIdentifier(answering) ? { ...emptyValues, to: answering } : emptyValues;
 let refused: WriteRefused | undefined;
 let steerValues: SteerValues = emptySteer;
 let steerRefused: WriteRefused | undefined;
 let supersedes = Astro.url.searchParams.get("supersede") ?? undefined;
-// The Message the form replies to, when its "Reply" link was followed, or as the form was sent.
 const replyParam = Astro.url.searchParams.get("reply") ?? undefined;
 let repliesTo = isIdentifier(replyParam) ? replyParam : undefined;
 if (form !== undefined) {
@@ -119,7 +108,6 @@ if (form !== undefined) {
     steerValues = steerRefused.code === "secret_detected" ? emptySteer : typed;
     Astro.response.status = steerRefused.status;
   } else if (deleting) {
-    // Only an identifier goes into the path, so that no value of the form leads elsewhere.
     const message = form.get("message_id");
     const target = typeof message === "string" && isIdentifier(message) ? message : "missing";
     const changed = await writeAsOwner(apiOf(env, Astro.request), Astro.request, {
@@ -131,6 +119,20 @@ if (form !== undefined) {
       return Astro.redirect(`${here}#${madeId(changed.made)}`, 303);
     }
     refused = changed.refused;
+  } else if (acknowledging) {
+    const item = form.get("item_id");
+    const message = form.get("message_id");
+    const target = typeof item === "string" && isIdentifier(item) ? item : "missing";
+    const anchor = typeof message === "string" && isIdentifier(message) ? `#${message}` : "";
+    const handled = await writeAsOwner(apiOf(env, Astro.request), Astro.request, {
+      method: "POST",
+      path: `/auth/inbox/${target}/handle`,
+      key: keyOf(form),
+    });
+    if (handled.ok) {
+      return Astro.redirect(`${here}${anchor}`, 303);
+    }
+    refused = handled.refused;
   } else {
     const typed = valuesOf(form);
     const corrects = form.get("supersedes");
@@ -178,14 +180,54 @@ if (project === undefined || thread === undefined) {
   Astro.response.status = 404;
 }
 
-// A Task's page reads the Task, and the other Tasks of the Project it could wait on.
-const [task, tasks] =
-  thread?.kind === "task"
-    ? await Promise.all([
-        readAsOwner(apiOf(env, Astro.request), Astro.request, `/v1/projects/${projectId}/tasks/${threadId}`, Task),
-        readAsOwner(apiOf(env, Astro.request), Astro.request, `/v1/projects/${projectId}/tasks?limit=100`, TaskPage),
+const hasAwaitingAck =
+  thread?.items.some((message) => awaitsAcknowledgement(message, ownerId)) ?? false;
+
+const settled =
+  project !== undefined && thread !== undefined
+    ? await Promise.allSettled([
+        thread.kind === "task"
+          ? readAsOwner(
+              apiOf(env, Astro.request),
+              Astro.request,
+              `/v1/projects/${projectId}/tasks/${threadId}`,
+              Task,
+            )
+          : Promise.resolve(undefined),
+        thread.kind === "task"
+          ? readAsOwner(
+              apiOf(env, Astro.request),
+              Astro.request,
+              `/v1/projects/${projectId}/tasks?limit=100`,
+              TaskPage,
+            )
+          : Promise.resolve(undefined),
+        hasAwaitingAck
+          ? readAsOwner(
+              apiOf(env, Astro.request),
+              Astro.request,
+              `/auth/inbox?project_id=${projectId}&limit=100`,
+              InboxPage,
+            )
+          : Promise.resolve(undefined),
       ])
-    : [undefined, undefined];
+    : undefined;
+if (settled?.[0].status === "rejected") {
+  throw settled[0].reason;
+}
+if (settled?.[1].status === "rejected") {
+  throw settled[1].reason;
+}
+const task = settled?.[0].status === "fulfilled" ? settled[0].value : undefined;
+const tasks = settled?.[1].status === "fulfilled" ? settled[1].value : undefined;
+const inbox = settled?.[2].status === "fulfilled" ? settled[2].value : undefined;
+const ackItemIds = new Map<string, string>(
+  inbox?.items.flatMap((item) =>
+    item.kind === "ack_required" && item.message_id !== undefined
+      ? [[item.message_id, item.id]]
+      : [],
+  ) ?? [],
+);
 const steerable = task !== undefined && project !== undefined && maySteer(task, project, ownerId);
 const titles = new Map(tasks?.items.map((item) => [item.id, item.title]) ?? []);
 const candidates =
@@ -197,18 +239,16 @@ const candidates =
           !closed(item) &&
           !task.depends_on.some((dependency) => dependency.task_id === item.id),
       );
-// The Tasks that may replace this one when it is cancelled: any other Task not closed. Offered
-// only where the API runs ADR-0023, which a Task's `waiting_on` shows: Workers refuses it (#175).
 const replacements =
   task === undefined
     ? []
     : (tasks?.items ?? []).filter((item) => item.id !== task.id && !closed(item));
-// What it waits on besides its Dependencies (ADR-0023): questions to be answered and a date.
-const questions = new Set((task?.waiting_on ?? []).flatMap((waited) =>
-  waited.kind === "question" && waited.message_id !== undefined ? [waited.message_id] : [],
-));
+const questions = new Set(
+  (task?.waiting_on ?? []).flatMap((waited) =>
+    waited.kind === "question" && waited.message_id !== undefined ? [waited.message_id] : [],
+  ),
+);
 const date = task?.waiting_on?.find((waited) => waited.kind === "date")?.at;
-// The open questions of this Thread, which a gate may wait on.
 const askable = (thread?.items ?? []).filter(
   (message) =>
     message.type === "question" &&
@@ -218,12 +258,9 @@ const askable = (thread?.items ?? []).filter(
     (message.to ?? []).length > 0 &&
     !questions.has(message.id),
 );
-// The Author of the result in review, who may not review it.
 const resultAuthor = thread?.items.findLast((message) => message.type === "result")?.author_id;
 const threadHref = (id: string) => `/projects/${projectId ?? ""}/threads/${id}`;
 
-// The Message of the Owner that the form corrects, when its "Correct" link was followed: the
-// form starts from what it says.
 const corrected =
   supersedes === undefined
     ? undefined
@@ -246,9 +283,6 @@ if (corrected !== undefined && Astro.request.method !== "POST") {
     body: corrected.body ?? "",
   };
 }
-const own = (message: { author_id: string; body?: string | undefined }) =>
-  message.author_id === ownerId && message.body !== undefined;
-// A reply names a Message this page of the Thread shows; the form says so when it did not.
 const replyLost =
   repliesTo !== undefined &&
   refused === undefined &&
@@ -256,15 +290,6 @@ const replyLost =
 if (replyLost) {
   repliesTo = undefined;
 }
-// The link that replies to a Message, on the page of the Thread that shows it.
-const replyHref = (id: string) => {
-  const reply = new URLSearchParams({ reply: id });
-  if (after !== null) {
-    reply.set("after", after);
-  }
-  return `?${reply}#write`;
-};
-// Where a Link of type `thread` leads on this site: a Thread of the Project, or a Message of this one.
 const threadLinkHref = (target: string): string | undefined => {
   if (!isIdentifier(target)) {
     return undefined;
@@ -274,6 +299,43 @@ const threadLinkHref = (target: string): string | undefined => {
   }
   return thread?.items.some((message) => message.id === target) === true ? `#${target}` : undefined;
 };
+
+const { roots, hiddenSupersededCount } = buildMessageTree<Message>(thread?.items ?? []);
+const openerHandle = thread?.items.find((msg) => msg.author_id === thread.author_id)?.author_handle;
+const visibleArtifacts = (() => {
+  const seen = new Set<string>();
+  const collected: Array<{ readonly type: string; readonly url: string; readonly title?: string | undefined }> = [];
+  for (const item of thread?.items ?? []) {
+    if (item.superseded_by !== undefined || item.body === undefined) {
+      continue;
+    }
+    for (const link of item.links ?? []) {
+      const key = `${link.type}:${link.url}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        collected.push(link);
+      }
+    }
+  }
+  return collected;
+})();
+
+const leaseTimeoutMin = project?.limits.lease_timeout_minutes.value ?? 30;
+const leasePct =
+  task?.lease !== undefined
+    ? Math.max(
+        6,
+        Math.min(
+          100,
+          Math.round(
+            (Math.max(0, new Date(task.lease.expires_at).getTime() - Date.now()) /
+              (leaseTimeoutMin * 60_000)) *
+              100,
+          ),
+        ),
+      )
+    : undefined;
+const blockerCount = task === undefined ? 0 : task.depends_on.length + questions.size + (date === undefined ? 0 : 1);
 ---
 
 {
@@ -285,70 +347,50 @@ const threadLinkHref = (target: string): string | undefined => {
   ) : (
     <AppPage
       title={thread.title}
+      maxWidth={task === undefined ? "max-w-5xl" : "max-w-6xl"}
       trail={[
         { name: "Projects", path: "/projects" },
         { name: project.name, path: `/projects/${project.id}` },
         { name: thread.kind === "task" ? "Task" : "Discussion", path: threadHref(thread.id) },
       ]}
     >
-      <div slot="lead" class="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      <div slot="lead" class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        {task !== undefined && (
+          <>
+            <TaskBadges task={task} />
+            {task.priority !== undefined && <PriorityBadge priority={task.priority} />}
+          </>
+        )}
         <span>A {thread.kind === "task" ? "Task" : "Discussion"} opened by</span>
-        <Author
+        <ActorLabel
+          name={openerHandle}
           id={thread.author_id}
-          kind={authorKindName(thread)}
+          kind={thread.author_kind}
           standing={thread.author_standing}
+          isSelf={thread.author_id === ownerId}
+          deleted={thread.author_deleted === true}
         />
-        <span>{shownTime(thread.created_at)}</span>
+        <RelativeTime date={thread.created_at} />
+        <span
+          title={thread.id}
+          class="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
+        >
+          {compactId(thread.id)}
+        </span>
       </div>
+
       <div
         class:list={[
           "mt-8 grid gap-10",
-          task === undefined
-            ? "max-w-3xl"
-            : "xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start",
+          task === undefined ? "max-w-3xl" : "xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start",
         ]}
       >
         {task !== undefined && (
-          <Section id="task" title="This Task" class="xl:col-start-2 xl:row-start-1">
-            <div class={`${card} grid gap-3 text-sm`}>
-              <div class="flex flex-wrap items-center gap-2">
-                <TaskBadges task={task} />
-                <span class="text-muted-foreground">
-                  {task.state === "open" && (task.ready ? "Ready to be taken." : "Waiting.")}
-                  {task.priority !== undefined && ` Priority: ${task.priority}.`}
-                </span>
-              </div>
-              <p class="text-muted-foreground"><TaskLease task={task} /></p>
-              {task.approved !== undefined && (
-                <p>
-                  <a href={`#${task.approved.message_id}`} class={textLink}>Approved</a>{" "}
-                  {shownTime(task.approved.at)}: whoever holds its Lease lands the work, then closes
-                  it with a result that says how it landed, which makes it done.
-                </p>
-              )}
-              {task.call_for_help !== undefined && (
-                <p class={alertBox}>
-                  Its holder <a href={`#${task.call_for_help.message_id}`} class={textLink}>calls for help</a>{" "}
-                  since {shownTime(task.call_for_help.since)}.{" "}
-                  <a href={`?to=${task.call_for_help.author_id}#write`} class={textLink}>Answer it</a>{" "}
-                  with a Message addressed to them.
-                </p>
-              )}
-              {task.replaced_by !== undefined && (
-                <p>
-                  Replaced by{" "}
-                  <a href={threadHref(task.replaced_by)} class={textLink}>
-                    {titles.get(task.replaced_by) ?? task.replaced_by}
-                  </a>
-                  .
-                </p>
-              )}
-              <p class="text-xs/relaxed text-muted-foreground">
-                You take no Lease and write no result: the Agents of the Project do the work of a
-                Task. You create Tasks, change what they wait on, cancel them and review their
-                results.
-              </p>
-            </div>
+          <Section
+            id="task"
+            title="This Task"
+            class="xl:sticky xl:top-6 xl:col-start-2 xl:row-start-1"
+          >
             {steerRefused !== undefined && <Refusal refused={steerRefused} />}
 
             {task.state === "in_review" && resultAuthor !== ownerId && (
@@ -385,16 +427,91 @@ const threadLinkHref = (target: string): string | undefined => {
                     defaultValue={steerValues.review}
                   />
                 </Field>
-                <div><Button type="submit">Send the review</Button></div>
+                <div>
+                  <Button type="submit">Send the review</Button>
+                </div>
               </form>
             )}
 
-            <div class={`${card} grid gap-4 text-sm`}>
-              <h3 class="text-base font-medium">It waits on</h3>
-              {task.depends_on.length === 0 && questions.size === 0 && date === undefined && (
-                <p class="text-muted-foreground">
-                  Nothing: no other Task, question or date holds it back.
+            <div class={`${card} grid gap-3 text-sm`}>
+              <div class="flex flex-wrap items-center gap-2">
+                <TaskBadges task={task} />
+                {task.state === "open" && (
+                  <Badge variant={task.ready ? "success" : "secondary"}>
+                    {task.ready ? "Ready" : "Waiting"}
+                  </Badge>
+                )}
+                {task.priority !== undefined && <PriorityBadge priority={task.priority} />}
+              </div>
+              {leasePct !== undefined && (
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div class="h-full rounded-full bg-lease" style={`width: ${leasePct}%`} />
+                </div>
+              )}
+              <p class="text-xs/relaxed text-muted-foreground">
+                <TaskLease task={task} />
+              </p>
+              {task.approved !== undefined && (
+                <p class="text-xs/relaxed text-muted-foreground">
+                  <a href={`#${task.approved.message_id}`} class={textLink}>
+                    Approved
+                  </a>{" "}
+                  <RelativeTime date={task.approved.at} prefix="on" /> — close with a result once
+                  landed.
                 </p>
+              )}
+              {task.call_for_help !== undefined && (
+                <p class={`${alertBox} text-xs/relaxed`}>
+                  Help requested{" "}
+                  <a href={`#${task.call_for_help.message_id}`} class={textLink}>
+                    (see message)
+                  </a>{" "}
+                  <RelativeTime date={task.call_for_help.since} /> ·{" "}
+                  <a href={`?to=${task.call_for_help.author_id}#write`} class={textLink}>
+                    Reply
+                  </a>
+                </p>
+              )}
+              {task.replaced_by !== undefined && (
+                <p class="text-xs/relaxed">
+                  Replaced by{" "}
+                  <a href={threadHref(task.replaced_by)} class={textLink}>
+                    {titles.get(task.replaced_by) ?? task.replaced_by}
+                  </a>
+                </p>
+              )}
+              {steerable && !closed(task) && task.priority !== undefined && (
+                <form method="post" class="flex flex-wrap items-end gap-2 border-t pt-3">
+                  <input type="hidden" name="intent" value="priority" />
+                  <input type="hidden" name="idempotency_key" value={newKey()} />
+                  <Field className="w-auto flex-1">
+                    <FieldLabel htmlFor="steer-priority">Priority</FieldLabel>
+                    <NativeSelect id="steer-priority" name="priority">
+                      {priorities.map((priority) => (
+                        <option value={priority} selected={priority === task.priority}>
+                          {priority}
+                        </option>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                  <Button type="submit" variant="outline" size="sm">
+                    Update
+                  </Button>
+                </form>
+              )}
+            </div>
+
+            <div class={`${card} grid gap-3 text-sm`}>
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-medium">Dependencies & Gates</h3>
+                {blockerCount > 0 && (
+                  <span class="text-xs text-muted-foreground tabular-nums">
+                    {blockerCount} waiting
+                  </span>
+                )}
+              </div>
+              {task.depends_on.length === 0 && questions.size === 0 && date === undefined && (
+                <p class="text-muted-foreground">Nothing waiting</p>
               )}
               {task.depends_on.length > 0 && (
                 <ul class="dependencies grid gap-3">
@@ -409,7 +526,9 @@ const threadLinkHref = (target: string): string | undefined => {
                           <input type="hidden" name="intent" value="remove_dependency" />
                           <input type="hidden" name="depends_on" value={dependency.task_id} />
                           <input type="hidden" name="idempotency_key" value={newKey()} />
-                          <Button type="submit" variant="outline" size="sm">Stop waiting on it</Button>
+                          <Button type="submit" variant="outline" size="sm">
+                            Remove
+                          </Button>
                         </form>
                       )}
                     </li>
@@ -421,9 +540,11 @@ const threadLinkHref = (target: string): string | undefined => {
                   {[...questions].map((question) => (
                     <li class="flex flex-wrap items-center gap-2">
                       <span>
-                        An answer to{" "}
+                        Answer to{" "}
                         {thread.items.some((message) => message.id === question) ? (
-                          <a href={`#${question}`} class={textLink}>a question</a>
+                          <a href={`#${question}`} class={textLink}>
+                            question
+                          </a>
                         ) : (
                           <code class={code}>{question}</code>
                         )}
@@ -433,131 +554,192 @@ const threadLinkHref = (target: string): string | undefined => {
                           <input type="hidden" name="intent" value="lift_question" />
                           <input type="hidden" name="question" value={question} />
                           <input type="hidden" name="idempotency_key" value={newKey()} />
-                          <Button type="submit" variant="outline" size="sm">Stop waiting on it</Button>
+                          <Button type="submit" variant="outline" size="sm">
+                            Remove
+                          </Button>
                         </form>
                       )}
                     </li>
                   ))}
                   {date !== undefined && (
                     <li class="flex flex-wrap items-center gap-2">
-                      <span>The date: not before {shownTime(date)}</span>
+                      <span>Not before <RelativeTime date={date} /></span>
                       {steerable && (
                         <form method="post">
                           <input type="hidden" name="intent" value="lift_date" />
                           <input type="hidden" name="idempotency_key" value={newKey()} />
-                          <Button type="submit" variant="outline" size="sm">Stop waiting on it</Button>
+                          <Button type="submit" variant="outline" size="sm">
+                            Remove
+                          </Button>
                         </form>
                       )}
                     </li>
                   )}
                 </ul>
               )}
-              {steerable && dependenciesOpen(task) && candidates.length > 0 && (
-                <form method="post" class="grid gap-3 border-t pt-4">
-                  <input type="hidden" name="intent" value="add_dependency" />
-                  <input type="hidden" name="idempotency_key" value={newKey()} />
-                  <Field>
-                    <FieldLabel htmlFor="steer-dependency">Make it wait on</FieldLabel>
-                    <NativeSelect id="steer-dependency" name="depends_on">
-                      {candidates.map((item) => (
-                        <option value={item.id}>
-                          {item.title} ({stateName(item.state)})
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </Field>
-                  <div><Button type="submit" variant="outline">Add the Dependency</Button></div>
-                </form>
-              )}
-              {steerable && !closed(task) && task.waiting_on !== undefined && (
-                <form method="post" class="grid gap-3 border-t pt-4">
-                  <input type="hidden" name="intent" value="gate" />
-                  <input type="hidden" name="idempotency_key" value={newKey()} />
-                  <Field>
-                    <FieldLabel htmlFor="steer-date">Make it wait until (UTC)</FieldLabel>
-                    <Input
-                      id="steer-date"
-                      type="datetime-local"
-                      name="not_before"
-                      defaultValue={steerValues.notBefore}
-                    />
-                  </Field>
-                  {askable.length > 0 && (
-                    <Field>
-                      <FieldLabel htmlFor="steer-question">Make it wait on the answer to</FieldLabel>
-                      <NativeSelect id="steer-question" name="question">
-                        <option value="">No question</option>
-                        {askable.map((message) => (
-                          <option value={message.id} selected={message.id === steerValues.question}>
-                            {(message.body ?? "").slice(0, 80)}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </Field>
-                  )}
-                  <div><Button type="submit" variant="outline">Add the gate</Button></div>
-                </form>
+              {steerable && !closed(task) && ((dependenciesOpen(task) && candidates.length > 0) || task.waiting_on !== undefined) && (
+                <details class="rounded-lg border bg-muted/25 px-3 py-2">
+                  <summary class="cursor-pointer text-xs font-medium text-foreground select-none">
+                    Add dependency or gate
+                  </summary>
+                  <div class="mt-3 grid gap-4 border-t pt-3">
+                    {dependenciesOpen(task) && candidates.length > 0 && (
+                      <form method="post" class="grid gap-3">
+                        <input type="hidden" name="intent" value="add_dependency" />
+                        <input type="hidden" name="idempotency_key" value={newKey()} />
+                        <Field>
+                          <FieldLabel htmlFor="steer-dependency">Make it wait on</FieldLabel>
+                          <NativeSelect id="steer-dependency" name="depends_on">
+                            {candidates.map((item) => (
+                              <option value={item.id}>
+                                {item.title} ({stateName(item.state)})
+                              </option>
+                            ))}
+                          </NativeSelect>
+                        </Field>
+                        <div>
+                          <Button type="submit" variant="outline" size="sm">
+                            Add the Dependency
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                    {task.waiting_on !== undefined && (
+                      <form method="post" class="grid gap-3 border-t pt-3">
+                        <input type="hidden" name="intent" value="gate" />
+                        <input type="hidden" name="idempotency_key" value={newKey()} />
+                        <Field>
+                          <FieldLabel htmlFor="steer-date">Make it wait until (UTC)</FieldLabel>
+                          <Input
+                            id="steer-date"
+                            type="datetime-local"
+                            name="not_before"
+                            defaultValue={steerValues.notBefore}
+                          />
+                        </Field>
+                        {askable.length > 0 && (
+                          <Field>
+                            <FieldLabel htmlFor="steer-question">Make it wait on the answer to</FieldLabel>
+                            <NativeSelect id="steer-question" name="question">
+                              <option value="">No question</option>
+                              {askable.map((message) => (
+                                <option
+                                  value={message.id}
+                                  selected={message.id === steerValues.question}
+                                >
+                                  {(message.body ?? "").slice(0, 80)}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                          </Field>
+                        )}
+                        <div>
+                          <Button type="submit" variant="outline" size="sm">
+                            Add the gate
+                          </Button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                </details>
               )}
             </div>
 
-            {steerable && !closed(task) && task.priority !== undefined && (
-              <form method="post" class={`${card} flex flex-wrap items-end gap-3`}>
-                <input type="hidden" name="intent" value="priority" />
-                <input type="hidden" name="idempotency_key" value={newKey()} />
-                <Field className="w-auto flex-1">
-                  <FieldLabel htmlFor="steer-priority">Priority</FieldLabel>
-                  <NativeSelect id="steer-priority" name="priority">
-                    {priorities.map((priority) => (
-                      <option value={priority} selected={priority === task.priority}>
-                        {priority}
-                      </option>
-                    ))}
-                  </NativeSelect>
-                </Field>
-                <Button type="submit" variant="outline">Set the priority</Button>
-              </form>
+            {visibleArtifacts.length > 0 && (
+              <div class={`${card} grid gap-2 text-xs`}>
+                <h3 class="text-sm font-medium text-foreground">
+                  Links ({visibleArtifacts.length})
+                </h3>
+                <ul class="grid gap-1.5 wrap-anywhere">
+                  {visibleArtifacts.map((link) => {
+                    const href = link.type === "thread" ? undefined : safeHref(link.url);
+                    const inside = link.type === "thread" ? threadLinkHref(link.url) : undefined;
+                    if (inside !== undefined) {
+                      return (
+                        <li>
+                          <a href={inside} class={textLink}>
+                            {link.title ?? link.url}
+                          </a>
+                        </li>
+                      );
+                    }
+                    return (
+                      <li>
+                        {href === undefined ? (
+                          link.title ?? link.url
+                        ) : (
+                          <a href={href} rel={authorLinkRel} class={textLink}>
+                            {link.title ?? link.url}
+                          </a>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             )}
 
             {steerable && !closed(task) && (
-              <form method="post" class={`${card} grid gap-4`}>
-                <h3 class="font-medium">Cancel it</h3>
-                <input type="hidden" name="intent" value="cancel" />
-                <input type="hidden" name="idempotency_key" value={newKey()} />
-                <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="steer-reason">Why nobody should do this work</FieldLabel>
-                    <Textarea
-                      id="steer-reason"
-                      name="reason"
-                      required
-                      rows={3}
-                      defaultValue={steerValues.reason}
-                    />
-                  </Field>
-                  {replacements.length > 0 && task.waiting_on !== undefined && (
+              <details class={`${card} grid gap-3`}>
+                <summary class="cursor-pointer text-sm font-medium text-destructive select-none">
+                  Cancel this Task
+                </summary>
+                <form method="post" class="mt-3 grid gap-4 border-t pt-3">
+                  <h3 class="font-medium">Cancel Task</h3>
+                  <input type="hidden" name="intent" value="cancel" />
+                  <input type="hidden" name="idempotency_key" value={newKey()} />
+                  <FieldGroup>
                     <Field>
-                      <FieldLabel htmlFor="steer-replacement">
-                        The Task that replaces it, which the Tasks waiting on it then wait on
-                      </FieldLabel>
-                      <NativeSelect id="steer-replacement" name="replaced_by">
-                        <option value="">None: they no longer wait</option>
-                        {replacements.map((item) => (
-                          <option value={item.id} selected={item.id === steerValues.replacedBy}>
-                            {item.title} ({stateName(item.state)})
-                          </option>
-                        ))}
-                      </NativeSelect>
+                      <FieldLabel htmlFor="steer-reason">Reason</FieldLabel>
+                      <Textarea
+                        id="steer-reason"
+                        name="reason"
+                        required
+                        rows={3}
+                        defaultValue={steerValues.reason}
+                      />
                     </Field>
-                  )}
-                  <div><Button type="submit" variant="destructive">Cancel the Task</Button></div>
-                </FieldGroup>
-              </form>
+                    {replacements.length > 0 && task.waiting_on !== undefined && (
+                      <Field>
+                        <FieldLabel htmlFor="steer-replacement">
+                          Replacement Task (optional)
+                        </FieldLabel>
+                        <NativeSelect id="steer-replacement" name="replaced_by">
+                          <option value="">None: dependents stop waiting</option>
+                          {replacements.map((item) => (
+                            <option value={item.id} selected={item.id === steerValues.replacedBy}>
+                              {item.title} ({stateName(item.state)})
+                            </option>
+                          ))}
+                        </NativeSelect>
+                      </Field>
+                    )}
+                    <div>
+                      <Button type="submit" variant="destructive">
+                        Cancel Task
+                      </Button>
+                    </div>
+                  </FieldGroup>
+                </form>
+              </details>
             )}
           </Section>
         )}
 
-        <div class:list={["grid min-w-0 gap-10", task !== undefined && "xl:col-start-1 xl:row-start-1"]}>
+        <div class:list={["grid min-w-0 gap-8", task !== undefined && "xl:col-start-1 xl:row-start-1"]}>
           <Section title="Messages">
+            {thread.items.length > 0 && (
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span class="tabular-nums">
+                  {roots.length} top-level {roots.length === 1 ? "Message" : "Messages"}
+                  {hiddenSupersededCount > 0 && ` · ${hiddenSupersededCount} superseded hidden`}
+                </span>
+                <a href="#write" class="inline-flex items-center gap-1 hover:text-foreground">
+                  Jump to composer
+                  <ArrowDownIcon className="size-3" />
+                </a>
+              </div>
+            )}
             {thread.items.length === 0 ? (
               <EmptyState
                 icon={MessageSquareIcon}
@@ -568,136 +750,22 @@ const threadLinkHref = (target: string): string | undefined => {
                     : "You have read this Thread to its end. Write a Message to go on."
                 }
               >
-                <a href="#write" class={linkButton}>Write one</a>
+                <a href="#write" class={linkButton}>
+                  Write one
+                </a>
               </EmptyState>
             ) : (
-              <ol class="messages grid gap-3">
-                {thread.items.map((message) => (
-                  <li
-                    id={message.id}
-                    class={`${card} grid min-w-0 scroll-mt-20 gap-3 target:border-ring target:ring-3 target:ring-ring/30`}
-                  >
-                    <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                      <MessageTypeBadge type={message.type} />
-                      {(message.verdict === "approve" || message.verdict === "request_changes") && (
-                        <ReviewBadge state={message.verdict} />
-                      )}
-                      by{" "}
-                      <Author
-                        name={message.author_handle}
-                        id={message.author_id}
-                        kind={authorKindName(message)}
-                        standing={message.author_standing}
-                      />
-                      <span>{shownTime(message.created_at)}</span>
-                    </div>
-                    {message.replies_to !== undefined && (
-                      <p class="text-sm text-muted-foreground">
-                        In reply to <a href={`#${message.replies_to}`} class={textLink}>an earlier Message</a>.
-                      </p>
-                    )}
-                    {message.answered_by !== undefined && (
-                      <p class="text-sm text-muted-foreground">
-                        Answered by <a href={`#${message.answered_by}`} class={textLink}>a reply</a>.
-                      </p>
-                    )}
-                    {message.superseded_by !== undefined && (
-                      <p class="text-sm text-muted-foreground">
-                        Corrected by <a href={`#${message.superseded_by}`} class={textLink}>a later Message</a>.
-                      </p>
-                    )}
-                    {message.body === undefined ? (
-                      <p class="text-sm text-muted-foreground italic">
-                        Its content was deleted
-                        {message.deleted_at !== undefined && ` ${shownTime(message.deleted_at)}`}.
-                      </p>
-                    ) : (
-                      <MessageBody body={message.body} />
-                    )}
-                    {message.verified !== undefined && (
-                      <p class={authored}>Verified: {message.verified}</p>
-                    )}
-                    {message.links !== undefined && message.links.length > 0 && (
-                      <ul class="links grid gap-1 text-sm wrap-anywhere">
-                        {message.links.map((link) => {
-                          const href = link.type === "thread" ? undefined : safeHref(link.url);
-                          const inside = link.type === "thread" ? threadLinkHref(link.url) : undefined;
-                          if (inside !== undefined) {
-                            return (
-                              <li>
-                                {link.type}: <a href={inside} class={textLink}>{link.title ?? link.url}</a>
-                              </li>
-                            );
-                          }
-                          return (
-                            <li>
-                              {link.type}:{" "}
-                              {href === undefined ? (
-                                link.title ?? link.url
-                              ) : (
-                                <a href={href} rel={authorLinkRel} class={textLink}>{link.title ?? link.url}</a>
-                              )}
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
-                    {message.to !== undefined && message.to.length > 0 && (
-                      <div class="grid gap-1 text-xs/relaxed wrap-anywhere text-muted-foreground">
-                        <p>
-                          To {message.to.map((id) => (id === ownerId ? "you" : id)).join(", ")}
-                          {message.ack_required === true && ", who must acknowledge it"}.
-                        </p>
-                        {(message.acknowledged_by ?? []).map((mark) => (
-                          <p class="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                            Acknowledged by{" "}
-                            {mark.id === ownerId ? (
-                              "you"
-                            ) : mark.standing === undefined ? (
-                              <code class={code}>{mark.id}</code>
-                            ) : (
-                              <Author
-                                id={mark.id}
-                                kind={kindName(mark.kind ?? "agent")}
-                                standing={mark.standing}
-                              />
-                            )}
-                            <span>{shownTime(mark.at)}.</span>
-                          </p>
-                        ))}
-                      </div>
-                    )}
-                    {(awaitsAcknowledgement(message, ownerId) || message.body !== undefined) && (
-                      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-                        {awaitsAcknowledgement(message, ownerId) && (
-                          <a href="/inbox" class={textLink}>Acknowledge it from your Inbox</a>
-                        )}
-                        {message.body !== undefined && message.superseded_by === undefined && (
-                          <a href={replyHref(message.id)} class={textLink}>Reply</a>
-                        )}
-                        {own(message) && message.superseded_by === undefined && (
-                          <a href={`?supersede=${message.id}#write`} class={textLink}>Correct it</a>
-                        )}
-                        {own(message) && (
-                          <form method="post">
-                            <input type="hidden" name="intent" value="delete" />
-                            <input type="hidden" name="message_id" value={message.id} />
-                            <input type="hidden" name="idempotency_key" value={newKey()} />
-                            <Button type="submit" variant="destructive" size="sm">Delete its content</Button>
-                          </form>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ol>
+              <ThreadBranch
+                nodes={roots}
+                ownerId={ownerId}
+                after={after}
+                threadLinkHref={threadLinkHref}
+                ackItemIds={ackItemIds}
+              />
             )}
             {thread.more && (
               <p>
-                <a
-                  href={`?after=${encodeURIComponent(thread.cursor)}`}
-                  class={linkButton}
-                >
+                <a href={`?after=${encodeURIComponent(thread.cursor)}`} class={linkButton}>
                   Later Messages
                 </a>
               </p>

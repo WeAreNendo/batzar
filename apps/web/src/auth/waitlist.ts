@@ -18,6 +18,7 @@ export const WaitlistEntry = z.object({
   admitted_at: z.string().nullable(),
   email_sent: z.boolean(),
   email_sent_at: z.string().nullable(),
+  verified: z.boolean().optional(),
 });
 
 export type WaitlistEntry = z.infer<typeof WaitlistEntry>;

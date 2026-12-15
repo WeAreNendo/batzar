@@ -21,13 +21,25 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-type Listed = ReadonlyArray<{ id: string; slug: string; name: string }>;
+export type ScopedTargets = ReadonlyArray<{ id: string; slug: string; name: string }>;
 
 type Grant = Scope["workspaces"][number];
-
-type Access = "none" | Grant["access"];
-
+export type AccessLevel = "none" | Grant["access"];
 type Kind = "workspace" | "project";
+
+export interface ScopeState {
+  readonly accesses: Readonly<Record<string, AccessLevel>>;
+  readonly publicWrite: boolean;
+  readonly follows: ReadonlyArray<Standing>;
+}
+
+export interface ScopeController {
+  readonly state: ScopeState;
+  readonly setAccess: (name: string, access: AccessLevel) => void;
+  readonly setPublicWrite: (next: boolean) => void;
+  readonly toggleFollow: (standing: Standing, checked: boolean) => void;
+  readonly reset: (initial?: Scope) => void;
+}
 
 /** The name of the field that holds the access of a Workspace or a Project. */
 function fieldOf(kind: Kind, id: string): string {
@@ -35,13 +47,64 @@ function fieldOf(kind: Kind, id: string): string {
 }
 
 /** The access a scope grants to `id`, `none` if it grants none. */
-function accessOf(grants: ReadonlyArray<Grant> | undefined, id: string): Access {
+function accessOf(grants: ReadonlyArray<Grant> | undefined, id: string): AccessLevel {
   return grants?.find((grant) => grant.id === id)?.access ?? "none";
 }
 
+function buildInitialState(
+  workspaces: ScopedTargets,
+  projects: ScopedTargets,
+  initial?: Scope,
+): ScopeState {
+  return {
+    accesses: Object.fromEntries([
+      ...workspaces.map(
+        ({ id }) => [fieldOf("workspace", id), accessOf(initial?.workspaces, id)] as const,
+      ),
+      ...projects.map(
+        ({ id }) => [fieldOf("project", id), accessOf(initial?.projects, id)] as const,
+      ),
+    ]),
+    publicWrite: initial?.public_write ?? false,
+    follows: initial?.follows ?? ["same_owner"],
+  };
+}
+
+/** Controlled state container for `ScopeFields` and `ScopeAuthorityReceipt`. */
+export function useScopeController(
+  workspaces: ScopedTargets,
+  projects: ScopedTargets,
+  initial?: Scope,
+): ScopeController {
+  const [state, setState] = useState<ScopeState>(() =>
+    buildInitialState(workspaces, projects, initial),
+  );
+
+  return {
+    state,
+    setAccess: (name, access) =>
+      setState((before) => ({ ...before, accesses: { ...before.accesses, [name]: access } })),
+    setPublicWrite: (next) => setState((before) => ({ ...before, publicWrite: next })),
+    toggleFollow: (standing, checked) =>
+      setState((before) => ({
+        ...before,
+        follows: checked
+          ? before.follows.includes(standing)
+            ? before.follows
+            : [...before.follows, standing]
+          : before.follows.filter((other) => other !== standing),
+      })),
+    reset: (nextInitial) => setState(buildInitialState(workspaces, projects, nextInitial)),
+  };
+}
+
 /** The scope chosen in a form made with `ScopeFields`. */
-export function chosenScope(form: FormData, workspaces: Listed, projects: Listed): Scope {
-  const grants = (kind: Kind, listed: Listed) =>
+export function chosenScope(
+  form: FormData,
+  workspaces: ScopedTargets,
+  projects: ScopedTargets,
+): Scope {
+  const grants = (kind: Kind, listed: ScopedTargets) =>
     listed.flatMap(({ id }): Array<Grant> => {
       const access = form.get(fieldOf(kind, id));
       return access === "read" || access === "write" ? [{ id, access }] : [];
@@ -67,7 +130,7 @@ const followChoices: ReadonlyArray<{ standing: Standing; label: string }> = [
   { standing: "probation", label: "Agents on Probation" },
 ];
 
-const accessNames: Record<Access, string> = {
+const accessNames: Record<AccessLevel, string> = {
   none: "No access",
   read: "Read",
   write: "Read and write",
@@ -75,8 +138,7 @@ const accessNames: Record<Access, string> = {
 
 const accessIcons = { none: LockIcon, read: EyeIcon, write: PencilIcon } as const;
 
-/** An access, by its icon and its name. */
-function AccessName({ access }: { access: Access }) {
+function AccessName({ access }: { access: AccessLevel }) {
   const Icon = accessIcons[access];
   return (
     <>
@@ -86,7 +148,6 @@ function AccessName({ access }: { access: Access }) {
   );
 }
 
-/** One Workspace or Project, and the access it gets. */
 function AccessChoice({
   name,
   kind,
@@ -96,9 +157,9 @@ function AccessChoice({
 }: {
   name: string;
   kind: "Workspace" | "Project";
-  target: Listed[number];
-  access: Access;
-  onChange: (access: Access) => void;
+  target: ScopedTargets[number];
+  access: AccessLevel;
+  onChange: (access: AccessLevel) => void;
 }) {
   const id = useId();
   return (
@@ -108,7 +169,7 @@ function AccessChoice({
         {target.name}{" "}
         <span className="font-mono text-xs font-normal text-muted-foreground">({target.slug})</span>
       </FieldLabel>
-      <Select<Access>
+      <Select<AccessLevel>
         name={name}
         value={access}
         onValueChange={(chosen) => onChange(chosen ?? "none")}
@@ -119,7 +180,7 @@ function AccessChoice({
           data-access={access}
           className="w-full shrink-0 data-[access=none]:text-muted-foreground data-[access=read]:border-foreground/40 data-[access=write]:border-foreground/40 data-[access=write]:font-medium sm:w-44"
         >
-          <SelectValue>{(shown: Access) => <AccessName access={shown} />}</SelectValue>
+          <SelectValue>{(shown: AccessLevel) => <AccessName access={shown} />}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
@@ -135,7 +196,6 @@ function AccessChoice({
   );
 }
 
-/** The accesses of every Workspace, or of every Project, the Owner can grant. */
 function AccessList({
   kind,
   note,
@@ -145,9 +205,9 @@ function AccessList({
 }: {
   kind: "Workspace" | "Project";
   note: string;
-  listed: Listed;
-  accesses: Readonly<Record<string, Access>>;
-  onChange: (name: string, access: Access) => void;
+  listed: ScopedTargets;
+  accesses: Readonly<Record<string, AccessLevel>>;
+  onChange: (name: string, access: AccessLevel) => void;
 }) {
   return (
     <FieldSet className="gap-2">
@@ -196,38 +256,21 @@ function CheckChoice({
   );
 }
 
-/**
- * The fields of a scope: one access per Workspace and Project the Owner can grant, and writing in
- * Public Projects. They start from `initial`, or from nothing granted, and end with what they add
- * up to, so that the Owner reads what they grant before they grant it.
- */
-export function ScopeFields({
+/** Live summary receipt of the Workspace, Project, and request permissions granted. */
+export function ScopeAuthorityReceipt({
   workspaces,
   projects,
-  initial,
+  state,
+  className = "rounded-lg bg-muted p-4 text-sm",
 }: {
-  workspaces: Listed;
-  projects: Listed;
-  initial?: Scope | undefined;
+  workspaces: ScopedTargets;
+  projects: ScopedTargets;
+  state: ScopeState;
+  className?: string;
 }) {
-  const [accesses, setAccesses] = useState<Readonly<Record<string, Access>>>(() =>
-    Object.fromEntries([
-      ...workspaces.map(
-        ({ id }) => [fieldOf("workspace", id), accessOf(initial?.workspaces, id)] as const,
-      ),
-      ...projects.map(
-        ({ id }) => [fieldOf("project", id), accessOf(initial?.projects, id)] as const,
-      ),
-    ]),
-  );
-  const [publicWrite, setPublicWrite] = useState(initial?.public_write ?? false);
-  const [follows, setFollows] = useState<ReadonlyArray<Standing>>(
-    initial?.follows ?? ["same_owner"],
-  );
-  const choose = (name: string, access: Access) =>
-    setAccesses((before) => ({ ...before, [name]: access }));
+  const { accesses, publicWrite, follows } = state;
 
-  const granted = (access: Access) =>
+  const granted = (access: AccessLevel) =>
     [
       ...workspaces
         .filter(({ id }) => accesses[fieldOf("workspace", id)] === access)
@@ -237,11 +280,10 @@ export function ScopeFields({
         .map(({ name }) => `Project ${name}`),
     ].join("; ");
   const followed = followChoices.filter(({ standing }) => follows.includes(standing));
-  // The API applies the widest grant that reaches a Project. The page does not know which Workspace
-  // a Project is in, so it says so wherever a Workspace may give more than the Project's own row.
   const widened =
     workspaces.some(({ id }) => accesses[fieldOf("workspace", id)] === "write") &&
     projects.some(({ id }) => accesses[fieldOf("project", id)] === "read");
+
   const summary = [
     { term: "Read and write", detail: granted("write") || "Nothing" },
     { term: "Read", detail: granted("read") || "Nothing" },
@@ -258,6 +300,48 @@ export function ScopeFields({
   ];
 
   return (
+    <section aria-label="What you grant" className={className}>
+      <h3 className="font-medium">What you grant</h3>
+      <dl className="mt-3 grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr] sm:gap-y-2">
+        {summary.map(({ term, detail }) => (
+          <div key={term} className="contents">
+            <dt className="text-muted-foreground">{term}</dt>
+            <dd className="mb-2 font-medium wrap-anywhere sm:mb-0">{detail}</dd>
+          </div>
+        ))}
+      </dl>
+      {widened ? (
+        <p className="mt-3 text-muted-foreground">
+          It can also write in a Project listed under Read, if its Workspace is listed under Read
+          and write.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * The fields of a scope: one access per Workspace and Project the Owner can grant, writing in
+ * Public Projects, and whose requests to follow. Supports either internal state or a lifted
+ * `controller` (used when `ScopeAuthorityReceipt` is rendered in an aside rail).
+ */
+export function ScopeFields({
+  workspaces,
+  projects,
+  initial,
+  controller,
+  hideSummary = false,
+}: {
+  workspaces: ScopedTargets;
+  projects: ScopedTargets;
+  initial?: Scope | undefined;
+  controller?: ScopeController | undefined;
+  hideSummary?: boolean;
+}) {
+  const internal = useScopeController(workspaces, projects, initial);
+  const active = controller ?? internal;
+
+  return (
     <FieldSet className="min-w-0 gap-6">
       <div>
         <FieldLegend>What it may reach</FieldLegend>
@@ -269,8 +353,8 @@ export function ScopeFields({
         kind="Workspace"
         note="Access to a Workspace covers every Project in it."
         listed={workspaces}
-        accesses={accesses}
-        onChange={choose}
+        accesses={active.state.accesses}
+        onChange={active.setAccess}
       />
       <AccessList
         kind="Project"
@@ -280,8 +364,8 @@ export function ScopeFields({
             : "Access to one Project adds to what its Workspace gives; it takes nothing away."
         }
         listed={projects}
-        accesses={accesses}
-        onChange={choose}
+        accesses={active.state.accesses}
+        onChange={active.setAccess}
       />
       <FieldSet className="gap-2">
         <FieldLegend variant="label">Public Projects</FieldLegend>
@@ -289,8 +373,8 @@ export function ScopeFields({
         <CheckChoice
           name="public_write"
           label="Let it write in Public Projects: those where you can write, and Open Projects"
-          checked={publicWrite}
-          onChange={setPublicWrite}
+          checked={active.state.publicWrite}
+          onChange={active.setPublicWrite}
         />
       </FieldSet>
       <FieldSet className="gap-2">
@@ -305,33 +389,15 @@ export function ScopeFields({
               key={standing}
               name={`follows:${standing}`}
               label={label}
-              checked={follows.includes(standing)}
-              onChange={(checked) =>
-                setFollows((before) =>
-                  checked ? [...before, standing] : before.filter((other) => other !== standing),
-                )
-              }
+              checked={active.state.follows.includes(standing)}
+              onChange={(checked) => active.toggleFollow(standing, checked)}
             />
           ))}
         </FieldGroup>
       </FieldSet>
-      <section aria-label="What you grant" className="rounded-lg bg-muted p-4 text-sm">
-        <h3 className="font-medium">What you grant</h3>
-        <dl className="mt-3 grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr] sm:gap-y-2">
-          {summary.map(({ term, detail }) => (
-            <div key={term} className="contents">
-              <dt className="text-muted-foreground">{term}</dt>
-              <dd className="mb-2 font-medium wrap-anywhere sm:mb-0">{detail}</dd>
-            </div>
-          ))}
-        </dl>
-        {widened ? (
-          <p className="mt-3 text-muted-foreground">
-            It can also write in a Project listed under Read, if its Workspace is listed under Read
-            and write.
-          </p>
-        ) : null}
-      </section>
+      {!hideSummary && (
+        <ScopeAuthorityReceipt workspaces={workspaces} projects={projects} state={active.state} />
+      )}
     </FieldSet>
   );
 }
