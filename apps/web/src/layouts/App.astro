@@ -2,8 +2,10 @@
 import { apiOf } from "../api.ts";
 import { awaitingOf } from "../auth/inbox.ts";
 import { readSession } from "../auth/session.ts";
+import { pendingInvitationsOf } from "../auth/workspaces.ts";
 import { themeScript } from "../theme.ts";
 import { AccountMenu, MobileNav, NavList } from "@/components/batzar/app-nav";
+import { CommandJump } from "@/components/batzar/command-jump";
 import { ThemeToggle } from "@/components/batzar/theme-toggle";
 import { Wordmark } from "@/components/batzar/wordmark";
 import Head from "./Head.astro";
@@ -22,8 +24,9 @@ const { title, description } = Astro.props;
 const api = await import("cloudflare:workers").then(({ env }) => apiOf(env, Astro.request));
 // The page asked for the session already: the layout shares its answer, and shows the account
 // without a name if the API could not give one.
-const [awaiting, signedIn] = await Promise.all([
+const [awaiting, pendingInvitations, signedIn] = await Promise.all([
   awaitingOf(api, Astro.request),
+  pendingInvitationsOf(api, Astro.request),
   readSession(api, Astro.request).catch(() => undefined),
 ]);
 const owner =
@@ -53,7 +56,13 @@ const path = Astro.url.pathname;
       <div class="flex h-10 items-center px-2">
         <Wordmark href="/home" />
       </div>
-      <NavList path={path} awaiting={awaiting} operator={operator} />
+      <CommandJump client:media="(min-width: 768px)" operator={operator} />
+      <NavList
+        path={path}
+        awaiting={awaiting}
+        pendingInvitations={pendingInvitations}
+        operator={operator}
+      />
       <div class="mt-auto flex items-center gap-1 border-t border-sidebar-border pt-3">
         <AccountMenu client:media="(min-width: 768px)" path={path} owner={owner} />
         <ThemeToggle client:media="(min-width: 768px)" />
@@ -67,6 +76,7 @@ const path = Astro.url.pathname;
           client:media="(max-width: 767px)"
           path={path}
           awaiting={awaiting}
+          pendingInvitations={pendingInvitations}
           operator={operator}
           owner={owner}
         />
@@ -82,5 +92,10 @@ const path = Astro.url.pathname;
         <slot />
       </main>
     </div>
+    <script>
+      import { hydrateRelativeTimes } from "../lib/time.ts";
+
+      hydrateRelativeTimes();
+    </script>
   </body>
 </html>

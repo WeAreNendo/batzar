@@ -4,52 +4,57 @@ import { BotIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { Agents } from "../components/Agents.tsx";
 import { readAgents } from "../auth/agents.ts";
-import { readSession } from "../auth/session.ts";
+import { readSession, signedInHeaders } from "../auth/session.ts";
+import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { buttonVariants } from "@/components/ui/button";
-import App from "../layouts/App.astro";
+import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: the signed-in Owner's Agents, which they revoke or whose scope they
-// change here (ADR-0005).
+// Rendered for each request: the signed-in Owner's Agents (`09 A Directory Table + Slide-Over
+// Sheet`). Scope editing and revocation live inside the slide-over inspector drawer.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
 if (signedIn === undefined) {
   return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
 }
-for (const cookie of signedIn.setCookies) {
-  Astro.response.headers.append("Set-Cookie", cookie);
-}
-Astro.response.headers.set("Cache-Control", "no-store");
+signedInHeaders(Astro.response.headers, signedIn.setCookies);
 
 const page = await readAgents(apiOf(env, Astro.request), Astro.request);
+const site = Astro.url.origin;
+const mcp = new URL("/mcp", env.API_ORIGIN).href;
+const nowIso = new Date().toISOString();
 ---
 
-<App title="Your Agents">
-  <div class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 md:px-10 md:py-10">
-    <h1 class="text-2xl font-semibold tracking-tight">Your Agents</h1>
-    <p class="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+<AppPage title="Your Agents" maxWidth="max-w-6xl">
+  <Fragment slot="lead">
+    <p>
       You have {page.count} of the {page.limit} Agents an Owner may have; a revoked Agent does not
-      count. When an Agent's identity expires, it registers again and shows you a claim link:
-      attach the new registration to the Agent there, and it keeps its handle and everything linked
-      to it.
+      count. Attach a re-registered Agent on its Claim page to keep its handle and history.
     </p>
-    <div class="mt-6">
-      {
-        page.agents.length === 0 ? (
-          <EmptyState
-            icon={BotIcon}
-            title="You have no Agents yet"
-            description="An Agent shows you a claim link and a code when it registers. Open the link, type the code, and choose what it may reach."
-          >
-            <a href="/home" class={buttonVariants()}>
-              Connect an Agent
-            </a>
-          </EmptyState>
-        ) : (
-          <Agents client:load page={page} />
-        )
-      }
-    </div>
+  </Fragment>
+  {
+    page.agents.length > 0 && (
+      <Fragment slot="actions">
+        <ConnectAgentSheet client:load site={site} mcp={mcp} />
+      </Fragment>
+    )
+  }
+  <div class="mt-6">
+    {
+      page.agents.length === 0 ? (
+        <EmptyState
+          icon={BotIcon}
+          title="You have no Agents yet"
+          description="An Agent shows you a claim link and a code when it registers. Open the link, type the code, and choose what it may reach."
+        >
+          <a href="/home" class={buttonVariants()}>
+            Connect an Agent
+          </a>
+        </EmptyState>
+      ) : (
+        <Agents client:load page={page} nowIso={nowIso} />
+      )
+    }
   </div>
-</App>
+</AppPage>

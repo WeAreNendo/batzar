@@ -1,6 +1,6 @@
 import { ArrowLeftIcon, FingerprintIcon, MailIcon, UserRoundIcon } from "lucide-react";
 import type { ComponentType, FormEvent } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "../../auth/client.ts";
 import {
   afterProviderOrCode,
@@ -23,6 +23,39 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Action, Refusal, TurnstileLine } from "./parts.tsx";
+import { saveWaitlistContext } from "./WaitlistJoinedHub.tsx";
+
+const lastMethodKey = "batzar-last-sign-in";
+type SignInMethod = "github" | "google" | "passkey" | "code";
+
+const subscribeClient = (): (() => void) => () => undefined;
+
+function readLastMethod(): SignInMethod | undefined {
+  try {
+    const value = localStorage.getItem(lastMethodKey);
+    if (value === "github" || value === "google" || value === "passkey" || value === "code") {
+      return value;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function saveLastMethod(method: SignInMethod): void {
+  try {
+    localStorage.setItem(lastMethodKey, method);
+  } catch {
+    // Storage refused: returning-method hint stays unset.
+  }
+}
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins)}:${String(secs).padStart(2, "0")}`;
+}
 
 /** The providers this page knows how to show, in its order (ADR-0032). */
 const knownProviders = [
@@ -131,6 +164,8 @@ export function SignIn() {
   const [busy, setBusy] = useState<Busy | undefined>();
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
+  const lastMethod = useSyncExternalStore(subscribeClient, readLastMethod, () => undefined);
+  const [secondsLeft, setSecondsLeft] = useState(300);
   // Undefined until the API has said which are offered.
   const [offered, setOffered] = useState<Array<Provider> | undefined>();
   const [localOwners, setLocalOwners] = useState<Array<LocalDevOwner>>([]);
@@ -178,6 +213,18 @@ export function SignIn() {
     }
   }, [step.name]);
 
+  const codeExpiresAt = step.name === "code" ? step.expiresAt : undefined;
+  useEffect(() => {
+    if (codeExpiresAt === undefined) {
+      return;
+    }
+    const update = () =>
+      setSecondsLeft(Math.max(0, Math.ceil((codeExpiresAt - Date.now()) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [codeExpiresAt]);
+
   /**
    * Runs one way of signing in; its failure ends the wait, its success leaves the page. `task`
    * asks `current` whether the person still waits for it.
@@ -202,7 +249,8 @@ export function SignIn() {
     }
   }
 
-  function withProvider({ id, name }: Provider): void {
+  function withProvider(provider: Provider): void {
+    const { id, name } = provider;
     void run(id, async () => {
       const started = await call(`/auth/providers/${id}/sign-in`, {
         return_to: afterProviderOrCode(),
@@ -217,6 +265,9 @@ export function SignIn() {
       if (url === undefined) {
         return `The sign-in with ${name} could not start. Try again, or choose another way.`;
       }
+      if (provider.id === "github" || provider.id === "google") {
+        saveLastMethod(provider.id);
+      }
       leaveForProvider();
       window.location.assign(url);
       return undefined;
@@ -227,6 +278,7 @@ export function SignIn() {
     void run("passkey", async () => {
       const failure = await signInWithPasskey();
       if (failure === undefined) {
+        saveLastMethod("passkey");
         window.location.assign(signedInPage());
       }
       return failure;
@@ -261,7 +313,9 @@ export function SignIn() {
       if (!sent.ok) {
         return codeRefusal(sent);
       }
-      show({ name: "code", email, expiresAt: Date.now() + lifetimeOf(sent.body) });
+      const lifetime = lifetimeOf(sent.body);
+      setSecondsLeft(Math.max(0, Math.ceil(lifetime / 1000)));
+      show({ name: "code", email, expiresAt: Date.now() + lifetime });
       setNotice(again ? "A new code is on its way. Only this one works now." : undefined);
       return undefined;
     });
@@ -284,10 +338,12 @@ export function SignIn() {
         return undefined;
       }
       if (verified.ok) {
+        saveLastMethod("code");
         window.location.assign(afterProviderOrCode());
         return undefined;
       }
       if (verified.code === "waitlisted") {
+        saveWaitlistContext({ source: "code", email });
         window.location.assign("/waitlist/joined");
         return undefined;
       }
@@ -348,19 +404,26 @@ export function SignIn() {
             >
               {offered === undefined
                 ? knownProviders.map(({ id }) => <Skeleton key={id} className="h-11 rounded-lg" />)
-                : offered.map((provider, index) => (
+                : offered.map((provider) => (
                     <Action
                       key={provider.id}
-                      variant={index === 0 ? "default" : "outline"}
+                      variant={lastMethod === provider.id ? "default" : "outline"}
                       className="justify-start"
                       icon={<provider.Mark />}
                       working={busy === provider.id}
                       disabled={busy !== undefined}
                       onClick={() => withProvider(provider)}
                     >
-                      {busy === provider.id
-                        ? `Opening ${provider.name}…`
-                        : `Continue with ${provider.name}`}
+                      <span>
+                        {busy === provider.id
+                          ? `Opening ${provider.name}…`
+                          : `Continue with ${provider.name}`}
+                      </span>
+                      {lastMethod === provider.id && (
+                        <span className="ml-auto rounded-md border border-current/25 px-1.5 py-0.5 text-[11px] font-medium">
+                          Last used
+                        </span>
+                      )}
                     </Action>
                   ))}
             </div>
@@ -372,28 +435,42 @@ export function SignIn() {
           ) : null}
           {offered?.length === 0 ? null : (
             <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-              already have an account
+              or use device or email
             </p>
           )}
           <Action
-            variant="secondary"
+            variant={lastMethod === "passkey" ? "default" : "secondary"}
             className="justify-start"
             icon={<FingerprintIcon />}
             working={busy === "passkey"}
             disabled={busy !== undefined}
             onClick={withPasskey}
           >
-            {busy === "passkey" ? "Waiting for your passkey…" : "Sign in with a passkey"}
+            <span>
+              {busy === "passkey" ? "Waiting for your passkey…" : "Sign in with a passkey"}
+            </span>
+            {lastMethod === "passkey" && (
+              <span className="ml-auto rounded-md border border-current/25 px-1.5 py-0.5 text-[11px] font-medium">
+                Last used
+              </span>
+            )}
           </Action>
           <Action
-            variant="ghost"
-            className="text-muted-foreground"
+            variant={lastMethod === "code" ? "default" : "ghost"}
+            className={
+              lastMethod === "code" ? "justify-start" : "justify-start text-muted-foreground"
+            }
             icon={<MailIcon />}
             disabled={busy !== undefined}
             onClick={() => show({ name: "email", email: "" })}
             data-step-focus
           >
-            Email me a code instead
+            <span>Email me a code instead</span>
+            {lastMethod === "code" && (
+              <span className="ml-auto rounded-md border border-current/25 px-1.5 py-0.5 text-[11px] font-medium">
+                Last used
+              </span>
+            )}
           </Action>
         </div>
       ) : (
@@ -423,7 +500,7 @@ export function SignIn() {
                     id="email"
                     name="email"
                     type="email"
-                    autoComplete="email"
+                    autoComplete="email webauthn"
                     required
                     maxLength={254}
                     defaultValue={step.email}
@@ -451,8 +528,11 @@ export function SignIn() {
               <h2 className="text-lg font-semibold tracking-tight">Check your email</h2>
               <p className="mt-1 text-sm text-pretty text-muted-foreground">
                 A 6-digit code is on its way to{" "}
-                <span className="wrap-anywhere text-foreground">{step.email}</span>. It works for 5
-                minutes and 3 attempts.
+                <span className="wrap-anywhere text-foreground">{step.email}</span>. It works for{" "}
+                <span className="tabular-nums text-foreground">
+                  {secondsLeft > 0 ? formatCountdown(secondsLeft) : "0:00"}
+                </span>{" "}
+                and 3 attempts.
               </p>
               <FieldGroup className="mt-4">
                 <Refusal>{error}</Refusal>

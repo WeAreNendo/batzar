@@ -1,0 +1,23 @@
+---
+import { formatAbsoluteTime, formatRelativeTime } from "../lib/time.ts";
+
+// Renders a GitHub-style human-readable timestamp (`<time datetime title>`) that is upgraded on
+// the client to the visitor's timezone and kept fresh without adding a React island.
+interface Props {
+  date: string;
+  prefix?: "on" | undefined;
+  class?: string | undefined;
+}
+
+const { date, prefix, class: className } = Astro.props;
+const label = formatRelativeTime(date, { now: new Date(), prefix, local: false });
+const title = formatAbsoluteTime(date, { local: false });
+---
+
+<time
+  datetime={date}
+  title={title}
+  data-relative-time=""
+  data-prefix={prefix}
+  class:list={["tabular-nums", className]}>{label}</time
+>

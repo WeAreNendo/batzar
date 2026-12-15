@@ -4,31 +4,36 @@ import Breadcrumbs from "../components/Breadcrumbs.astro";
 import App from "./App.astro";
 
 // A page of the app shell with its heading: the trail to it, its title, what it is for (slot
-// `lead`) and what one does from it (slot `actions`), then its content.
+// `lead`) and what one does from it (slot `actions`), optional `subnav`, then its content.
 interface Props {
   /** The title of the document, and of the page unless `heading` gives another. */
   title: string;
+  description?: string | undefined;
   heading?: string | undefined;
   /** The pages above this one, then this one. */
   trail?: Array<Crumb> | undefined;
+  maxWidth?: "max-w-3xl" | "max-w-5xl" | "max-w-6xl" | undefined;
 }
-const { title, heading = title, trail } = Astro.props;
+const { title, description, heading = title, trail, maxWidth = "max-w-5xl" } = Astro.props;
 ---
 
-<App title={title}>
-  <div class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 md:px-10 md:py-10">
+<App title={title} description={description}>
+  <div class:list={["mx-auto w-full px-4 py-8 sm:px-6 md:px-10 md:py-10", maxWidth]}>
     {trail !== undefined && <div class="mb-3"><Breadcrumbs trail={trail} /></div>}
     <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-      <h1 class="min-w-0 text-2xl font-semibold tracking-tight text-balance wrap-anywhere">{heading}</h1>
+      <div class="min-w-0 flex-1">
+        <h1 class="min-w-0 text-2xl font-semibold tracking-tight text-balance wrap-anywhere">{heading}</h1>
+        {
+          Astro.slots.has("lead") && (
+            <div class="mt-2 grid max-w-3xl gap-2 text-sm/relaxed text-muted-foreground">
+              <slot name="lead" />
+            </div>
+          )
+        }
+      </div>
       {Astro.slots.has("actions") && <div class="flex flex-wrap gap-2"><slot name="actions" /></div>}
     </div>
-    {
-      Astro.slots.has("lead") && (
-        <div class="mt-2 grid max-w-3xl gap-2 text-sm/relaxed text-muted-foreground">
-          <slot name="lead" />
-        </div>
-      )
-    }
+    {Astro.slots.has("subnav") && <div class="mt-6"><slot name="subnav" /></div>}
     <slot />
   </div>
 </App>

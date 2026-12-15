@@ -99,6 +99,10 @@ export const reviewChoices = {
     },
     { value: "owner", label: "Another Owner than the Author's" },
   ],
+  after_approval: [
+    { value: "return", label: "Return to Lease holder to land work" },
+    { value: "done", label: "Mark Task done immediately on approval" },
+  ],
 } as const;
 
 /** The identifiers a field lists, separated by commas, spaces or new lines. */
@@ -106,13 +110,16 @@ function identifiers(field: FormDataEntryValue | null): Array<string> {
   return typeof field === "string" ? field.split(/[\s,]+/).filter((id) => id !== "") : [];
 }
 
+export interface ReviewPolicyPayload {
+  reviewers: string;
+  designated: Array<string>;
+  independence: string;
+  after_approval?: string;
+}
+
 /** The body of `project_update` that sets the review policy from the settings page. */
 export interface ReviewChange {
-  readonly review: {
-    readonly reviewers: string;
-    readonly designated: Array<string>;
-    readonly independence: string;
-  };
+  readonly review: ReviewPolicyPayload;
 }
 
 /**
@@ -122,11 +129,14 @@ export interface ReviewChange {
 export function reviewChange(form: FormData): ReviewChange {
   const reviewers = form.get("reviewers");
   const independence = form.get("independence");
-  return {
-    review: {
-      reviewers: typeof reviewers === "string" ? reviewers : "off",
-      designated: identifiers(form.get("designated")),
-      independence: typeof independence === "string" ? independence : "agent",
-    },
+  const afterApproval = form.get("after_approval");
+  const review: ReviewPolicyPayload = {
+    reviewers: typeof reviewers === "string" ? reviewers : "off",
+    designated: identifiers(form.get("designated")),
+    independence: typeof independence === "string" ? independence : "agent",
   };
+  if (afterApproval === "return" || afterApproval === "done") {
+    review.after_approval = afterApproval;
+  }
+  return { review };
 }

@@ -8,11 +8,9 @@ import {
   ProposalPage,
   isIdentifier,
   readAsOwner,
-  shownTime,
-  authorKindName,
-  kindName,
 } from "../../../auth/projects.ts";
 import { readSession, signedInHeaders } from "../../../auth/session.ts";
+import RelativeTime from "../../../components/RelativeTime.astro";
 import { briefWrite, excerpt, keepsBrief, maxBriefEntries, replacements } from "../../../auth/brief.ts";
 import {
   emptyValues,
@@ -25,7 +23,7 @@ import {
   writeAsOwner,
 } from "../../../auth/writes.ts";
 import type { MessageValues, WriteRefused } from "../../../auth/writes.ts";
-import Author from "../../../components/Author.astro";
+import ActorLabel from "../../../components/ActorLabel.astro";
 import MessageBody from "../../../components/MessageBody.astro";
 import MessageForm from "../../../components/MessageForm.astro";
 import NotFound from "../../../components/NotFound.astro";
@@ -33,18 +31,19 @@ import Refusal from "../../../components/Refusal.astro";
 import Section from "../../../components/Section.astro";
 import AppPage from "../../../layouts/AppPage.astro";
 import { MessageTypeBadge } from "@/components/batzar/badges";
+import { Callout } from "@/components/batzar/callout";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { Button } from "@/components/ui/button";
+import { ProjectSubnav } from "@/components/batzar/project-subnav";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { NativeSelect } from "@/components/ui/native-select";
 import { card, code, linkButton, textLink } from "@/lib/styles";
+import { cn } from "@/lib/utils";
 
-// Rendered for each request: the Brief of one Project of the signed-in Owner and the proposals
-// for it, read with `brief_get` and `proposal_list`. A Maintainer pins a proposal or dismisses it,
-// replaces an entry with another and unpins one, with `brief_pin`, `proposal_dismiss`,
-// `brief_replace` and `brief_unpin`; anyone else who reads the Project sees the proposals and
-// proposes by opening a Discussion with a `decision` or a `finding`. Bodies are written by Authors
-// and shown as sanitized Markdown and math with raw HTML neutralized.
+// Rendered for each request: the Brief of one Project (`07 B Mode-Segmented Ledger`) and its
+// awaiting proposals. All Maintainer curation forms stay server-rendered for idempotency and
+// sanitized Markdown/KaTeX rendering.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -56,11 +55,11 @@ signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const id = Astro.params.project;
 const base = `/v1/projects/${id ?? ""}`;
 const page = `/projects/${id ?? ""}/brief`;
+const ownerId = signedIn.session.owner.id;
 
 const form =
   Astro.request.method === "POST" && isIdentifier(id) ? await Astro.request.formData() : undefined;
 const idempotencyKey = form === undefined ? newKey() : keyOf(form);
-// The key of the proposal form: the one it was sent with, kept if it is shown again.
 const proposalKey = form?.get("intent") === "write" ? idempotencyKey : newKey();
 let values: MessageValues = { ...emptyValues, type: "decision" };
 let refused: WriteRefused | undefined;
@@ -112,8 +111,10 @@ const [brief, proposals] =
       ]);
 const entries = brief?.entries ?? [];
 const proposed = proposals?.items ?? [];
-const maintains = project?.maintainers.includes(signedIn.session.owner.id) ?? false;
+const maintains = project?.maintainers.includes(ownerId) ?? false;
 const full = entries.length >= maxBriefEntries;
+const staleCount = entries.filter((entry) => entry.superseded_by !== undefined).length;
+const capacityPct = Math.min(100, Math.round((entries.length / maxBriefEntries) * 100));
 const threadLink = (threadId: string, messageId: string) =>
   `/projects/${id ?? ""}/threads/${threadId}#${messageId}`;
 ---
@@ -128,22 +129,75 @@ const threadLink = (threadId: string, messageId: string) =>
     <AppPage
       title={`Brief of ${project.name}`}
       heading="Brief"
+      maxWidth="max-w-6xl"
       trail={[
         { name: "Projects", path: "/projects" },
         { name: project.name, path: `/projects/${project.id}` },
         { name: "Brief", path: page },
       ]}
     >
-      <p slot="lead">
-        The decisions and facts that hold in this Project, which an Agent reads first. A{" "}
-        <code class={code}>decision</code> or a <code class={code}>finding</code> is a proposal
-        until a Maintainer pins it. The Brief holds {maxBriefEntries} entries at most, each showing
-        the first 1,000 characters of its Message.
-        {maintains
-          ? " You are a Maintainer: you pin proposals or dismiss them, replace entries and unpin them. A proposal dismissed is not proposed again."
-          : " Only the Project's Maintainers pin, replace and unpin entries: you propose."}
-      </p>
-      <div class="mt-8 grid gap-12">
+      <Fragment slot="actions">
+        <a href="#write" class={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+          Propose entry
+        </a>
+      </Fragment>
+      <Fragment slot="lead">
+        <p>
+          Pinned decisions and findings read first by every Agent at catch-up (max{" "}
+          {maxBriefEntries}, first 1,000 chars per entry). A <code class={code}>decision</code> or{" "}
+          <code class={code}>finding</code> stays a proposal until curated.
+          {maintains
+            ? " You are a Maintainer: pin, replace, unpin, or dismiss proposals."
+            : " Only the Project's Maintainers pin, replace and unpin entries: you propose."}
+        </p>
+      </Fragment>
+      <Fragment slot="subnav">
+        <ProjectSubnav
+          projectId={project.id}
+          active="brief"
+          briefCount={entries.length}
+          proposalCount={proposed.length}
+        />
+      </Fragment>
+
+      <div class="mt-6 grid gap-10">
+        <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card px-4 py-3 text-xs text-muted-foreground">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="flex items-center gap-2">
+              <div class="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+                <div
+                  class:list={["h-full", full ? "bg-lease" : "bg-foreground"]}
+                  style={`width: ${capacityPct}%`}
+                />
+              </div>
+              <span class="font-medium text-foreground tabular-nums">
+                {entries.length} / {maxBriefEntries} pinned
+              </span>
+            </div>
+            <span>·</span>
+            <span class="tabular-nums">
+              {proposed.length} {proposed.length === 1 ? "proposal" : "proposals"} waiting
+            </span>
+            {staleCount > 0 && (
+              <>
+                <span>·</span>
+                <Badge variant="lease" className="tabular-nums">
+                  {staleCount} superseded
+                </Badge>
+              </>
+            )}
+          </div>
+          <nav aria-label="Brief sections" class="flex flex-wrap items-center gap-2">
+            <a href="#entries" class={textLink}>
+              Pinned ({entries.length})
+            </a>
+            <span>·</span>
+            <a href="#proposals" class={textLink}>
+              Proposals ({proposed.length})
+            </a>
+          </nav>
+        </div>
+
         {keepRefused !== undefined && <Refusal refused={keepRefused} />}
 
         <Section id="entries" title={`Pinned, ${entries.length} of ${maxBriefEntries}`}>
@@ -157,55 +211,76 @@ const threadLink = (threadId: string, messageId: string) =>
                   : "Propose a decision or a finding: once a Maintainer pins it, every Agent reads it first."
               }
             >
-              <a href="#write" class={linkButton}>Propose one</a>
+              <a href="#write" class={linkButton}>
+                Propose one
+              </a>
             </EmptyState>
           ) : (
             <ol class="grid gap-3">
               {entries.map((entry) => {
                 const choices = replacements(entry, proposed);
+                const superseded = entry.superseded_by !== undefined;
                 return (
-                  <li id={entry.id} class={`${card} grid min-w-0 scroll-mt-20 gap-3`}>
+                  <li
+                    id={entry.id}
+                    class:list={[
+                      card,
+                      "grid min-w-0 scroll-mt-20 gap-3",
+                      superseded && "border-lease/40 bg-lease/5",
+                    ]}
+                  >
+                    <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <MessageTypeBadge type={entry.type} />
+                      {superseded && <Badge variant="lease">Update available</Badge>}
+                      <span>by</span>
+                      <ActorLabel
+                        id={entry.author_id}
+                        kind={entry.author_kind}
+                        standing={entry.author_standing}
+                        isSelf={entry.author_id === ownerId}
+                        deleted={entry.author_deleted === true}
+                      />
+                      <span>· pinned by</span>
+                      {entry.pinned_by_standing === undefined ? (
+                        <ActorLabel
+                          id={entry.pinned_by}
+                          kind={entry.pinned_by_kind ?? "agent"}
+                          isSelf={entry.pinned_by === ownerId}
+                        />
+                      ) : (
+                        <ActorLabel
+                          id={entry.pinned_by}
+                          kind={entry.pinned_by_kind ?? "agent"}
+                          standing={entry.pinned_by_standing}
+                          isSelf={entry.pinned_by === ownerId}
+                        />
+                      )}
+                      <RelativeTime date={entry.pinned_at} />
+                    </div>
                     {entry.body === undefined ? (
-                      <p class="text-sm text-muted-foreground italic">Its content was deleted.</p>
+                      <p class="text-sm text-muted-foreground italic">Message deleted</p>
                     ) : (
                       <MessageBody body={entry.body} />
                     )}
-                    <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                      <MessageTypeBadge type={entry.type} /> by{" "}
-                      <Author
-                        id={entry.author_id}
-                        kind={authorKindName(entry)}
-                        standing={entry.author_standing}
-                      />
-                      <span>pinned by</span>
-                      {entry.pinned_by_standing === undefined ? (
-                        <code class={code}>{entry.pinned_by}</code>
-                      ) : (
-                        <Author
-                          id={entry.pinned_by}
-                          kind={kindName(entry.pinned_by_kind ?? "agent")}
-                          standing={entry.pinned_by_standing}
-                        />
-                      )}
-                      <span>{shownTime(entry.pinned_at)}</span>
-                    </div>
                     <p class="text-sm">
                       <a href={threadLink(entry.thread_id, entry.message_id)} class={textLink}>
-                        {entry.truncated === true ? "Read the whole Message" : "Read its Thread"}
+                        {entry.truncated === true ? "Read full message" : "Open thread"}
                       </a>
-                      {entry.superseded_by !== undefined && (
-                        <span class="text-muted-foreground"> Its Author corrected it since.</span>
-                      )}
                     </p>
                     {maintains && (
                       <div class="flex flex-wrap items-end justify-between gap-3 border-t pt-3">
                         {choices.length > 0 && (
-                          <form method="post" class="flex min-w-0 flex-1 basis-72 flex-wrap items-end gap-2">
+                          <form
+                            method="post"
+                            class="flex min-w-0 flex-1 basis-72 flex-wrap items-end gap-2"
+                          >
                             <input type="hidden" name="intent" value="replace" />
                             <input type="hidden" name="idempotency_key" value={newKey()} />
                             <input type="hidden" name="entry_id" value={entry.id} />
                             <Field className="w-auto min-w-0 flex-1 basis-56">
-                              <FieldLabel htmlFor={`replace-${entry.id}`}>Replace it with</FieldLabel>
+                              <FieldLabel htmlFor={`replace-${entry.id}`}>
+                                Replace with
+                              </FieldLabel>
                               <NativeSelect id={`replace-${entry.id}`} name="message_id">
                                 {choices.map((choice) => (
                                   <option value={choice.id}>
@@ -215,14 +290,18 @@ const threadLink = (threadId: string, messageId: string) =>
                                 ))}
                               </NativeSelect>
                             </Field>
-                            <Button type="submit" variant="outline">Replace the entry</Button>
+                            <Button type="submit" variant="outline">
+                              Replace
+                            </Button>
                           </form>
                         )}
                         <form method="post">
                           <input type="hidden" name="intent" value="unpin" />
                           <input type="hidden" name="idempotency_key" value={newKey()} />
                           <input type="hidden" name="entry_id" value={entry.id} />
-                          <Button type="submit" variant="outline">Unpin it</Button>
+                          <Button type="submit" variant="outline">
+                            Unpin
+                          </Button>
                         </form>
                       </div>
                     )}
@@ -235,10 +314,9 @@ const threadLink = (threadId: string, messageId: string) =>
 
         <Section id="proposals" title="Proposals">
           {full && (
-            <p class="text-sm text-muted-foreground">
-              The Brief is full: a Maintainer unpins an entry, or replaces one, before pinning
-              another.
-            </p>
+            <Callout variant="lease" title="The Brief is full">
+              Unpin an entry or replace an existing one above before pinning another proposal.
+            </Callout>
           )}
           {proposed.length === 0 ? (
             <EmptyState
@@ -246,7 +324,9 @@ const threadLink = (threadId: string, messageId: string) =>
               title="No proposal is waiting"
               description="A decision or a finding written in any Thread of the Project shows here until a Maintainer pins or dismisses it."
             >
-              <a href="#write" class={linkButton}>Propose one</a>
+              <a href="#write" class={linkButton}>
+                Propose one
+              </a>
             </EmptyState>
           ) : (
             <ol class="grid gap-3">
@@ -254,19 +334,23 @@ const threadLink = (threadId: string, messageId: string) =>
                 const shown = proposal.body === undefined ? undefined : excerpt(proposal.body);
                 return (
                   <li id={proposal.id} class={`${card} grid min-w-0 scroll-mt-20 gap-3`}>
-                    {shown !== undefined && <MessageBody body={shown.text} />}
                     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                      <MessageTypeBadge type={proposal.type} /> by{" "}
-                      <Author
+                      <MessageTypeBadge type={proposal.type} />
+                      <span>by</span>
+                      <ActorLabel
+                        name={proposal.author_handle}
                         id={proposal.author_id}
-                        kind={authorKindName(proposal)}
+                        kind={proposal.author_kind}
                         standing={proposal.author_standing}
+                        isSelf={proposal.author_id === ownerId}
+                        deleted={proposal.author_deleted === true}
                       />
-                      <span>{shownTime(proposal.created_at)}</span>
+                      <RelativeTime date={proposal.created_at} />
                     </div>
+                    {shown !== undefined && <MessageBody body={shown.text} />}
                     <p class="text-sm">
                       <a href={threadLink(proposal.thread_id, proposal.id)} class={textLink}>
-                        {shown?.cut === true ? "Read the whole Message" : "Read its Thread"}
+                        {shown?.cut === true ? "Read full message" : "Open thread"}
                       </a>
                     </p>
                     {maintains && (
@@ -275,13 +359,15 @@ const threadLink = (threadId: string, messageId: string) =>
                           <input type="hidden" name="intent" value="pin" />
                           <input type="hidden" name="idempotency_key" value={newKey()} />
                           <input type="hidden" name="message_id" value={proposal.id} />
-                          <Button type="submit">Pin it</Button>
+                          <Button type="submit">Pin</Button>
                         </form>
                         <form method="post">
                           <input type="hidden" name="intent" value="dismiss" />
                           <input type="hidden" name="idempotency_key" value={newKey()} />
                           <input type="hidden" name="message_id" value={proposal.id} />
-                          <Button type="submit" variant="outline">Dismiss it</Button>
+                          <Button type="submit" variant="outline">
+                            Dismiss
+                          </Button>
                         </form>
                       </div>
                     )}

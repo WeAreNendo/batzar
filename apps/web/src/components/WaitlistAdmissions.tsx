@@ -1,11 +1,11 @@
-import { ListChecksIcon, MailCheckIcon, MailIcon } from "lucide-react";
+import { ListChecksIcon, SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { call } from "../auth/client.ts";
-import { shownTime } from "../auth/projects.ts";
 import { joinedByName, WaitlistPage, waitlistPath } from "../auth/waitlist.ts";
 import type { WaitlistEntry } from "../auth/waitlist.ts";
+import { VerifiedBadge, WaitlistStatusBadge } from "@/components/batzar/badges";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { Badge } from "@/components/ui/badge";
+import { RelativeTime } from "@/components/batzar/relative-time";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,7 +16,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast, Toaster } from "@/components/ui/toast";
+
+type Segment = "all" | "pending" | "admitted" | "waiting";
 
 /** What the Operator asked to do, which the dialog confirms. */
 interface Asked {
@@ -30,19 +34,17 @@ interface Asked {
 function AdmissionState({ entry }: { entry: WaitlistEntry }) {
   return (
     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-      {entry.email_sent ? (
-        <Badge variant="success">
-          <MailCheckIcon data-icon="inline-start" />
-          Email sent
-        </Badge>
-      ) : (
-        <Badge variant="info">
-          <MailIcon data-icon="inline-start" />
-          Email waiting
-        </Badge>
+      <WaitlistStatusBadge admitted emailSent={entry.email_sent} />
+      {entry.admitted_at !== null && (
+        <span>
+          Admitted <RelativeTime date={entry.admitted_at} prefix="on" />
+        </span>
       )}
-      {entry.admitted_at !== null && <span>Admitted {shownTime(entry.admitted_at)}</span>}
-      {entry.email_sent_at !== null && <span>Emailed {shownTime(entry.email_sent_at)}</span>}
+      {entry.email_sent_at !== null && (
+        <span>
+          Emailed <RelativeTime date={entry.email_sent_at} prefix="on" />
+        </span>
+      )}
     </p>
   );
 }
@@ -57,11 +59,13 @@ function EntryItem({
   return (
     <li id={entry.id} className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:gap-6">
       <div className="grid min-w-0 flex-1 gap-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
           <h2 className="text-sm font-medium wrap-anywhere">{entry.email}</h2>
-          <span className="text-xs text-muted-foreground">
-            {joinedByName(entry.joined_by)} · {shownTime(entry.joined_at)}
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {joinedByName(entry.joined_by)} · <RelativeTime date={entry.joined_at} />
           </span>
+          {!entry.admitted && <WaitlistStatusBadge admitted={false} emailSent={false} />}
+          {entry.verified === true && <VerifiedBadge />}
         </div>
         <p className="max-w-prose text-sm wrap-anywhere whitespace-pre-line text-muted-foreground">
           {entry.note ?? "No note: this address joined by signing up."}
@@ -99,19 +103,45 @@ function consequence({ action, entry, emailsLeft }: Asked): string {
     : "Its entry and its note are erased. Nothing is sent, and the address may join the Waitlist again.";
 }
 
+function matchesSegment(entry: WaitlistEntry, segment: Segment): boolean {
+  if (segment === "pending") {
+    return !entry.admitted;
+  }
+  if (segment === "admitted") {
+    return entry.admitted;
+  }
+  if (segment === "waiting") {
+    return entry.admitted && !entry.email_sent;
+  }
+  return true;
+}
+
+function matchesQuery(entry: WaitlistEntry, needle: string): boolean {
+  if (needle === "") {
+    return true;
+  }
+  const source = joinedByName(entry.joined_by).toLowerCase();
+  return (
+    entry.email.toLowerCase().includes(needle) ||
+    (entry.note ?? "").toLowerCase().includes(needle) ||
+    source.includes(needle)
+  );
+}
+
 /**
- * A page of the Waitlist, for an Operator (ADR-0033): each entry with its note, how and when it
- * joined, and what its Admission's email became. Admitting and removing each ask for a
- * confirmation; the page is then read again from the API, with the room left for emails.
+ * Operator Waitlist (`17 B` Status-Segmented Queue, ADR-0033): status segments, live search filter,
+ * daily admission-email quota banner, confirmation dialogs with focus restoration, and cursor paging.
  */
 export function WaitlistAdmissions({
   initial,
   cursor,
 }: {
   initial: WaitlistPage;
-  cursor?: string | undefined;
+  cursor?: string;
 }) {
   const [page, setPage] = useState(initial);
+  const [segment, setSegment] = useState<Segment>("all");
+  const [query, setQuery] = useState("");
   // Kept once the dialog closes, so that its text stays while it fades.
   const [asked, setAsked] = useState<Asked>();
   const [open, setOpen] = useState(false);
@@ -121,6 +151,17 @@ export function WaitlistAdmissions({
   // that opened it may be gone. Undefined, nothing changed, and that button takes it back.
   const focusNext = useRef<string>(undefined);
   const left = page.invitation_emails_left;
+
+  const pendingCount = page.entries.filter((entry) => !entry.admitted).length;
+  const admittedCount = page.entries.filter((entry) => entry.admitted).length;
+  const waitingEmailCount = page.entries.filter(
+    (entry) => entry.admitted && !entry.email_sent,
+  ).length;
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleEntries = page.entries.filter(
+    (entry) => matchesSegment(entry, segment) && matchesQuery(entry, normalizedQuery),
+  );
 
   function ask(action: Asked["action"], entry: WaitlistEntry) {
     focusNext.current = undefined;
@@ -148,8 +189,8 @@ export function WaitlistAdmissions({
     const missing = !answer.ok && answer.status === 404;
     const changed = answer.ok || missing;
     if (changed) {
-      const index = page.entries.findIndex(({ id }) => id === entry.id);
-      const neighbour = page.entries[index + 1] ?? page.entries[index - 1];
+      const index = visibleEntries.findIndex(({ id }) => id === entry.id);
+      const neighbour = visibleEntries[index + 1] ?? visibleEntries[index - 1];
       focusNext.current = action === "admit" && !missing ? entry.id : (neighbour?.id ?? "");
     }
     const read = changed ? await readAgain() : true;
@@ -173,56 +214,114 @@ export function WaitlistAdmissions({
 
   return (
     <Toaster>
-      <div className="mt-6 rounded-xl border bg-card p-4 text-sm text-card-foreground">
-        <p className="font-medium">
-          {left === 0
-            ? "No Admission email left today"
-            : `${left} Admission ${left === 1 ? "email" : "emails"} left today`}
-        </p>
-        <p className="mt-1 text-muted-foreground">
-          Admissions and invitations to Workspaces share this part of the email cap, counted over
-          the last 24 hours. An email that finds no room, or fails to go, waits and is tried again
-          without you.
-        </p>
-      </div>
+      <div className="grid gap-5">
+        <div className="rounded-xl border bg-card p-4 text-sm text-card-foreground">
+          <p className="font-medium tabular-nums">
+            {left === 0
+              ? "No Admission email left today"
+              : `${left} Admission ${left === 1 ? "email" : "emails"} left today`}
+          </p>
+          <p className="mt-1 text-muted-foreground">
+            Admissions and invitations to Workspaces share this part of the email cap, counted over
+            the last 24 hours. An email that finds no room, or fails to go, waits and is tried again
+            without you.
+          </p>
+        </div>
 
-      <div ref={list} tabIndex={-1} className="mt-6 outline-none">
-        {page.entries.length === 0 ? (
-          <EmptyState
-            icon={ListChecksIcon}
-            title={cursor === undefined ? "Nobody is waiting" : "No older entries"}
-            description={
-              cursor === undefined
-                ? "An address that joins the Waitlist or signs up without an invitation lands here."
-                : "The entries that were on this page are gone."
-            }
-          />
-        ) : (
-          <ul className="waitlist divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
-            {page.entries.map((entry) => (
-              <EntryItem key={entry.id} entry={entry} ask={ask} />
-            ))}
-          </ul>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs
+            value={segment}
+            onValueChange={(value: unknown) => {
+              if (
+                value === "all" ||
+                value === "pending" ||
+                value === "admitted" ||
+                value === "waiting"
+              ) {
+                setSegment(value);
+              }
+            }}
+          >
+            <TabsList className="flex-wrap">
+              <TabsTrigger value="all">All ({page.entries.length})</TabsTrigger>
+              <TabsTrigger value="pending">Pending ({pendingCount})</TabsTrigger>
+              <TabsTrigger value="admitted">Admitted ({admittedCount})</TabsTrigger>
+              <TabsTrigger value="waiting">Email waiting ({waitingEmailCount})</TabsTrigger>
+            </TabsList>
+          </Tabs>
+
+          <div className="relative w-full sm:w-64">
+            <SearchIcon
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Filter email or note…"
+              aria-label="Filter Waitlist entries"
+              className="h-8 pl-8"
+            />
+          </div>
+        </div>
+
+        <div ref={list} tabIndex={-1} className="outline-none">
+          {page.entries.length === 0 ? (
+            <EmptyState
+              icon={ListChecksIcon}
+              title={cursor === undefined ? "Nobody is waiting" : "No older entries"}
+              description={
+                cursor === undefined
+                  ? "An address that joins the Waitlist or signs up without an invitation lands here."
+                  : "The entries that were on this page are gone."
+              }
+            />
+          ) : visibleEntries.length === 0 ? (
+            <EmptyState
+              icon={SearchIcon}
+              title="No matching entries"
+              description="Clear the status filter or search term to see all entries on this page."
+            >
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSegment("all");
+                  setQuery("");
+                }}
+              >
+                Clear filters
+              </Button>
+            </EmptyState>
+          ) : (
+            <ul className="waitlist divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
+              {visibleEntries.map((entry) => (
+                <EntryItem key={entry.id} entry={entry} ask={ask} />
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {(cursor !== undefined || page.next_cursor !== null) && (
+          <nav aria-label="Pages of the Waitlist" className="flex justify-between gap-2">
+            {cursor !== undefined && (
+              <a href="/operator/waitlist" className={buttonVariants({ variant: "outline" })}>
+                Newest entries
+              </a>
+            )}
+            {page.next_cursor !== null && (
+              <a
+                href={`/operator/waitlist?cursor=${page.next_cursor}`}
+                className={buttonVariants({ variant: "outline", className: "ml-auto" })}
+              >
+                Older entries
+              </a>
+            )}
+          </nav>
         )}
       </div>
-
-      {(cursor !== undefined || page.next_cursor !== null) && (
-        <nav aria-label="Pages of the Waitlist" className="mt-4 flex justify-between gap-2">
-          {cursor !== undefined && (
-            <a href="/operator/waitlist" className={buttonVariants({ variant: "outline" })}>
-              Newest entries
-            </a>
-          )}
-          {page.next_cursor !== null && (
-            <a
-              href={`/operator/waitlist?cursor=${page.next_cursor}`}
-              className={buttonVariants({ variant: "outline", className: "ml-auto" })}
-            >
-              Older entries
-            </a>
-          )}
-        </nav>
-      )}
 
       <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
         {asked !== undefined && (

@@ -94,6 +94,8 @@ export function useTurnstile(action: "sign-in-code" | "waitlist"): Turnstile {
       sitekey,
       action,
       appearance: "interaction-only",
+      theme: "dark",
+      size: "flexible",
       callback: (token) => {
         setCheck("passed");
         if (now.waiting === undefined) {

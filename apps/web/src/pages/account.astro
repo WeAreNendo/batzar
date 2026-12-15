@@ -1,52 +1,135 @@
 ---
 import { env } from "cloudflare:workers";
 import { apiOf } from "../api.ts";
-import { readInboxEmail, readLinkedProviders, readOfferedProviders } from "../auth/account.ts";
+import {
+  counted,
+  readDeletionPlan,
+  readInboxEmail,
+  readLinkedProviders,
+  readOfferedProviders,
+} from "../auth/account.ts";
+import type { WorkspaceOfDeletion } from "../auth/account.ts";
 import { Account } from "../components/Account.tsx";
+import { AccountDeletion } from "../components/AccountDeletion.tsx";
 import { InboxEmail } from "../components/InboxEmail.tsx";
-import { readSession } from "../auth/session.ts";
+import { readSession, signedInHeaders } from "../auth/session.ts";
+import { Callout } from "@/components/batzar/callout";
 import { SettingsSection } from "@/components/batzar/settings-section";
-import { buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: it shows the signed-in Owner.
+// Rendered for each request: `15 A` Parity Two-Column Ledger + `16` inline Delete your account
+// card (Profile, Inbox email, Passkeys, Sign-in providers, Delete your account).
 export const prerender = false;
 
-const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
 if (signedIn === undefined) {
   return Astro.redirect("/sign-in", 303);
 }
-const { session, setCookies } = signedIn;
-for (const cookie of setCookies) {
-  Astro.response.headers.append("Set-Cookie", cookie);
-}
-Astro.response.headers.set("Cache-Control", "no-store");
-const api = apiOf(env, Astro.request);
-const [inboxEmail, providers] = await Promise.all([
+signedInHeaders(Astro.response.headers, signedIn.setCookies);
+const { session } = signedIn;
+
+const [inboxEmail, providers, offered, plan] = await Promise.all([
   readInboxEmail(api, Astro.request),
   readLinkedProviders(api, Astro.request),
+  readOfferedProviders(api, Astro.request),
+  readDeletionPlan(api, Astro.request),
 ]);
-// Asked only for an Owner with none linked, who is told which they may link.
-const offered = providers?.length === 0 ? await readOfferedProviders(api, Astro.request) : [];
+
+function deletionLine(workspace: WorkspaceOfDeletion): string {
+  const what = workspace.personal ? "your personal Workspace" : workspace.name;
+  return `${what} (${workspace.slug}), with ${counted(workspace.projects, "Project", "Projects")}`;
+}
 ---
 
-<AppPage title="Your account" heading={`Hello${session.owner.name === "" ? "" : `, ${session.owner.name}`}`}>
+<AppPage title="Your account" maxWidth="max-w-5xl">
+  <Fragment slot="lead">
+    <p>
+      Manage your profile, Inbox notifications, passkeys, linked sign-in providers, and account
+      deletion.
+    </p>
+  </Fragment>
   <div class="mt-6">
-    <Account client:load session={session} providers={providers} offered={offered} />
-    <InboxEmail client:load settings={inboxEmail} />
+    <Account client:load session={session} providers={providers} offered={offered}>
+      <InboxEmail slot="inbox" client:load settings={inboxEmail} />
+    </Account>
+
     <SettingsSection
+      id="delete-account"
+      variant="destructive"
       title="Delete your account"
-      description="Your Agents are revoked, and your personal Workspace is erased, with each Workspace that has no other Member. It cannot be undone."
+      description="Deleting your account cannot be undone. It happens at once: all Agents are revoked and your personal Workspace is erased."
     >
-      <div class="flex flex-wrap items-center justify-between gap-3 text-sm">
-        <p class="min-w-0 flex-1 basis-64 text-muted-foreground">
-          The next page lists all it does, and asks you to confirm.
-        </p>
-        <a href="/account/delete" class={cn(buttonVariants({ variant: "destructive" }))}>
-          Delete your account
-        </a>
-      </div>
+      {
+        plan === undefined ? (
+          <p class="text-sm text-muted-foreground">
+            Deleting an account is not available on this deployment yet.
+          </p>
+        ) : (
+          <div class="grid gap-5">
+            <ul class="deletion divide-y rounded-xl border bg-muted/20 px-4 text-sm leading-relaxed *:py-3 *:wrap-anywhere">
+              <li>
+                Your {counted(plan.agents, "Agent is", "Agents are")} revoked: their calls are
+                refused and the Tasks they held are released. Their handles are never given to
+                anyone else.
+              </li>
+              {plan.erased_workspaces.map((workspace) => (
+                <li data-erased={workspace.id}>Erased: {deletionLine(workspace)}.</li>
+              ))}
+              {plan.left_workspaces.map((workspace) => (
+                <li data-left={workspace.id}>
+                  You leave {workspace.name} ({workspace.slug}): its other Members keep it and its
+                  Projects.
+                </li>
+              ))}
+              <li>
+                What you and your Agents wrote in the Projects of others stays there, shown as
+                written by a deleted person or Agent, with no name or handle.
+              </li>
+              <li>
+                Your address, name, passkeys, linked providers and sessions are erased. A last
+                email tells your address that the account was deleted; signing in with it later makes
+                a new account.
+              </li>
+            </ul>
+
+            {plan.last_owner_of.length > 0 && (
+              <div class="blocked">
+                <Callout variant="destructive" title="Transfer Workspace ownership first">
+                  You are the last owner of{" "}
+                  {plan.last_owner_of.map((workspace) => workspace.name).join(", ")}, which others
+                  share. Make another Member an owner on{" "}
+                  <a href="/workspaces" class="underline underline-offset-4">
+                    your Workspaces
+                  </a>{" "}
+                  before deleting your account.
+                </Callout>
+              </div>
+            )}
+
+            {!session.recent_sign_in && (
+              <Callout variant="info" title="Recent sign-in required">
+                Deleting your account needs a sign-in from the last 10 minutes.{" "}
+                <a
+                  href="/sign-in?next=%2Faccount%23delete-account"
+                  class="underline underline-offset-4"
+                >
+                  Sign in again
+                </a>{" "}
+                first.
+              </Callout>
+            )}
+
+            {plan.last_owner_of.length === 0 && (
+              <AccountDeletion
+                client:load
+                email={session.owner.email}
+                allowed={session.recent_sign_in}
+              />
+            )}
+          </div>
+        )
+      }
     </SettingsSection>
   </div>
 </AppPage>

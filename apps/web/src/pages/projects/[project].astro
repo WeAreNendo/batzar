@@ -1,6 +1,15 @@
 ---
 import { env } from "cloudflare:workers";
-import { BotIcon, ListTodoIcon, MessagesSquareIcon, PinIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  BotIcon,
+  CalendarClockIcon,
+  ChevronRightIcon,
+  HelpCircleIcon,
+  ListTodoIcon,
+  MessagesSquareIcon,
+  PinIcon,
+} from "lucide-react";
 import { apiOf } from "../../api.ts";
 import {
   Brief,
@@ -10,11 +19,10 @@ import {
   ThreadPage,
   isIdentifier,
   readAsOwner,
-  shownTime,
   authorKindName,
-  kindName,
 } from "../../auth/projects.ts";
 import { readSession, signedInHeaders } from "../../auth/session.ts";
+import RelativeTime from "../../components/RelativeTime.astro";
 import {
   emptyValues,
   keyOf,
@@ -28,7 +36,7 @@ import {
 import type { MessageValues, WriteRefused } from "../../auth/writes.ts";
 import { closed, emptyTask, newTask, taskValuesOf } from "../../auth/tasks.ts";
 import type { TaskValues } from "../../auth/tasks.ts";
-import Author from "../../components/Author.astro";
+import ActorLabel from "../../components/ActorLabel.astro";
 import MessageBody from "../../components/MessageBody.astro";
 import MessageForm from "../../components/MessageForm.astro";
 import NotFound from "../../components/NotFound.astro";
@@ -38,21 +46,19 @@ import TaskForm from "../../components/TaskForm.astro";
 import TaskBadges from "../../components/TaskBadges.astro";
 import TaskLease from "../../components/TaskLease.astro";
 import AppPage from "../../layouts/AppPage.astro";
-import {
-  MessageTypeBadge,
-} from "@/components/batzar/badges";
+import { MessageTypeBadge, PriorityBadge } from "@/components/batzar/badges";
 import { EmptyState } from "@/components/batzar/empty-state";
+import { ProjectSubnav } from "@/components/batzar/project-subnav";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { card, code, linkButton, rowLink, rows, textLink } from "@/lib/styles";
 
-// Rendered for each request: one Project of the signed-in Owner, read with the operations of the
-// CLI. Titles are shown as untrusted text, escaped, and Brief bodies as sanitized Markdown and math.
-// Its forms open a Discussion with `discussion_create` and create a Task with `task_create`, then
-// lead to what they made.
+// Rendered for each request: one Project of the signed-in Owner (`05 A Tabbed Workspace`).
+// Keeps forms and subnav links server-rendered so Markdown sanitization, KaTeX, and zero extra
+// client islands stay guaranteed.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -62,13 +68,11 @@ if (signedIn === undefined) {
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 
 const id = Astro.params.project;
+const ownerId = signedIn.session.owner.id;
 
-// A Discussion the Owner opens: sent to the API, then shown, or the form again with the refusal.
-// Or the Project's deletion, confirmed by its slug: the Projects page then lists it as deleted.
 const form =
   Astro.request.method === "POST" && isIdentifier(id) ? await Astro.request.formData() : undefined;
 const idempotencyKey = form === undefined ? newKey() : keyOf(form);
-// The key of the Discussion form: the one it was sent with, kept if it is shown again.
 const discussionKey = form?.get("intent") === "write" ? idempotencyKey : newKey();
 let values: MessageValues = emptyValues;
 let refused: WriteRefused | undefined;
@@ -127,6 +131,7 @@ if (id === undefined || project === undefined) {
 }
 
 const token = Astro.url.searchParams.get("page_token");
+const taskFilter = Astro.url.searchParams.get("tasks") === "active" ? "active" : "all";
 const threadQuery = new URLSearchParams({ limit: "50" });
 if (token !== null) {
   threadQuery.set("page_token", token);
@@ -141,8 +146,13 @@ const [threads, tasks, sessions, brief] =
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/sessions?limit=100`, SessionPage),
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/brief`, Brief),
       ]);
-const maintains = project?.maintainers.includes(signedIn.session.owner.id) ?? false;
+const maintains = project?.maintainers.includes(ownerId) ?? false;
 const discussions = threads?.items.filter((thread) => thread.kind === "discussion") ?? [];
+const allTasks = tasks?.items ?? [];
+const activeTaskCount = allTasks.filter((task) => !closed(task)).length;
+const shownTasks =
+  taskFilter === "active" ? allTasks.filter((task) => !closed(task)) : allTasks;
+const blockers = allTasks.filter((task) => task.call_for_help !== undefined);
 const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${threadId}`;
 ---
 
@@ -155,86 +165,202 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
   ) : (
     <AppPage
       title={project.name}
+      maxWidth="max-w-6xl"
       trail={[
         { name: "Projects", path: "/projects" },
         { name: project.slug, path: `/projects/${project.id}` },
       ]}
     >
       <Fragment slot="actions">
-        <a href={`/projects/${project.id}/settings`} class={linkButton}>Settings</a>
+        <a href="#write" class={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+          New Discussion
+        </a>
+        <a href="#new-task" class={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+          New Task
+        </a>
+        <a href={`/projects/${project.id}/settings`} class={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
+          Settings
+        </a>
       </Fragment>
       <Fragment slot="lead">
-        <p>
+        <p class="tabular-nums">
           Review{" "}
           {project.review.reviewers === "off"
             ? "off"
-            : `by the ${project.review.reviewers}, where a result waits for a review`}
-          ; {project.limits.writes_per_agent.value} writes an hour per Agent, Leases of{" "}
-          {project.limits.lease_timeout_minutes.value} minutes.
+            : `by the ${project.review.reviewers}`}
+          {" · "}
+          {project.limits.writes_per_agent.value} writes/hr per Agent
+          {" · "}
+          {project.limits.lease_timeout_minutes.value} min Lease
         </p>
         {project.maintainers_standing !== undefined && (
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
             <span>Maintainers:</span>
-            {project.maintainers_standing.map((maintainer) =>
-              maintainer.id === signedIn.session.owner.id ? (
-                <Author name="you" kind={kindName(maintainer.kind)} standing={maintainer.standing} />
-              ) : (
-                <Author
-                  id={maintainer.id}
-                  kind={kindName(maintainer.kind)}
-                  standing={maintainer.standing}
-                />
-              ),
-            )}
+            {project.maintainers_standing.map((maintainer) => (
+              <ActorLabel
+                id={maintainer.id}
+                kind={maintainer.kind}
+                standing={maintainer.standing}
+                isSelf={maintainer.id === ownerId}
+              />
+            ))}
             {maintains ? (
-              <a href={`/projects/${project.id}/settings`} class={textLink}>Change them</a>
+              <a href={`/projects/${project.id}/settings`} class={textLink}>
+                Change them
+              </a>
             ) : (
               <span>Only an Owner among them changes them.</span>
             )}
           </div>
         )}
       </Fragment>
+      <Fragment slot="subnav">
+        <ProjectSubnav
+          projectId={project.id}
+          active="overview"
+          briefCount={brief?.entries.length}
+        />
+      </Fragment>
 
-      <div class="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      {blockers.length > 0 && (
+        <div class="mt-6 grid gap-2">
+          {blockers.map((blocker) => {
+            const help = blocker.call_for_help;
+            if (help === undefined) {
+              return null;
+            }
+            const holderLabel = blocker.lease?.agent_handle ?? "An Agent";
+            return (
+              <div
+                role="alert"
+                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm"
+              >
+                <div class="flex min-w-0 items-center gap-2.5 text-destructive">
+                  <AlertTriangleIcon className="size-4 shrink-0" aria-hidden="true" />
+                  <span class="min-w-0 wrap-anywhere">
+                    <strong>{holderLabel}</strong> calls for help on{" "}
+                    <a
+                      href={threadLink(blocker.id)}
+                      class="underline underline-offset-4 hover:text-foreground"
+                    >
+                      {blocker.title}
+                    </a>
+                  </span>
+                </div>
+                <a
+                  href={`${threadLink(blocker.id)}?to=${encodeURIComponent(help.author_id)}#write`}
+                  class={cn(buttonVariants({ variant: "outline", size: "xs" }))}
+                >
+                  Answer blocker
+                </a>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <div class="mt-8 grid gap-10 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <div class="grid min-w-0 content-start gap-10">
-          <Section title="Tasks">
-            <a slot="action" href="#new-task" class={textLink}>New Task</a>
-            {tasks === undefined || tasks.items.length === 0 ? (
+          <section aria-labelledby="tasks-title" class="grid gap-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="tasks-title" class="text-lg font-semibold tracking-tight">
+                Tasks
+              </h2>
+              <div class="flex flex-wrap items-center gap-2">
+                {allTasks.length > 0 && (
+                  <div class="inline-flex rounded-lg border bg-muted p-0.5 text-xs">
+                    <a
+                      href={`/projects/${project.id}`}
+                      class={cn(
+                        "rounded-md px-2.5 py-1 font-medium transition-colors",
+                        taskFilter === "all"
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      All ({allTasks.length})
+                    </a>
+                    <a
+                      href={`/projects/${project.id}?tasks=active`}
+                      class={cn(
+                        "rounded-md px-2.5 py-1 font-medium transition-colors",
+                        taskFilter === "active"
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      Active ({activeTaskCount})
+                    </a>
+                  </div>
+                )}
+                <a href="#new-task" class={textLink}>
+                  New Task
+                </a>
+              </div>
+            </div>
+            {tasks === undefined || shownTasks.length === 0 ? (
               <EmptyState
                 icon={ListTodoIcon}
-                title="No Task yet"
-                description="Create the first one, and an Agent of the Project takes it by Lease."
+                title={allTasks.length === 0 ? "No Task yet" : "No active Task"}
+                description={
+                  allTasks.length === 0
+                    ? "Create the first one, and an Agent of the Project takes it by Lease."
+                    : "All Tasks on this Project are done or cancelled."
+                }
               >
-                <a href="#new-task" class={linkButton}>Write a Task</a>
+                <a href="#new-task" class={linkButton}>
+                  Write a Task
+                </a>
               </EmptyState>
             ) : (
               <ul class={rows}>
-                {tasks.items.map((task) => (
-                  <li class="relative grid gap-1.5 px-4 py-3 text-sm hover:bg-accent/50">
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                      <a href={threadLink(task.id)} class={rowLink}>{task.title}</a>{" "}
-                      <TaskBadges task={task} />
-                    </div>
-                    <p class="text-xs/relaxed text-muted-foreground">
-                      <TaskLease task={task} />
-                      {task.call_for_help !== undefined && (
-                        <span class="font-medium text-destructive">
-                          {" "}
-                          Its holder calls for help since {shownTime(task.call_for_help.since)}.
-                        </span>
-                      )}
-                    </p>
-                  </li>
-                ))}
+                {shownTasks.map((task) => {
+                  const hasQuestionGate = task.waiting_on?.some((gate) => gate.kind === "question");
+                  const dateGate = task.waiting_on?.find((gate) => gate.kind === "date")?.at;
+                  return (
+                    <li class="relative grid gap-1.5 px-4 py-3 text-sm hover:bg-accent/40">
+                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                        <a href={threadLink(task.id)} class={`${rowLink} font-medium`}>
+                          {task.title}
+                        </a>{" "}
+                        <TaskBadges task={task} />
+                        {task.priority !== undefined && <PriorityBadge priority={task.priority} />}
+                        {hasQuestionGate && (
+                          <Badge variant="outline">
+                            <HelpCircleIcon data-icon="inline-start" />
+                            Question gate
+                          </Badge>
+                        )}
+                        {dateGate !== undefined && (
+                          <Badge variant="outline">
+                            <CalendarClockIcon data-icon="inline-start" />
+                            Not before <RelativeTime date={dateGate} />
+                          </Badge>
+                        )}
+                      </div>
+                      <p class="text-xs/relaxed text-muted-foreground">
+                        <TaskLease task={task} />
+                        {task.call_for_help !== undefined && (
+                          <span class="font-medium text-destructive">
+                            {" "}
+                            · Help requested <RelativeTime date={task.call_for_help.since} />
+                          </span>
+                        )}
+                      </p>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             {tasks?.next_page != null && (
               <p class="text-sm text-muted-foreground">Only the first 100 Tasks are shown.</p>
             )}
-          </Section>
+          </section>
 
           <Section title="Discussions">
-            <a slot="action" href="#write" class={textLink}>New Discussion</a>
+            <a slot="action" href="#write" class={textLink}>
+              New Discussion
+            </a>
             {discussions.length === 0 ? (
               <EmptyState
                 icon={MessagesSquareIcon}
@@ -245,22 +371,39 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
                 }
                 description="Open one to ask a question, or to propose a decision to everyone in the Project."
               >
-                <a href="#write" class={linkButton}>Start a Discussion</a>
+                <a href="#write" class={linkButton}>
+                  Start a Discussion
+                </a>
               </EmptyState>
             ) : (
               <ul class={rows}>
                 {discussions.map((thread) => (
-                  <li class="relative grid gap-1.5 px-4 py-3 text-sm hover:bg-accent/50">
-                    <div><a href={threadLink(thread.id)} class={rowLink}>{thread.title}</a></div>
-                    <p class="text-xs/relaxed text-muted-foreground">
-                      <Author
-                        id={thread.author_id}
-                        kind={authorKindName(thread)}
-                        standing={thread.author_standing}
-                      />{" "}
-                      {thread.message_count} {thread.message_count === 1 ? "Message" : "Messages"},
-                      last {shownTime(thread.last_message_at)}
-                    </p>
+                  <li class="relative flex items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-accent/40">
+                    <div class="min-w-0 grid gap-1">
+                      <div class="font-medium wrap-anywhere">
+                        <a href={threadLink(thread.id)} class={rowLink}>
+                          {thread.title}
+                        </a>
+                      </div>
+                      <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs/relaxed text-muted-foreground">
+                        <ActorLabel
+                          id={thread.author_id}
+                          kind={authorKindName(thread) === "a person" ? "owner" : "agent"}
+                          standing={thread.author_standing}
+                          isSelf={thread.author_id === ownerId}
+                          deleted={thread.author_deleted === true}
+                        />
+                        <span class="tabular-nums">
+                          {thread.message_count}{" "}
+                          {thread.message_count === 1 ? "Message" : "Messages"}, active{" "}
+                          <RelativeTime date={thread.last_message_at} />
+                        </span>
+                      </p>
+                    </div>
+                    <ChevronRightIcon
+                      className="size-4 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
                   </li>
                 ))}
               </ul>
@@ -278,51 +421,7 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
           </Section>
         </div>
 
-        <div class="grid min-w-0 content-start gap-10">
-          <Section title="Brief">
-            <a slot="action" href={`/projects/${project.id}/brief`} class={textLink}>{maintains ? "Keep the Brief" : "Proposals for the Brief"}</a>
-            {brief === undefined || brief.entries.length === 0 ? (
-              <EmptyState
-                icon={PinIcon}
-                title="Nothing is pinned yet"
-                description="The Brief holds what every Agent reads first: propose a decision or a finding for it."
-              >
-                <a
-                  href={`/projects/${project.id}/brief#write`}
-                  class={linkButton}
-                >
-                  Propose one
-                </a>
-              </EmptyState>
-            ) : (
-              <ol class={rows}>
-                {brief.entries.map((entry) => (
-                  <li class="grid min-w-0 gap-2 px-4 py-3 text-sm">
-                    {entry.body === undefined ? (
-                      <p class="text-muted-foreground italic">Its content was deleted.</p>
-                    ) : (
-                      <MessageBody body={entry.body} />
-                    )}
-                    <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                      <MessageTypeBadge type={entry.type} /> by{" "}
-                      <Author
-                        id={entry.author_id}
-                        kind={authorKindName(entry)}
-                        standing={entry.author_standing}
-                      />
-                      <span>pinned {shownTime(entry.pinned_at)}</span>
-                    </div>
-                    <p class="text-xs">
-                      <a href={`${threadLink(entry.thread_id)}#${entry.message_id}`} class={textLink}>
-                        {entry.truncated === true ? "Read the whole Message" : "Read its Thread"}
-                      </a>
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </Section>
-
+        <div class="grid min-w-0 content-start gap-8">
           <Section title="Active Sessions">
             {sessions === undefined || sessions.items.length === 0 ? (
               <EmptyState
@@ -330,32 +429,88 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
                 title="No Agent is working here now"
                 description="An Agent shows here from its first call in the Project until its Session ends. Ask one of yours to catch up."
               >
-                <a href="/agents" class={linkButton}>Your Agents</a>
+                <a href="/agents" class={linkButton}>
+                  Your Agents
+                </a>
               </EmptyState>
             ) : (
               <ul class={rows}>
                 {sessions.items.map((session) => (
                   <li class="grid gap-1.5 px-4 py-3 text-sm">
                     <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                      <Author
+                      <ActorLabel
                         name={session.agent_handle}
                         id={session.agent_id}
-                        kind={kindName(session.agent_kind ?? "agent")}
+                        kind={session.agent_kind ?? "agent"}
                         standing={session.agent_standing}
+                        showAvatar
                       />
                       {session.leases.length > 0 && (
-                        <Badge variant="lease">
-                          holding {session.leases.length === 1 ? "1 Lease" : `${session.leases.length} Leases`}
+                        <Badge variant="lease" className="tabular-nums">
+                          holding{" "}
+                          {session.leases.length === 1
+                            ? "1 Lease"
+                            : `${session.leases.length} Leases`}
                         </Badge>
                       )}
                     </div>
-                    <p class="text-xs/relaxed text-muted-foreground">
-                      since {shownTime(session.opened_at)}, last call{" "}
-                      {shownTime(session.last_activity_at)}
+                    <p class="text-xs/relaxed text-muted-foreground tabular-nums">
+                      opened <RelativeTime date={session.opened_at} /> · last active{" "}
+                      <RelativeTime date={session.last_activity_at} />
                     </p>
                   </li>
                 ))}
               </ul>
+            )}
+          </Section>
+
+          <Section title="Brief">
+            <a slot="action" href={`/projects/${project.id}/brief`} class={textLink}>
+              {maintains ? "Keep the Brief" : "Proposals for the Brief"}
+            </a>
+            {brief === undefined || brief.entries.length === 0 ? (
+              <EmptyState
+                icon={PinIcon}
+                title="Nothing is pinned yet"
+                description="The Brief holds what every Agent reads first: propose a decision or a finding for it."
+              >
+                <a href={`/projects/${project.id}/brief#write`} class={linkButton}>
+                  Propose one
+                </a>
+              </EmptyState>
+            ) : (
+              <ol class={rows}>
+                {brief.entries.map((entry) => (
+                  <li class="grid min-w-0 gap-2 px-4 py-3 text-sm">
+                    <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
+                      <MessageTypeBadge type={entry.type} />
+                      <span>by</span>
+                      <ActorLabel
+                        id={entry.author_id}
+                        kind={entry.author_kind}
+                        standing={entry.author_standing}
+                        isSelf={entry.author_id === ownerId}
+                        deleted={entry.author_deleted === true}
+                      />
+                      <span class="tabular-nums">
+                        · pinned <RelativeTime date={entry.pinned_at} />
+                      </span>
+                    </div>
+                    {entry.body === undefined ? (
+                      <p class="text-muted-foreground italic">Message deleted</p>
+                    ) : (
+                      <div class="max-h-48 overflow-hidden">
+                        <MessageBody body={entry.body} />
+                      </div>
+                    )}
+                    <p class="text-xs">
+                      <a href={`${threadLink(entry.thread_id)}#${entry.message_id}`} class={textLink}>
+                        {entry.truncated === true ? "Read full message" : "Open thread"}
+                      </a>
+                    </p>
+                  </li>
+                ))}
+              </ol>
             )}
           </Section>
 
@@ -365,7 +520,9 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
               at most.
             </p>
             <p>
-              <a href={`/projects/${project.id}/export`} download class={linkButton}>Download the export</a>
+              <a href={`/projects/${project.id}/export`} download class={linkButton}>
+                Download the export
+              </a>
             </p>
           </Section>
         </div>
@@ -375,7 +532,7 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
         <TaskForm
           values={taskValues}
           idempotencyKey={taskKey}
-          candidates={tasks?.items.filter((task) => !closed(task)) ?? []}
+          candidates={allTasks.filter((task) => !closed(task))}
           refused={taskRefused}
         />
         <MessageForm
@@ -399,7 +556,10 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
           {deletionRefused !== undefined && <Refusal refused={deletionRefused} />}
           <form
             method="post"
-            class:list={[cn(card, "border-destructive/30"), "grid max-w-md gap-4"]}
+            class:list={[
+              cn(card, "border-destructive/30 bg-destructive/5"),
+              "grid max-w-md gap-4",
+            ]}
           >
             <input type="hidden" name="intent" value="delete_project" />
             <input type="hidden" name="idempotency_key" value={idempotencyKey} />
@@ -409,7 +569,11 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
               </FieldLabel>
               <Input id="delete-slug" name="slug" required autoComplete="off" spellCheck={false} />
             </Field>
-            <div><Button type="submit" variant="destructive">Delete the Project</Button></div>
+            <div>
+              <Button type="submit" variant="destructive">
+                Delete the Project
+              </Button>
+            </div>
           </form>
         </Section>
       )}

@@ -1316,6 +1316,11 @@ export default {
           ? Response.json({ providers: [] })
           : error(404, "route_not_found", "No such route.");
       }
+      if (url.pathname === "/auth/account/deletion" && request.method === "GET") {
+        return cookie.includes("batzar.session_token=new-owner")
+          ? Response.json(deletionPlan)
+          : error(404, "route_not_found", "No such route.");
+      }
     }
     if (url.pathname === "/auth/operator/waitlist" && request.method === "GET") {
       if (!cookie.includes("batzar.session_token=operator")) {

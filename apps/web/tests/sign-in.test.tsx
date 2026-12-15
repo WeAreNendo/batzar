@@ -6,6 +6,7 @@ import type { TurnstileWidget } from "../src/auth/turnstile.ts";
 import { JoinWaitlist } from "../src/components/sign-in/JoinWaitlist.tsx";
 import { PasskeyOffer } from "../src/components/sign-in/PasskeyOffer.tsx";
 import { SignIn } from "../src/components/sign-in/SignIn.tsx";
+import { WaitlistJoinedHub } from "../src/components/sign-in/WaitlistJoinedHub.tsx";
 
 // The sign-in and Waitlist islands, used as a person uses them, against the answers the API gives:
 // its routes, statuses and codes are those of `apps/api/src/owners`. Only the browser's passkey
@@ -750,5 +751,50 @@ describe("local development one-click sign-in", () => {
       expect(screen.getByRole("button", { name: /Continue with GitHub/ })).toBeTruthy(),
     );
     expect(screen.queryByText(/Local development/i)).toBeNull();
+  });
+});
+
+describe("Wave 4 returning entry, device label, and joined hub", () => {
+  test("highlights the last-used sign-in method from localStorage", async () => {
+    localStorage.setItem("batzar-last-sign-in", "passkey");
+    await openSignIn();
+    expect(screen.getByRole("button", { name: /Sign in with a passkey/ }).textContent).toContain(
+      "Last used",
+    );
+  });
+
+  test("forwards an optional device label when creating a passkey on offer", async () => {
+    render(<PasskeyOffer next="/home" />);
+    await userEvent.type(screen.getByLabelText("Device label (optional)"), "Studio Mac");
+    await userEvent.click(button("Create a passkey"));
+    await waitFor(() => expect(left).toEqual(["/home"]));
+    expect(sentTo("/auth/passkey/verify-registration")).toEqual([
+      { response: { id: "credential" }, name: "Studio Mac" },
+    ]);
+  });
+
+  test("surfaces saved email and sends an inline follow-up note on WaitlistJoinedHub", async () => {
+    sessionStorage.setItem(
+      "batzar-waitlist-context",
+      JSON.stringify({ source: "code", email: "ada@example.test" }),
+    );
+    render(<WaitlistJoinedHub />);
+    expect(screen.getByText("Saved for ada@example.test")).toBeTruthy();
+    await userEvent.type(
+      screen.getByLabelText("What would you use Batzar for?"),
+      "Coordinating two review agents.",
+    );
+    await pass("note-token");
+    await userEvent.click(button("Save note"));
+    await waitFor(() =>
+      expect(sentTo("/auth/waitlist")).toEqual([
+        {
+          email: "ada@example.test",
+          note: "Coordinating two review agents.",
+          turnstile_token: "note-token",
+        },
+      ]),
+    );
+    expect(await screen.findByText(/Your note has been updated/)).toBeTruthy();
   });
 });

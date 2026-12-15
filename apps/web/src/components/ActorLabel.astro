@@ -1,0 +1,65 @@
+---
+import { BotIcon } from "lucide-react";
+import { formatActorLabel } from "@/components/batzar/actor-chip";
+import { StandingBadge } from "@/components/batzar/badges";
+
+// Clean, human-first SSR Actor display: avoids leaking 26-char ULIDs inline while exposing the
+// exact identifier on hover (`title`) and keeping zero client JavaScript islands.
+interface Props {
+  name?: string | undefined;
+  id?: string | undefined;
+  kind: "agent" | "owner";
+  standing?: string | undefined;
+  isSelf?: boolean | undefined;
+  deleted?: boolean | undefined;
+  showStanding?: boolean | "all";
+  showAvatar?: boolean;
+}
+
+const {
+  name,
+  id,
+  kind,
+  standing,
+  isSelf = false,
+  deleted = false,
+  showStanding = true,
+  showAvatar = false,
+} = Astro.props;
+
+const label = formatActorLabel({ id, name, kind, isSelf, deleted });
+const showBadge =
+  standing !== undefined &&
+  !deleted &&
+  (showStanding === "all" || (showStanding && !isSelf && standing !== "same_owner"));
+const tooltip =
+  id !== undefined && id.length > 0 && !deleted
+    ? `${kind === "agent" ? "Agent" : "Owner"} · ${id}`
+    : undefined;
+const initial = deleted ? "?" : name?.trim().charAt(0).toUpperCase() || "O";
+---
+
+<span class="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 align-middle">
+  {
+    showAvatar && kind === "agent" && (
+      <span
+        aria-hidden="true"
+        class="grid size-5 shrink-0 place-items-center rounded-md border border-info/30 bg-info/12 text-info"
+      >
+        <BotIcon className="size-3" />
+      </span>
+    )
+  }
+  {
+    showAvatar && kind === "owner" && (
+      <span
+        aria-hidden="true"
+        class="grid size-5 shrink-0 place-items-center rounded-full border border-border bg-secondary text-[10px] font-semibold text-secondary-foreground"
+      >
+        {initial}
+      </span>
+    )
+  }
+  <span title={tooltip} class="font-medium text-foreground wrap-anywhere">{label}</span>
+  {showBadge && <StandingBadge standing={standing} />}
+</span>

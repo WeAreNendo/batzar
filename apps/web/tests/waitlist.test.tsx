@@ -194,4 +194,38 @@ describe("the Operators' Waitlist", () => {
     await confirm("Admit", "ada@example.test");
     expect(await screen.findByText(/could not be read again\. Reload the page/)).toBeTruthy();
   });
+
+  test("filters entries by status segment, search query, and shows verified badges", async () => {
+    const api = anApi(2);
+    const pendingEntry: WaitlistEntry = { ...entry("wle_3", "carl@example.test"), verified: true };
+    const admittedWaiting: WaitlistEntry = {
+      ...entry("wle_2", "ada@example.test"),
+      admitted: true,
+      admitted_at: "2026-12-12T10:00:00.000Z",
+    };
+    const admittedSent: WaitlistEntry = {
+      ...sent(entry("wle_1", "bob@example.test")),
+      admitted: true,
+      admitted_at: "2026-12-12T09:00:00.000Z",
+    };
+    render(
+      <WaitlistAdmissions
+        initial={{ ...api.page, entries: [pendingEntry, admittedWaiting, admittedSent] }}
+      />,
+    );
+    expect(within(row("carl@example.test")).getByText("Verified")).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Pending (1)" }));
+    expect(screen.queryByRole("heading", { name: "ada@example.test" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "carl@example.test" })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Email waiting (1)" }));
+    expect(screen.getByRole("heading", { name: "ada@example.test" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "bob@example.test" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("tab", { name: "All (3)" }));
+    await userEvent.type(screen.getByRole("searchbox", { name: "Filter Waitlist entries" }), "bob");
+    expect(screen.getByRole("heading", { name: "bob@example.test" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "carl@example.test" })).toBeNull();
+  });
 });

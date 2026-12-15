@@ -1,11 +1,16 @@
 import type { FormEvent } from "react";
+import { ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 import { call } from "../auth/client.ts";
 import type { ClientConsentPage } from "../auth/claim.ts";
 import { AgentFields, Answers, ceilingReached, FormCard } from "./ClaimForm.tsx";
-import { chosenScope, ScopeFields } from "./ScopeFields.tsx";
+import {
+  chosenScope,
+  ScopeAuthorityReceipt,
+  ScopeFields,
+  useScopeController,
+} from "./ScopeFields.tsx";
 
-/** Where the API sends the browser back to the client, after a consent or a refusal. */
 function redirectOf(body: unknown): string | undefined {
   return typeof body === "object" &&
     body !== null &&
@@ -16,16 +21,29 @@ function redirectOf(body: unknown): string | undefined {
 }
 
 /**
- * The claim page as the consent screen of an MCP client (ADR-0011): the Owner creates an Agent
- * for the client, with a handle, or attaches the client to one of their Agents, and chooses what
- * it may reach. Nothing is granted by default to a new Agent; an existing one starts from the
- * scope it has. The browser then goes back to the client, with a code or with a refusal.
+ * MCP client consent screen (`10 B Split Workbench + Authority Receipt`): identity + scope on the
+ * left, live Authority Receipt + Connect/Refuse actions on the sticky right rail.
  */
-export function ClientConsent({ query, page }: { query: string; page: ClientConsentPage }) {
+export function ClientConsent({
+  query,
+  page,
+  owner,
+}: {
+  query: string;
+  page: ClientConsentPage;
+  owner?: { readonly name: string; readonly email: string } | undefined;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [attachTo, setAttachTo] = useState("");
   const attached = page.agents.items.find((agent) => agent.id === attachTo);
+  const scopeController = useScopeController(page.workspaces, page.projects, attached?.scope);
+
+  function selectAgent(nextId: string): void {
+    setAttachTo(nextId);
+    const nextAgent = page.agents.items.find((agent) => agent.id === nextId);
+    scopeController.reset(nextAgent?.scope);
+  }
 
   function follow(path: string, body: unknown): void {
     setBusy(true);
@@ -56,34 +74,64 @@ export function ClientConsent({ query, page }: { query: string; page: ClientCons
   const name = page.client.name ?? page.client.id;
   return (
     <div data-island="client-consent">
-      <form onSubmit={consent} className="grid gap-4">
-        <FormCard>
-          <AgentFields
-            agents={page.agents}
-            attached={attached}
-            onAttachTo={setAttachTo}
-            placeholder="chat-bot"
-            handleNote={`The public name of the Agent ${name} acts as, unique on Batzar: lowercase letters, digits and inner hyphens.`}
-            attachedNote={(handle) =>
-              `Attached to ${handle}, ${name} keeps its handle and everything linked to it, and whatever acted as ${handle} before stops working.`
-            }
-          />
-        </FormCard>
-        <FormCard>
-          <ScopeFields
-            key={attachTo}
+      <form
+        onSubmit={consent}
+        className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] lg:items-start"
+      >
+        <div className="grid min-w-0 gap-4">
+          <FormCard>
+            <AgentFields
+              agents={page.agents}
+              attached={attached}
+              onAttachTo={selectAgent}
+              placeholder="chat-bot"
+              handleNote={`The public name of the Agent ${name} acts as, unique on Batzar: lowercase letters, digits and inner hyphens.`}
+              attachedNote={(handle) =>
+                `Attached to ${handle}, ${name} keeps its handle and everything linked to it, and whatever acted as ${handle} before stops working.`
+              }
+            />
+          </FormCard>
+          <FormCard>
+            <ScopeFields
+              workspaces={page.workspaces}
+              projects={page.projects}
+              controller={scopeController}
+              hideSummary
+            />
+          </FormCard>
+        </div>
+
+        <aside className="grid gap-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-5 lg:sticky lg:top-6">
+          <div className="flex items-start gap-2.5 border-b pb-3 text-xs text-muted-foreground">
+            <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-medium text-foreground">Client authorization receipt</p>
+              {owner !== undefined && (
+                <p className="truncate">
+                  Accountable Owner: {owner.name || owner.email} ({owner.email})
+                </p>
+              )}
+              <p className="truncate font-mono">{page.client.redirect_host}</p>
+            </div>
+          </div>
+          <ScopeAuthorityReceipt
             workspaces={page.workspaces}
             projects={page.projects}
-            initial={attached?.scope}
+            state={scopeController.state}
+            className="text-sm"
           />
-        </FormCard>
-        <Answers
-          accept={attached === undefined ? `Connect ${name}` : `Attach to ${attached.handle}`}
-          busy={busy}
-          blocked={attached === undefined ? ceilingReached(page.agents, "the client") : undefined}
-          error={error}
-          onRefuse={() => follow("/auth/claim/client/refuse", { oauth_query: query })}
-        />
+          <div className="border-t pt-4">
+            <Answers
+              accept={attached === undefined ? `Connect ${name}` : `Attach to ${attached.handle}`}
+              busy={busy}
+              blocked={
+                attached === undefined ? ceilingReached(page.agents, "the client") : undefined
+              }
+              error={error}
+              onRefuse={() => follow("/auth/claim/client/refuse", { oauth_query: query })}
+            />
+          </div>
+        </aside>
       </form>
     </div>
   );

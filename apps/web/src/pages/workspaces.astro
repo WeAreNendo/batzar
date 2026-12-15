@@ -1,28 +1,46 @@
 ---
 import { env } from "cloudflare:workers";
 import { apiOf } from "../api.ts";
+import { readAgents } from "../auth/agents.ts";
 import { Workspaces } from "../components/Workspaces.tsx";
 import { readSession, signedInHeaders } from "../auth/session.ts";
-import { readWorkspaces } from "../auth/workspaces.ts";
+import { readInvitations, readWorkspaces } from "../auth/workspaces.ts";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: the Workspaces the signed-in Owner belongs to, with their Members and
-// Projects, the brakes its Projects start from and, for its owners and admins, its invitations.
-// The Owner creates one here, renames one or changes its slug, tunes its brakes, invites Owners,
-// withdraws invitations, removes Members and leaves a team Workspace (#95).
+// Rendered for each request: the Workspaces the signed-in Owner belongs to (`11 A Master
+// Directory + Tabbed Detail`), sharing memoized `readInvitations` with the App Shell and optionally
+// matching authorized Agents from `readAgents`. Supports `?workspace=<id>` deep linking.
 export const prerender = false;
 
-const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
 if (signedIn === undefined) {
   return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
 }
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 
-const page = await readWorkspaces(apiOf(env, Astro.request), Astro.request);
+const [page, agentsPage, pendingInvitations] = await Promise.all([
+  readWorkspaces(api, Astro.request),
+  readAgents(api, Astro.request).catch(() => undefined),
+  readInvitations(api, Astro.request).catch(() => []),
+]);
+const initialWorkspaceId = Astro.url.searchParams.get("workspace") ?? undefined;
 ---
 
-<AppPage title="Your Workspaces">
-    <div class="mt-2">
-      <Workspaces client:load page={page} ownerId={signedIn.session.owner.id} />
-    </div>
+<AppPage title="Your Workspaces" maxWidth="max-w-6xl">
+  <Fragment slot="lead">
+    <p>
+      Manage Workspaces, team Members, pending invitations, and default Project quotas.
+    </p>
+  </Fragment>
+  <div class="mt-6">
+    <Workspaces
+      client:load
+      page={page}
+      ownerId={signedIn.session.owner.id}
+      agents={agentsPage?.agents}
+      pendingInvitations={pendingInvitations}
+      initialWorkspaceId={initialWorkspaceId}
+    />
+  </div>
 </AppPage>

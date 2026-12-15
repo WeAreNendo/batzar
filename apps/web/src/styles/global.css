@@ -31,6 +31,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -120,18 +121,19 @@
   --secondary: oklch(0.95 0.008 262);
   --secondary-foreground: var(--foreground);
   --muted: oklch(0.955 0.006 262);
-  --muted-foreground: oklch(0.5 0.02 262);
+  --muted-foreground: oklch(0.45 0.02 262);
   --accent: oklch(0.94 0.012 262);
   --accent-foreground: var(--foreground);
-  --destructive: oklch(0.55 0.2 25);
+  --destructive: oklch(0.49 0.2 25);
+  --destructive-foreground: oklch(0.99 0.01 25);
   --border: oklch(0.9 0.008 262);
-  --input: oklch(0.88 0.01 262);
-  --ring: oklch(0.7 0.16 65);
+  --input: oklch(0.62 0.015 262);
+  --ring: oklch(0.56 0.15 60);
   /* Dark enough for text at 4.5:1 on the background, and on a Lease badge (WCAG AA). */
-  --lease: oklch(0.52 0.135 55);
+  --lease: oklch(0.47 0.135 55);
   --lease-foreground: oklch(0.99 0.01 75);
-  --success: oklch(0.5 0.12 155);
-  --info: oklch(0.52 0.14 255);
+  --success: oklch(0.45 0.125 155);
+  --info: oklch(0.48 0.145 255);
   --sidebar: oklch(0.97 0.005 262);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
@@ -160,14 +162,15 @@
   --muted-foreground: oklch(0.7 0.02 262);
   --accent: oklch(0.27 0.03 262);
   --accent-foreground: var(--foreground);
-  --destructive: oklch(0.68 0.19 25);
+  --destructive: oklch(0.76 0.165 25);
+  --destructive-foreground: oklch(0.2 0.03 25);
   --border: oklch(0.3 0.02 262);
-  --input: oklch(0.32 0.02 262);
+  --input: oklch(0.53 0.02 262);
   --ring: oklch(0.8 0.15 75);
-  --lease: oklch(0.8 0.15 75);
+  --lease: oklch(0.82 0.145 75);
   --lease-foreground: oklch(0.22 0.04 75);
-  --success: oklch(0.75 0.14 155);
-  --info: oklch(0.74 0.11 250);
+  --success: oklch(0.77 0.14 155);
+  --info: oklch(0.77 0.115 250);
   --sidebar: oklch(0.19 0.019 262);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
@@ -375,11 +378,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html {
+    scroll-behavior: auto !important;
+  }
+  [class*="animate-"] {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }

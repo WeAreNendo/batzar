@@ -1,4 +1,11 @@
-import { CircleCheckIcon, CircleDotIcon, HourglassIcon, TimerIcon, UndoIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CircleCheckIcon,
+  CircleDotIcon,
+  HourglassIcon,
+  TimerIcon,
+  UndoIcon,
+} from "lucide-react";
 import type { VariantProps } from "class-variance-authority";
 import type { standings } from "../../auth/claim.ts";
 import { standingName } from "../../auth/projects.ts";
@@ -58,7 +65,7 @@ export function LeaseBadge({
     <Badge variant="lease" title={lapse && `Lapses at ${lapse.at.toISOString()}`}>
       <TimerIcon data-icon="inline-start" />
       {holder}
-      {lapse && <span className="opacity-75">{remaining(lapse.at, lapse.now)}</span>}
+      {lapse && <span className="font-normal tabular-nums">{remaining(lapse.at, lapse.now)}</span>}
     </Badge>
   );
 }
@@ -119,4 +126,91 @@ export function DependencyBadge({ waitsOn }: { waitsOn: number }) {
 /** The type of a Message, in the API's word; a blocker stands out. */
 export function MessageTypeBadge({ type }: { type: string }) {
   return <Badge variant={type === "blocker" ? "destructive" : "secondary"}>{type}</Badge>;
+}
+
+const taskPriority = {
+  urgent: { variant: "destructive", label: "Urgent" },
+  high: { variant: "lease", label: "High" },
+  normal: { variant: "secondary", label: "Normal" },
+  low: { variant: "outline", label: "Low" },
+} as const;
+
+export type TaskPriority = keyof typeof taskPriority;
+
+/** The priority level of a Task. */
+export function PriorityBadge({ priority }: { priority: TaskPriority }) {
+  const { variant, label } = taskPriority[priority];
+  return (
+    <Badge variant={variant} data-priority={priority}>
+      {label}
+    </Badge>
+  );
+}
+
+/** An Owner's role inside a Workspace. */
+export function WorkspaceRoleBadge({ role }: { role: string }) {
+  if (role === "owner") {
+    return (
+      <Badge variant="secondary" data-role={role}>
+        Owner
+      </Badge>
+    );
+  }
+  if (role === "member") {
+    return (
+      <Badge variant="outline" data-role={role}>
+        Member
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="outline" data-role={role}>
+      {role}
+    </Badge>
+  );
+}
+
+const accessLevels = {
+  write: { variant: "info", label: "Read & write" },
+  read: { variant: "secondary", label: "Read only" },
+  none: { variant: "outline", label: "No access" },
+} as const;
+
+export type AccessLevel = keyof typeof accessLevels;
+
+/** The level an Agent may reach in a Workspace or Project. */
+export function AccessLevelBadge({ level }: { level: AccessLevel }) {
+  const { variant, label } = accessLevels[level];
+  return (
+    <Badge variant={variant} data-access={level}>
+      {label}
+    </Badge>
+  );
+}
+
+/** Where a Waitlist applicant stands in Operator triage. */
+export function WaitlistStatusBadge({
+  admitted,
+  emailSent,
+}: {
+  admitted: boolean;
+  emailSent: boolean;
+}) {
+  if (!admitted) {
+    return <Badge variant="secondary">Pending</Badge>;
+  }
+  if (emailSent) {
+    return <Badge variant="success">Email sent</Badge>;
+  }
+  return <Badge variant="info">Email waiting</Badge>;
+}
+
+/** Indicates an email or claim attribute has been verified. */
+export function VerifiedBadge({ label = "Verified" }: { label?: string }) {
+  return (
+    <Badge variant="outline">
+      <CheckIcon data-icon="inline-start" />
+      {label}
+    </Badge>
+  );
 }

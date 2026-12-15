@@ -1,22 +1,22 @@
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { useState } from "react";
-import type { LinkedProvider } from "../auth/account.ts";
-import { change, signOut } from "../auth/client.ts";
+import type { LinkedProvider, OfferedProvider } from "../auth/account.ts";
+import { call, change, signOut } from "../auth/client.ts";
+import { leaveForProvider } from "../auth/landing.ts";
 import { addPasskeyHere } from "../auth/passkeys.ts";
+import { providerRefusal } from "../auth/refusals.ts";
 import type { AccountSession } from "../auth/session.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
 import { BusyButton } from "@/components/batzar/busy-button";
+import { Callout } from "@/components/batzar/callout";
 import { GitHubMark, GoogleMark } from "@/components/batzar/provider-marks";
+import { RelativeTime } from "@/components/batzar/relative-time";
 import { SettingsSection } from "@/components/batzar/settings-section";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 
 /** The section of the page that a refusal belongs to. */
-type Place = "profile" | "passkeys";
-
-function day(iso: string): string {
-  return new Date(iso).toISOString().slice(0, 10);
-}
+type Place = "profile" | "passkeys" | "providers";
 
 /** Field value of a submitted form. */
 function field(event: FormEvent<HTMLFormElement>, name: string): string {
@@ -46,17 +46,41 @@ function Mark({ id }: { id: string }) {
   );
 }
 
-/** The providers linked to the account, each with the button that unlinks it. */
+function normalizeOffered(
+  offered: ReadonlyArray<OfferedProvider | string>,
+): Array<OfferedProvider> {
+  return offered.map((entry) =>
+    typeof entry === "string" ? { id: entry.toLowerCase(), name: entry } : entry,
+  );
+}
+
+function providerRedirectUrl(body: unknown): string | undefined {
+  return typeof body === "object" &&
+    body !== null &&
+    "url" in body &&
+    typeof body.url === "string" &&
+    /^https?:\/\//.test(body.url)
+    ? body.url
+    : undefined;
+}
+
+/** The providers linked to the account, plus offered unlinked providers. */
 function Providers({
   providers,
   offered,
   email,
   busy,
+  linkingId,
+  onlyNonEmailMethod,
+  onLink,
 }: {
   providers: Array<LinkedProvider> | undefined;
-  offered: ReadonlyArray<string>;
+  offered: ReadonlyArray<OfferedProvider>;
   email: string;
   busy: boolean;
+  linkingId: string | undefined;
+  onlyNonEmailMethod: boolean;
+  onLink: (provider: OfferedProvider) => void;
 }) {
   if (providers === undefined) {
     return (
@@ -65,73 +89,118 @@ function Providers({
       </p>
     );
   }
-  if (providers.length === 0) {
-    return offered.length === 0 ? (
-      <p className="text-sm text-muted-foreground">
-        No provider is linked, and none is offered here to sign in with.
-      </p>
-    ) : (
-      <p className="text-sm text-muted-foreground">
-        No provider is linked. To link one, choose {offered.join(" or ")} the next time you sign in,
-        with an account whose verified address is <span className="wrap-anywhere">{email}</span>.
-      </p>
-    );
-  }
+  const linkedIds = new Set(providers.map((provider) => provider.id));
+  const unlinkedOffered = offered.filter((entry) => !linkedIds.has(entry.id));
+
   return (
-    <ul className="divide-y">
-      {providers.map((provider) => (
-        <li
-          key={provider.id}
-          data-provider={provider.id}
-          className="flex items-center gap-3 py-3 text-sm first:pt-0 last:pb-0"
-        >
-          <Mark id={provider.id} />
-          <div className="min-w-0 flex-1">
-            <p className="font-medium">{provider.name}</p>
-            <p className="text-xs text-muted-foreground">Linked {day(provider.linked_at)}.</p>
-          </div>
-          <ActionDialog
-            trigger={{
-              children: "Unlink",
-              variant: "destructive",
-              size: "default",
-              disabled: busy,
-              "aria-label": `Unlink ${provider.name}`,
-            }}
-            title={`Unlink ${provider.name}?`}
-            description={`Batzar forgets your ${provider.name} account. Signing in with ${provider.name} and the same address links it again.`}
-            submit={`Unlink ${provider.name}`}
-            destructive
-            onSubmit={() =>
-              outcomeOf(
-                change(`/auth/account/providers/${encodeURIComponent(provider.id)}/unlink`, {}),
-              )
-            }
-          />
-        </li>
-      ))}
-    </ul>
+    <div className="grid gap-4">
+      {providers.length === 0 &&
+        (offered.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No provider is linked, and none is offered here to sign in with.
+          </p>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            No provider is linked. To link one, choose{" "}
+            {offered.map((entry) => entry.name).join(" or ")} the next time you sign in, with an
+            account whose verified address is <span className="wrap-anywhere">{email}</span>.
+          </p>
+        ))}
+
+      {(providers.length > 0 || unlinkedOffered.length > 0) && (
+        <ul className="divide-y">
+          {providers.map((provider) => (
+            <li
+              key={provider.id}
+              data-provider={provider.id}
+              className="flex items-center gap-3 py-3 text-sm first:pt-0 last:pb-0"
+            >
+              <Mark id={provider.id} />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{provider.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  Linked <RelativeTime date={provider.linked_at} prefix="on" />.
+                </p>
+              </div>
+              <ActionDialog
+                trigger={{
+                  children: "Unlink",
+                  variant: "destructive",
+                  size: "default",
+                  disabled: busy || linkingId !== undefined,
+                  "aria-label": `Unlink ${provider.name}`,
+                }}
+                title={`Unlink ${provider.name}?`}
+                description={
+                  onlyNonEmailMethod
+                    ? `Batzar forgets your ${provider.name} account. You have no passkey registered, so after unlinking ${provider.name} you will sign in using a code sent to ${email}.`
+                    : `Batzar forgets your ${provider.name} account. Signing in with ${provider.name} and the same address links it again.`
+                }
+                submit={`Unlink ${provider.name}`}
+                destructive
+                onSubmit={() =>
+                  outcomeOf(
+                    change(`/auth/account/providers/${encodeURIComponent(provider.id)}/unlink`, {}),
+                  )
+                }
+              />
+            </li>
+          ))}
+          {unlinkedOffered.map((entry) => (
+            <li
+              key={entry.id}
+              data-offered-provider={entry.id}
+              className="flex items-center gap-3 py-3 text-sm first:pt-0 last:pb-0"
+            >
+              <Mark id={entry.id} />
+              <div className="min-w-0 flex-1">
+                <p className="font-medium">{entry.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  Not linked · sign in with {entry.name} using{" "}
+                  <span className="wrap-anywhere">{email}</span> to link it.
+                </p>
+              </div>
+              <BusyButton
+                type="button"
+                variant="outline"
+                size="sm"
+                busy={linkingId === entry.id}
+                disabled={busy || (linkingId !== undefined && linkingId !== entry.id)}
+                onClick={() => onLink(entry)}
+              >
+                {linkingId === entry.id ? `Opening ${entry.name}…` : `Link ${entry.name}`}
+              </BusyButton>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
 /**
- * The signed-in Owner's account: name, personal Workspace, sign-out, passkeys, and the providers
- * linked to it, which the Owner unlinks (ADR-0032). Each change reloads the page, which reads the account again on the server.
+ * The signed-in Owner's account (`15 A` Parity Two-Column Ledger): Profile, optional `inbox`
+ * slot (`InboxEmail`), Passkeys, Sign-in providers (GitHub & Google), and sign-out.
  */
 export function Account({
   session,
   providers,
   offered,
+  inbox,
 }: {
   session: AccountSession;
   /** The providers linked to the account, or `undefined` when the API could not say. */
   providers: Array<LinkedProvider> | undefined;
-  /** The names of the providers the Owner may link, when none is linked. */
-  offered: ReadonlyArray<string>;
+  /** Providers offered on this deployment (`OfferedProvider` or legacy provider names). */
+  offered: ReadonlyArray<OfferedProvider | string>;
+  /** Optional Inbox email island slot placed right below Profile. */
+  inbox?: ReactNode;
 }) {
   const { owner, passkeys } = session;
   const base = "/auth";
+  const offeredProviders = normalizeOffered(offered);
   const [busy, setBusy] = useState(false);
+  const [linkingId, setLinkingId] = useState<string>();
   const [error, setError] = useState<{ at: Place; message: string } | undefined>();
 
   async function run(at: Place, task: () => Promise<string | undefined>): Promise<void> {
@@ -168,12 +237,64 @@ export function Account({
     void run("passkeys", () => change(`${base}/passkey/update-passkey`, { id, name }));
   }
 
+  function linkProvider(provider: OfferedProvider): void {
+    if (busy || linkingId !== undefined) {
+      return;
+    }
+    setLinkingId(provider.id);
+    setError(undefined);
+    void call(`/auth/providers/${encodeURIComponent(provider.id)}/sign-in`, {
+      return_to: "/account",
+    }).then((started) => {
+      if (!started.ok) {
+        setError({ at: "providers", message: providerRefusal(started, provider.name) });
+        setLinkingId(undefined);
+        return;
+      }
+      const url = providerRedirectUrl(started.body);
+      if (url === undefined) {
+        setError({
+          at: "providers",
+          message: `The sign-in with ${provider.name} could not start. Try again in a moment.`,
+        });
+        setLinkingId(undefined);
+        return;
+      }
+      leaveForProvider();
+      window.location.assign(url);
+    });
+  }
+
   const refusal = (at: Place) =>
     error?.at === at ? <FieldError className="mt-4">{error.message}</FieldError> : null;
 
+  const onlyProvider = (providers?.length ?? 0) === 1 && passkeys.length === 0;
+  const lastNonEmailPasskey = passkeys.length === 1 && (providers?.length ?? 0) === 0;
+
   return (
     <div data-island="account">
+      {!session.recent_sign_in && (
+        <div className="pb-6">
+          <Callout
+            variant="info"
+            title="Re-authenticate for sensitive account changes"
+            actions={
+              <a
+                href="/sign-in?next=/account"
+                className="text-sm font-medium underline underline-offset-4"
+              >
+                Sign in again
+              </a>
+            }
+          >
+            Your current sign-in is older than 10 minutes. Adding or removing passkeys, unlinking a
+            provider, or deleting your account will ask you to verify again.
+          </Callout>
+        </div>
+      )}
+
       <SettingsSection
+        id="profile"
         title="Profile"
         description={<p>Your name is shown to the Members of your Workspaces.</p>}
       >
@@ -217,7 +338,10 @@ export function Account({
         </div>
       </SettingsSection>
 
+      {inbox}
+
       <SettingsSection
+        id="passkeys"
         title="Passkeys"
         description={
           <>
@@ -262,7 +386,11 @@ export function Account({
                       "aria-label": `Remove ${passkeyName(passkey.name)}`,
                     }}
                     title={`Remove ${passkeyName(passkey.name)}?`}
-                    description="It stops signing you in at once. The device may still offer it until you delete it there too."
+                    description={
+                      lastNonEmailPasskey
+                        ? `It stops signing you in at once. You have no sign-in provider linked, so you will fall back to emailed sign-in codes on ${owner.email}.`
+                        : "It stops signing you in at once. The device may still offer it until you delete it there too."
+                    }
                     submit="Remove the passkey"
                     destructive
                     onSubmit={() =>
@@ -271,10 +399,14 @@ export function Account({
                   />
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Added {day(passkey.created_at)}.{" "}
-                  {passkey.last_used_at === null
-                    ? "Never used to sign in."
-                    : `Last used ${day(passkey.last_used_at)}.`}
+                  Added <RelativeTime date={passkey.created_at} prefix="on" />.{" "}
+                  {passkey.last_used_at === null ? (
+                    "Never used to sign in."
+                  ) : (
+                    <>
+                      Last used <RelativeTime date={passkey.last_used_at} prefix="on" />.
+                    </>
+                  )}
                 </p>
               </li>
             ))}
@@ -301,7 +433,8 @@ export function Account({
       </SettingsSection>
 
       <SettingsSection
-        title="GitHub and Google"
+        id="providers"
+        title="Sign-in providers"
         description={
           <>
             <p>
@@ -314,7 +447,16 @@ export function Account({
           </>
         }
       >
-        <Providers providers={providers} offered={offered} email={owner.email} busy={busy} />
+        <Providers
+          providers={providers}
+          offered={offeredProviders}
+          email={owner.email}
+          busy={busy}
+          linkingId={linkingId}
+          onlyNonEmailMethod={onlyProvider}
+          onLink={linkProvider}
+        />
+        {refusal("providers")}
       </SettingsSection>
     </div>
   );

@@ -1,9 +1,16 @@
 // @vitest-environment happy-dom
 import { runInNewContext } from "node:vm";
+import { useState } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InboxIcon } from "lucide-react";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { ActionDialog } from "../src/components/batzar/action-dialog.tsx";
+import { ActorChip, formatActorLabel } from "../src/components/batzar/actor-chip.tsx";
+import { BusyButton } from "../src/components/batzar/busy-button.tsx";
+import { Callout } from "../src/components/batzar/callout.tsx";
+import { CodeInput } from "../src/components/batzar/code-input.tsx";
+import { CommandJump } from "../src/components/batzar/command-jump.tsx";
 import {
   DependencyBadge,
   LeaseBadge,
@@ -16,7 +23,14 @@ import {
 import { isCurrent, MobileNav, NavList } from "../src/components/batzar/app-nav.tsx";
 import { CopyCommand } from "../src/components/batzar/copy-command.tsx";
 import { EmptyState } from "../src/components/batzar/empty-state.tsx";
+import { ProjectSubnav } from "../src/components/batzar/project-subnav.tsx";
+import { RelativeTime } from "../src/components/batzar/relative-time.tsx";
+import { SettingsSection } from "../src/components/batzar/settings-section.tsx";
+import { TypedConfirmField } from "../src/components/batzar/typed-confirm.tsx";
 import { signedInPage } from "../src/auth/landing.ts";
+import { plainTextExcerpt } from "../src/lib/format.ts";
+import { buildMessageTree } from "../src/lib/thread-tree.ts";
+import { formatAbsoluteTime, formatRelativeTime, hydrateRelativeTimes } from "../src/lib/time.ts";
 import { ThemeToggle } from "../src/components/batzar/theme-toggle.tsx";
 import { Mark, Wordmark } from "../src/components/batzar/wordmark.tsx";
 import { Badge } from "../src/components/ui/badge.tsx";
@@ -572,5 +586,274 @@ describe("the app shell", () => {
     await user.click(screen.getByRole("button", { name: "Copy the command" }));
     expect(await navigator.clipboard.readText()).toBe("batzar auth claim");
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+  });
+
+  test("navigation shows pending Workspace invitations and hides Operator controls unless operator", () => {
+    const { rerender } = render(
+      <NavList path="/home" awaiting={0} pendingInvitations={2} operator={false} />,
+    );
+    expect(screen.getByRole("link", { name: "Workspaces 2 pending invitations" })).toBeTruthy();
+    expect(screen.queryByText("Operator")).toBeNull();
+    expect(screen.queryByRole("link", { name: "Waitlist" })).toBeNull();
+
+    rerender(<NavList path="/home" awaiting={0} pendingInvitations={0} operator />);
+    expect(screen.getByText("Operator")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Waitlist" })).toBeTruthy();
+  });
+});
+
+describe("extracted Design System components", () => {
+  test("ActionDialog resets busy after rejection, supports controlled state, and stays open on error", async () => {
+    const user = userEvent.setup();
+    let shouldReject = true;
+    function ControlledHarness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <ActionDialog
+            trigger={{ children: "Open action" }}
+            title="Update item"
+            description="Test rejection recovery"
+            submit="Save"
+            onSubmit={async () => {
+              if (shouldReject) {
+                throw new Error("Network failure");
+              }
+              return { error: "Validation failed" };
+            }}
+          />
+          <Button type="button" onClick={() => setOpen(true)}>
+            Trigger controlled
+          </Button>
+          <ActionDialog
+            open={open}
+            onOpenChange={setOpen}
+            title="Controlled dialog"
+            description="External control"
+            submit="Apply"
+            onDone={() => {}}
+            onSubmit={async () => undefined}
+          />
+        </>
+      );
+    }
+
+    render(<ControlledHarness />);
+    await user.click(screen.getByRole("button", { name: "Open action" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Network failure")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
+
+    shouldReject = false;
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Validation failed")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Update item" })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: "Trigger controlled" }));
+    expect(await screen.findByRole("dialog", { name: "Controlled dialog" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Controlled dialog" })).toBeNull(),
+    );
+  });
+
+  test("BusyButton forwards aria-busy and combined disabled state", () => {
+    const { rerender } = render(
+      <BusyButton busy={true} type="button">
+        Working
+      </BusyButton>,
+    );
+    const busyBtn = screen.getByRole("button", { name: "Working" });
+    expect(busyBtn.getAttribute("aria-busy")).toBe("true");
+    expect(busyBtn.getAttribute("aria-disabled")).toBe("true");
+
+    rerender(
+      <BusyButton busy={false} disabled={true} type="button">
+        Locked
+      </BusyButton>,
+    );
+    const lockedBtn = screen.getByRole("button", { name: "Locked" });
+    expect(lockedBtn.getAttribute("aria-busy")).toBeNull();
+    expect(lockedBtn).toHaveProperty("disabled", true);
+  });
+
+  test("SettingsSection uses destructive border token without nested borders", () => {
+    const { container } = render(
+      <>
+        <SettingsSection id="general" title="General" description="General profile settings.">
+          <p>Inside default card</p>
+        </SettingsSection>
+        <SettingsSection
+          id="danger"
+          variant="destructive"
+          title="Delete account"
+          description="Irreversible deletion."
+        >
+          <p>Inside destructive card</p>
+        </SettingsSection>
+      </>,
+    );
+    const dangerSection = container.querySelector("#danger");
+    expect(dangerSection?.querySelector("h2")?.className).toContain("text-destructive");
+    expect(dangerSection?.querySelector('[class*="border-destructive/30"]')).toBeTruthy();
+  });
+
+  test("Callout, CodeInput, ActorChip, and ProjectSubnav render cleanly without aria-current collision", () => {
+    render(
+      <>
+        <Callout variant="lease" title="Active Lease">
+          Held until 12:00 UTC.
+        </Callout>
+        <CodeInput aria-label="Verification code" defaultValue="123456" />
+        <ActorChip id="agt_01JFX000000000000000000201" kind="agent" standing="same_owner" />
+        <ActorChip kind="owner" deleted />
+        <ProjectSubnav projectId="prj_1" active="brief" briefCount={4} proposalCount={2} />
+      </>,
+    );
+    expect(screen.getByRole("status").textContent).toContain("Active Lease");
+    expect(formatActorLabel({ id: "agt_01JFX000000000000000000201", kind: "agent" })).toBe(
+      "Agent · …0201",
+    );
+    expect(formatActorLabel({ kind: "owner", deleted: true })).toBe("Deleted Author");
+    expect(screen.getByText("Deleted Author")).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: "Verification code" }).getAttribute("maxlength"),
+    ).toBe("6");
+    const projectNav = screen.getByRole("navigation", { name: "Project" });
+    expect(projectNav.querySelectorAll('a[aria-current="page"]')).toHaveLength(0);
+    expect(screen.getByRole("link", { name: /Brief/ }).getAttribute("aria-current")).toBe(
+      "location",
+    );
+  });
+
+  test("TypedConfirmField blocks mismatches with aria-invalid and calls onConfirm on exact match", async () => {
+    const user = userEvent.setup();
+    const confirmed = vi.fn();
+    render(
+      <TypedConfirmField
+        expected="website"
+        label="Confirm slug"
+        submitLabel="Delete project"
+        onConfirm={confirmed}
+      />,
+    );
+    const input = screen.getByRole("textbox", { name: "Confirm slug" });
+    await user.type(input, "wrong");
+    await user.click(screen.getByRole("button", { name: "Delete project" }));
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain('Type "website" exactly');
+
+    await user.clear(input);
+    await user.type(input, "website");
+    await user.click(screen.getByRole("button", { name: "Delete project" }));
+    expect(confirmed).toHaveBeenCalledWith("website");
+  });
+
+  test("CommandJump opens palette and filters navigation destinations", async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ agents: [], count: 0, limit: 25, workspaces: [], projects: [] }),
+          { status: 200 },
+        ),
+      );
+    try {
+      render(<CommandJump operator={false} />);
+      await user.click(screen.getByRole("button", { name: "Quick jump" }));
+      const filter = await screen.findByRole("searchbox", { name: "Filter destinations" });
+      await user.type(filter, "Work");
+      expect(screen.getByRole("link", { name: /Workspaces/ })).toBeTruthy();
+      expect(screen.queryByRole("link", { name: /Waitlist/ })).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  test("buildMessageTree folds superseded chains and nests replies safely", () => {
+    const result = buildMessageTree([
+      { id: "m1", superseded_by: "m2", replies_to: null },
+      { id: "m2", supersedes: "m1", superseded_by: null, replies_to: null },
+      { id: "m3", replies_to: "m1", superseded_by: null },
+      { id: "m4", replies_to: "offpage_0", superseded_by: null },
+      { id: "m5", replies_to: "offpage_future", superseded_by: "offpage_head" },
+      { id: "c1", replies_to: "c2", superseded_by: null },
+      { id: "c2", replies_to: "c1", superseded_by: null },
+    ]);
+    expect(result.hiddenSupersededCount).toBe(1);
+    expect(result.roots.map((node) => node.message.id)).toEqual(["m2", "m4", "m5", "c1"]);
+    expect(result.roots[0]?.revisions.map((rev) => rev.id)).toEqual(["m1"]);
+    expect(result.roots[0]?.children.map((child) => child.message.id)).toEqual(["m3"]);
+    expect(result.roots[3]?.children.map((child) => child.message.id)).toEqual(["c2"]);
+  });
+
+  test("formatRelativeTime covers past, future, calendar fallback, prefix, and invalid values", () => {
+    const now = new Date("2026-12-14T21:00:00.000Z");
+    expect(formatRelativeTime("2026-12-14T20:59:35.000Z", { now })).toBe("just now");
+    expect(formatRelativeTime("2026-12-14T20:59:00.000Z", { now })).toBe("1 minute ago");
+    expect(formatRelativeTime("2026-12-14T20:55:00.000Z", { now })).toBe("5 minutes ago");
+    expect(formatRelativeTime("2026-12-14T20:00:00.000Z", { now })).toBe("1 hour ago");
+    expect(formatRelativeTime("2026-12-14T18:00:00.000Z", { now })).toBe("3 hours ago");
+    expect(formatRelativeTime("2026-12-13T21:00:00.000Z", { now })).toBe("yesterday");
+    expect(formatRelativeTime("2026-12-07T21:00:00.000Z", { now })).toBe("7 days ago");
+    expect(formatRelativeTime("2026-12-07T21:00:00.000Z", { now, prefix: "on" })).toBe(
+      "7 days ago",
+    );
+    expect(formatRelativeTime("2026-10-12T12:00:00.000Z", { now })).toBe("Oct 12");
+    expect(formatRelativeTime("2026-10-12T12:00:00.000Z", { now, prefix: "on" })).toBe("on Oct 12");
+    expect(formatRelativeTime("2025-11-04T09:15:00.000Z", { now })).toBe("Nov 4, 2025");
+    expect(formatRelativeTime("2025-11-04T09:15:00.000Z", { now, prefix: "on" })).toBe(
+      "on Nov 4, 2025",
+    );
+
+    expect(formatRelativeTime("2026-12-14T21:00:25.000Z", { now })).toBe("in a few seconds");
+    expect(formatRelativeTime("2026-12-14T21:01:00.000Z", { now })).toBe("in 1 minute");
+    expect(formatRelativeTime("2026-12-14T21:12:00.000Z", { now })).toBe("in 12 minutes");
+    expect(formatRelativeTime("2026-12-14T22:00:00.000Z", { now })).toBe("in 1 hour");
+    expect(formatRelativeTime("2026-12-15T00:00:00.000Z", { now })).toBe("in 3 hours");
+    expect(formatRelativeTime("2026-12-15T21:00:00.000Z", { now })).toBe("tomorrow");
+    expect(formatRelativeTime("2026-12-20T21:00:00.000Z", { now })).toBe("in 6 days");
+    expect(formatRelativeTime("2027-06-15T09:00:00.000Z", { now, prefix: "on" })).toBe(
+      "on Jun 15, 2027",
+    );
+    expect(formatRelativeTime("not-a-date", { now })).toBe("not-a-date");
+    expect(formatAbsoluteTime("2026-12-14T21:02:00.000Z", { local: false })).toBe(
+      "Dec 14, 2026, 21:02 UTC",
+    );
+  });
+
+  test("RelativeTime component renders accessible <time> and hydrateRelativeTimes upgrades DOM nodes", () => {
+    const fixedNow = new Date("2026-12-14T21:00:00.000Z");
+    const { container } = render(
+      <>
+        <RelativeTime date="2026-12-14T20:55:00.000Z" now={fixedNow} />
+        <time data-relative-time="" data-prefix="on" dateTime="2025-11-04T09:15:00.000Z">
+          stale
+        </time>
+      </>,
+    );
+    const first = container.querySelector('time[datetime="2026-12-14T20:55:00.000Z"]');
+    expect(first?.textContent).toBe("5 minutes ago");
+    expect(first?.getAttribute("title")).toBe("Dec 14, 2026, 20:55 UTC");
+
+    const stop = hydrateRelativeTimes(container);
+    try {
+      const upgraded = container.querySelector('time[datetime="2025-11-04T09:15:00.000Z"]');
+      expect(upgraded?.textContent).toBe("on Nov 4, 2025");
+      expect(upgraded?.getAttribute("title")).not.toBe("");
+    } finally {
+      stop();
+    }
+  });
+
+  test("plainTextExcerpt strips Markdown markers for clean Inbox previews", () => {
+    expect(
+      plainTextExcerpt(
+        "### Release **v0.9.0**\n\nShip `@batzar/web` with [full changelog](https://example.test/log) and _clean_ dates.",
+      ),
+    ).toBe("Release v0.9.0 Ship @batzar/web with full changelog and clean dates.");
   });
 });

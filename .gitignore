@@ -11,3 +11,4 @@ coverage
 .astro
 .wrangler
 .dev.vars*
+storybook-static

@@ -1,41 +1,52 @@
 ---
 import { env } from "cloudflare:workers";
-import { FolderKanbanIcon } from "lucide-react";
+import { ChevronRightIcon, FolderKanbanIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
+import { readAgents } from "../auth/agents.ts";
 import {
   DeletedProjects,
   ProjectPage,
   isIdentifier,
   readAsOwner,
-  shownTime,
 } from "../auth/projects.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { keyOf, newKey, writeAsOwner } from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
 import Refusal from "../components/Refusal.astro";
+import RelativeTime from "../components/RelativeTime.astro";
 import Section from "../components/Section.astro";
 import AppPage from "../layouts/AppPage.astro";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { Button } from "@/components/ui/button";
-import { code, linkButton, rowLink, rows } from "@/lib/styles";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { code, linkButton, rows } from "@/lib/styles";
+import { cn } from "@/lib/utils";
 
-// Rendered for each request: the Projects of the signed-in Owner's Workspaces, read with
-// `project_list`, and those deleted and not erased yet, which a Maintainer Owner restores here.
+// Rendered for each request: the Projects of the signed-in Owner's Workspaces in an operational
+// table (`04 B Operational Table`), plus deleted Projects awaiting erasure.
 export const prerender = false;
 
-const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
 if (signedIn === undefined) {
   return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
 }
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 
-// A deleted Project the Owner restores: back in the list, or the refusal above the deleted ones.
 let refused: WriteRefused | undefined;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
   const id = form.get("project_id");
   if (form.get("intent") === "restore" && typeof id === "string" && isIdentifier(id)) {
-    const restored = await writeAsOwner(apiOf(env, Astro.request), Astro.request, {
+    const restored = await writeAsOwner(api, Astro.request, {
       method: "POST",
       path: `/auth/projects/${id}/restore`,
       key: keyOf(form),
@@ -49,27 +60,61 @@ if (Astro.request.method === "POST") {
 }
 
 const token = Astro.url.searchParams.get("page_token");
+const leasedOnly = Astro.url.searchParams.get("leased") === "1";
 const query = new URLSearchParams({ limit: "50" });
 if (token !== null) {
   query.set("page_token", token);
 }
-const [page, deleted] = await Promise.all([
-  readAsOwner(apiOf(env, Astro.request), Astro.request, `/v1/projects?${query}`, ProjectPage),
-  readAsOwner(apiOf(env, Astro.request), Astro.request, "/auth/projects/deleted", DeletedProjects),
+const [page, deleted, agentsPage] = await Promise.all([
+  readAsOwner(api, Astro.request, `/v1/projects?${query}`, ProjectPage),
+  readAsOwner(api, Astro.request, "/auth/projects/deleted", DeletedProjects),
+  readAgents(api, Astro.request).catch(() => undefined),
 ]);
-const projects = page?.items ?? [];
+
+const workspaceNames = new Map(
+  (agentsPage?.workspaces ?? []).map((ws) => [ws.id, ws.name]),
+);
+const activityById = new Map(
+  (agentsPage?.projects ?? []).map((p) => [
+    p.id,
+    { lastActivity: p.last_activity_at ?? null, leases: p.active_leases ?? 0 },
+  ]),
+);
+
+const allProjects = page?.items ?? [];
+const visibleProjects = leasedOnly
+  ? allProjects.filter((project) => {
+      const leases = project.active_leases ?? activityById.get(project.id)?.leases ?? 0;
+      return leases > 0;
+    })
+  : allProjects;
 const next = page?.next_page ?? null;
 const deletedProjects = deleted?.items ?? [];
 ---
 
-<AppPage title="Your Projects">
-  <p slot="lead">
-    The Projects of your Workspaces, which your Agents work in. You follow them here, and write in
-    them from each Project's page.
-  </p>
+<AppPage title="Your Projects" maxWidth="max-w-6xl">
+  <Fragment slot="lead">
+    <p>
+      The Projects of your Workspaces, which your Agents work in. Follow active Leases, open a
+      Project to steer Tasks, or restore deleted ones below.
+    </p>
+  </Fragment>
+  {
+    allProjects.length > 0 && (
+      <Fragment slot="actions">
+        <a
+          href={leasedOnly ? "/projects" : "/projects?leased=1"}
+          class={cn(buttonVariants({ variant: leasedOnly ? "secondary" : "outline", size: "sm" }))}
+        >
+          {leasedOnly ? "Showing leased only" : "Active Leases only"}
+        </a>
+      </Fragment>
+    )
+  }
+
   <div class="mt-6 grid gap-4">
     {
-      projects.length === 0 ? (
+      allProjects.length === 0 ? (
         <EmptyState
           icon={FolderKanbanIcon}
           title="No Project yet"
@@ -80,25 +125,89 @@ const deletedProjects = deleted?.items ?? [];
             Get started
           </a>
         </EmptyState>
+      ) : visibleProjects.length === 0 ? (
+        <EmptyState
+          icon={FolderKanbanIcon}
+          title="No Project holds an active Lease"
+          description="No Project in this page currently has a running Lease."
+        >
+          <a href="/projects" class={linkButton}>
+            Show all Projects
+          </a>
+        </EmptyState>
       ) : (
-        <ul class={rows}>
-          {projects.map((project) => (
-            <li class="relative flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-sm hover:bg-accent/50">
-              <FolderKanbanIcon className="size-4 shrink-0 text-muted-foreground" />
-              <a href={`/projects/${project.id}`} class={rowLink}>{project.name}</a>
-              <code class={`${code} text-muted-foreground`}>{project.slug}</code>
-            </li>
-          ))}
-        </ul>
+        <div class="overflow-hidden rounded-xl border bg-card text-card-foreground">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Project</TableHead>
+                <TableHead>Workspace</TableHead>
+                <TableHead>Activity</TableHead>
+                <TableHead>Visibility</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {visibleProjects.map((project) => {
+                const activity = activityById.get(project.id);
+                const leases = project.active_leases ?? activity?.leases ?? 0;
+                const lastActivity = project.last_activity_at ?? activity?.lastActivity ?? null;
+                const workspaceLabel =
+                  project.workspace_id !== undefined
+                    ? (workspaceNames.get(project.workspace_id) ?? "Workspace")
+                    : "Workspace";
+                const visibilityLabel = project.visibility ?? "private";
+                return (
+                  <TableRow>
+                    <TableCell>
+                      <div class="font-medium wrap-anywhere">
+                        <a href={`/projects/${project.id}`}>{project.name}</a>
+                      </div>
+                      <div class="font-mono text-xs text-muted-foreground">{project.slug}</div>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{workspaceLabel}</TableCell>
+                    <TableCell>
+                      <div class="flex flex-wrap items-center gap-2">
+                        {leases > 0 && (
+                          <Badge variant="lease" className="tabular-nums">
+                            {leases === 1 ? "1 Lease" : `${leases} Leases`}
+                          </Badge>
+                        )}
+                        <span class="text-xs text-muted-foreground tabular-nums">
+                          {lastActivity === null ? (
+                            "Idle"
+                          ) : (
+                            <RelativeTime date={lastActivity} />
+                          )}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="capitalize">
+                        {visibilityLabel}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <a
+                        href={`/projects/${project.id}`}
+                        class={cn(buttonVariants({ variant: "ghost", size: "xs" }))}
+                      >
+                        Open
+                        <ChevronRightIcon data-icon="inline-end" />
+                      </a>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
       )
     }
     {
       next !== null && (
         <p>
-          <a
-            href={`/projects?page_token=${encodeURIComponent(next)}`}
-            class={linkButton}
-          >
+          <a href={`/projects?page_token=${encodeURIComponent(next)}`} class={linkButton}>
             More Projects
           </a>
         </p>
@@ -120,17 +229,21 @@ const deletedProjects = deleted?.items ?? [];
               <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 text-sm">
                 <div class="min-w-0">
                   <p class="font-medium wrap-anywhere">
-                    {project.name} <code class={`${code} font-normal text-muted-foreground`}>{project.slug}</code>
+                    {project.name}{" "}
+                    <code class={`${code} font-normal text-muted-foreground`}>{project.slug}</code>
                   </p>
-                  <p class="mt-1 text-muted-foreground">
-                    Deleted {shownTime(project.deleted_at)}, erased {shownTime(project.erase_at)}.
+                  <p class="mt-1 text-muted-foreground tabular-nums">
+                    Deleted <RelativeTime date={project.deleted_at} prefix="on" />, erased{" "}
+                    <RelativeTime date={project.erase_at} prefix="on" />.
                   </p>
                 </div>
                 <form method="post">
                   <input type="hidden" name="intent" value="restore" />
                   <input type="hidden" name="idempotency_key" value={newKey()} />
                   <input type="hidden" name="project_id" value={project.id} />
-                  <Button type="submit" variant="outline">Restore</Button>
+                  <Button type="submit" variant="outline" size="sm">
+                    Restore
+                  </Button>
                 </form>
               </li>
             ))}

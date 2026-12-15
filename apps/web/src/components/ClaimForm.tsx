@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { useId } from "react";
 import type { ClaimPage } from "../auth/claim.ts";
+import { BusyButton } from "@/components/batzar/busy-button";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -20,12 +21,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-// What the claim page and the consent screen of an MCP client share (ADR-0005): both make an
-// Agent or attach to one, choose its scope, and end with the same two answers.
+// Shared between Claim and MCP ClientConsent: identity choice, single-border card, and accept/refuse actions.
 
 type Agents = ClaimPage["agents"];
 
-/** One decision of the form, on a card of its own. */
+/** One decision block of the form, on a card of its own. */
 export function FormCard({ children }: { children: ReactNode }) {
   return (
     <div className="rounded-xl border bg-card p-4 text-card-foreground sm:p-6">{children}</div>
@@ -39,7 +39,7 @@ export function ceilingReached(agents: Agents, what: string): string | undefined
     : undefined;
 }
 
-/** Which Agent: a new one, with its handle, or one of the Owner's, `attached`. */
+/** Which Agent: a new one with its handle, or attaching to an existing Agent. */
 export function AgentFields({
   agents,
   attached,
@@ -49,13 +49,10 @@ export function AgentFields({
   attachedNote,
 }: {
   agents: Agents;
-  /** The Agent to attach to, if not a new one. */
   attached: Agents["items"][number] | undefined;
-  /** Called with the identifier of the Agent to attach to, empty for a new one. */
   onAttachTo: (id: string) => void;
   placeholder: string;
   handleNote: string;
-  /** What attaching to the Agent of this handle does. */
   attachedNote: (handle: string) => string;
 }) {
   const id = useId();
@@ -110,14 +107,14 @@ export function AgentFields({
       ) : (
         <FieldDescription>{attachedNote(attached.handle)}</FieldDescription>
       )}
-      <FieldDescription>
+      <FieldDescription className="tabular-nums">
         You have {agents.count} of the {agents.limit} Agents an Owner may have.
       </FieldDescription>
     </FieldSet>
   );
 }
 
-/** The two answers, and above them what stands in the way. */
+/** The accept and refuse actions, with live error/blocker announcement above them. */
 export function Answers({
   accept,
   busy,
@@ -127,7 +124,6 @@ export function Answers({
 }: {
   accept: string;
   busy: boolean;
-  /** Why the Owner cannot accept, whatever they fill in. */
   blocked: string | undefined;
   error: string | undefined;
   onRefuse: (form: HTMLFormElement | null) => void;
@@ -137,15 +133,17 @@ export function Answers({
       {blocked === undefined ? null : <FieldError>{blocked}</FieldError>}
       {error === undefined ? null : <FieldError>{error}</FieldError>}
       <div className="flex flex-col gap-2 sm:flex-row">
-        <Button
+        <BusyButton
           type="submit"
           size="lg"
-          className="h-auto min-h-9 px-4 whitespace-normal wrap-anywhere"
-          disabled={busy || blocked !== undefined}
+          busy={busy}
+          disabled={blocked !== undefined}
+          className="h-auto min-h-9 flex-1 px-4 whitespace-normal wrap-anywhere"
         >
           {accept}
-        </Button>
+        </BusyButton>
         <Button
+          type="button"
           size="lg"
           variant="outline"
           className="px-4"

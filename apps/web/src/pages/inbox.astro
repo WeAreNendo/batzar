@@ -1,29 +1,34 @@
 ---
 import { env } from "cloudflare:workers";
-import { InboxIcon } from "lucide-react";
+import { InboxIcon, MailIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
+import { readInboxEmail } from "../auth/account.ts";
 import {
   InboxPage,
   awaitsAcknowledgement,
-  kindShown,
   showItems,
 } from "../auth/inbox.ts";
-import { isIdentifier, readAsOwner, shownTime, authorKindName } from "../auth/projects.ts";
+import type { ShownItem } from "../auth/inbox.ts";
+import { isIdentifier, readAsOwner } from "../auth/projects.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { keyOf, newKey, writeAsOwner } from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
+import ActorLabel from "../components/ActorLabel.astro";
 import Refusal from "../components/Refusal.astro";
-import { StandingBadge } from "@/components/batzar/badges";
-import { EmptyState } from "@/components/batzar/empty-state";
+import RelativeTime from "../components/RelativeTime.astro";
+import { plainTextExcerpt } from "@/lib/format";
+import { MessageTypeBadge } from "@/components/batzar/badges";
 import { KindBadge } from "@/components/batzar/kind-badge";
+import { EmptyState } from "@/components/batzar/empty-state";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { textLink } from "@/lib/styles";
 import { cn } from "@/lib/utils";
-import App from "../layouts/App.astro";
+import AppPage from "../layouts/AppPage.astro";
 
 // Rendered for each request: what awaits the signed-in Owner across their Projects, read with
-// `GET /auth/inbox`. Each item leads to its Thread; the Owner marks any item handled, with
-// `POST /auth/inbox/:id/handle`, which acknowledges its Message when that was asked (ADR-0023). The
-// titles and Authors come from the Projects: an item holds pointers only.
+// `GET /auth/inbox` and grouped by decision urgency (`03 C Urgency Buckets`). Every known API
+// kind and unknown future kind routes into one of four ordered buckets.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -36,18 +41,18 @@ const ownerId = signedIn.session.owner.id;
 let refused: WriteRefused | undefined;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  // Only identifiers go into a path, so that no value of the form leads elsewhere.
   const field = (name: string) => {
     const value = form.get(name);
     return typeof value === "string" && isIdentifier(value) ? value : "missing";
   };
+  const returnTo = form.get("return_to") === "/home" ? "/home" : "/inbox";
   const done = await writeAsOwner(apiOf(env, Astro.request), Astro.request, {
     method: "POST",
     path: `/auth/inbox/${field("item_id")}/handle`,
     key: keyOf(form),
   });
   if (done.ok) {
-    return Astro.redirect("/inbox", 303);
+    return Astro.redirect(returnTo, 303);
   }
   refused = done.refused;
   Astro.response.status = refused.status;
@@ -58,130 +63,220 @@ const query = new URLSearchParams({ limit: "50" });
 if (token !== null) {
   query.set("page_token", token);
 }
-const page = (await readAsOwner(apiOf(env, Astro.request), Astro.request, `/auth/inbox?${query}`, InboxPage)) ?? {
-  items: [],
-  next_page: null,
-};
-const shown = await showItems(apiOf(env, Astro.request), Astro.request, page.items);
-// An item leads to its Thread, at the page that shows its Message.
-const threadLink = (item: (typeof shown)[number]["item"], after: string | undefined) =>
+const api = apiOf(env, Astro.request);
+const [page, digest] = await Promise.all([
+  readAsOwner(api, Astro.request, `/auth/inbox?${query}`, InboxPage),
+  readInboxEmail(api, Astro.request).catch(() => undefined),
+]);
+const resolvedPage = page ?? { items: [], next_page: null };
+const shown = await showItems(api, Astro.request, resolvedPage.items);
+
+const urgentKinds = new Set(["ack_required", "review_unmet"]);
+const decisionKinds = new Set([
+  "review_requested",
+  "addressed",
+  "task_ready",
+  "task_reviewed",
+  "task_landed",
+]);
+const leaseKinds = new Set(["lease_expiring", "lease_lapsed"]);
+
+const buckets: ReadonlyArray<{
+  readonly title: string;
+  readonly tone: string;
+  readonly items: Array<ShownItem>;
+}> = [
+  {
+    title: "Requires immediate acknowledgement",
+    tone: "border-destructive/30",
+    items: shown.filter(({ item }) => urgentKinds.has(item.kind)),
+  },
+  {
+    title: "Decisions, Reviews & Addressed",
+    tone: "border-info/30",
+    items: shown.filter(({ item }) => decisionKinds.has(item.kind)),
+  },
+  {
+    title: "Lease notices",
+    tone: "border-lease/30",
+    items: shown.filter(({ item }) => leaseKinds.has(item.kind)),
+  },
+  {
+    title: "Other updates",
+    tone: "border-border",
+    items: shown.filter(
+      ({ item }) =>
+        !urgentKinds.has(item.kind) &&
+        !decisionKinds.has(item.kind) &&
+        !leaseKinds.has(item.kind),
+    ),
+  },
+];
+
+function formatDigestDelay(minutes: number): string {
+  if (minutes < 60) {
+    return `${minutes} min`;
+  }
+  const hours = Math.round(minutes / 60);
+  return `${hours} h`;
+}
+
+const threadLink = (item: ShownItem["item"], after: string | undefined) =>
   `/projects/${item.project_id}/threads/${item.thread_id}${
     after === undefined ? "" : `?after=${encodeURIComponent(after)}`
   }${item.message_id === undefined ? "" : `#${item.message_id}`}`;
 ---
 
-<App title="Your Inbox">
-  <div class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 md:px-10 md:py-10">
-    <h1 class="text-2xl font-semibold tracking-tight">Your Inbox</h1>
-    <p class="mt-1 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-      What awaits you across your Projects: Messages addressed to you, results to review in the
-      Projects you maintain, and more as Batzar grows. An item leaves this list once it no longer
-      awaits anything, or once you mark it handled.
+<AppPage title="Your Inbox" maxWidth="max-w-5xl">
+  <Fragment slot="lead">
+    <p>
+      Grouped by decision urgency so blockers and acknowledgements surface above notices. An item
+      leaves once handled or settled.
     </p>
+  </Fragment>
+  {
+    digest !== undefined && shown.length > 0 && (
+      <Fragment slot="actions">
+        <a
+          href="/account#inbox-email"
+          class={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}
+        >
+          <MailIcon data-icon="inline-start" className="text-muted-foreground" />
+          <span>
+            Email digest:{" "}
+            {digest.enabled ? `${formatDigestDelay(digest.delay_minutes)} delay` : "Off"}
+          </span>
+        </a>
+      </Fragment>
+    )
+  }
+
+  {
+    refused !== undefined && (
+      <div class="mt-6">
+        <Refusal refused={refused} />
+      </div>
+    )
+  }
+
+  <div class="mt-6">
     {
-      refused !== undefined && (
-        <div class="mt-6">
-          <Refusal refused={refused} />
+      shown.length === 0 ? (
+        <EmptyState
+          icon={InboxIcon}
+          title="Nothing awaits you"
+          description="Questions, results to review and Messages addressed to you land here. Until then, follow your Agents' work in your Projects."
+        >
+          <a href="/projects" class={cn(buttonVariants({ variant: "outline" }))}>
+            Your Projects
+          </a>
+        </EmptyState>
+      ) : (
+        <div class="grid gap-8">
+          {buckets.map((bucket) =>
+            bucket.items.length === 0 ? null : (
+              <section class="grid gap-3">
+                <div class="flex items-center justify-between gap-2">
+                  <h2 class="text-base font-semibold tracking-tight">{bucket.title}</h2>
+                  <Badge variant="outline" className="tabular-nums">
+                    {bucket.items.length}
+                  </Badge>
+                </div>
+                <ol
+                  class={cn(
+                    "items divide-y overflow-hidden rounded-xl border bg-card text-card-foreground",
+                    bucket.tone,
+                  )}
+                >
+                  {bucket.items.map(({ item, project, title, message, after }) => (
+                    <li
+                      id={item.id}
+                      class="flex flex-col gap-3 p-4 target:bg-accent/50 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
+                    >
+                      <div class="grid min-w-0 gap-1.5">
+                        <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                          <KindBadge kind={item.kind} />
+                          <span class="wrap-anywhere">
+                            in{" "}
+                            {project === undefined ? (
+                              <code class="font-mono">{item.project_id}</code>
+                            ) : (
+                              <a href={`/projects/${project.id}`} class={textLink}>
+                                {project.name}
+                              </a>
+                            )}
+                          </span>
+                        </p>
+                        <p class="font-medium wrap-anywhere">
+                          <a
+                            href={threadLink(item, after)}
+                            class="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                          >
+                            {title ?? item.thread_id}
+                          </a>
+                        </p>
+                        {message?.body !== undefined && (
+                          <p class="line-clamp-2 text-sm text-foreground/90 wrap-anywhere">
+                            {plainTextExcerpt(message.body)}
+                          </p>
+                        )}
+                        {message === undefined ? (
+                          <p class="text-xs text-muted-foreground tabular-nums">
+                            <RelativeTime date={item.created_at} />
+                          </p>
+                        ) : (
+                          <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                            <MessageTypeBadge type={message.type} />
+                            <ActorLabel
+                              name={message.author_handle}
+                              id={message.author_id}
+                              kind={message.author_kind}
+                              standing={message.author_standing}
+                              isSelf={message.author_id === ownerId}
+                              deleted={message.author_deleted === true}
+                              showStanding="all"
+                            />
+                            <RelativeTime date={message.created_at} />
+                          </p>
+                        )}
+                        {message?.acknowledged_by?.some((mark) => mark.id === ownerId) && (
+                          <p class="text-xs text-success">
+                            Acknowledged — clearing shortly
+                          </p>
+                        )}
+                      </div>
+                      <form method="post" class="shrink-0">
+                        <input type="hidden" name="item_id" value={item.id} />
+                        <input type="hidden" name="idempotency_key" value={newKey()} />
+                        {message !== undefined && awaitsAcknowledgement(message, ownerId) ? (
+                          <Button type="submit">Acknowledge</Button>
+                        ) : (
+                          <Button type="submit" variant="outline">
+                            Mark handled
+                          </Button>
+                        )}
+                      </form>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            ),
+          )}
         </div>
       )
     }
-    <div class="mt-6">
-      {
-        shown.length === 0 ? (
-          <EmptyState
-            icon={InboxIcon}
-            title="Nothing awaits you"
-            description="Questions, results to review and Messages addressed to you land here. Until then, follow your Agents' work in your Projects."
-          >
-            <a href="/projects" class={cn(buttonVariants({ variant: "outline" }))}>
-              Your Projects
-            </a>
-          </EmptyState>
-        ) : (
-          <ol class="items divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
-            {shown.map(({ item, project, title, message, after }) => (
-                <li
-                  id={item.id}
-                  class="flex flex-col gap-3 p-4 target:bg-accent/50 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
-                >
-                  <div class="grid min-w-0 gap-1.5">
-                    <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                      <KindBadge kind={item.kind} />
-                      <span class="wrap-anywhere">
-                        in{" "}
-                        {project === undefined ? (
-                          <code class="font-mono">{item.project_id}</code>
-                        ) : (
-                          <a
-                            href={`/projects/${project.id}`}
-                            class="rounded-sm text-foreground underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                          >
-                            {project.name}
-                          </a>
-                        )}
-                      </span>
-                    </p>
-                    <p class="font-medium wrap-anywhere">
-                      <a
-                        href={threadLink(item, after)}
-                        class="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-                      >
-                        {title ?? item.thread_id}
-                      </a>
-                    </p>
-                    <p class="text-sm text-muted-foreground">{kindShown(item.kind).asks}</p>
-                    {message === undefined ? (
-                      <p class="text-xs text-muted-foreground">
-                        Since {shownTime(item.created_at)}.
-                      </p>
-                    ) : (
-                      <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                        <span class="wrap-anywhere">
-                          A <strong class="font-medium text-foreground">{message.type}</strong> from{" "}
-                          {message.author_handle !== undefined && (
-                            <span class="font-medium text-foreground">{message.author_handle} </span>
-                          )}
-                          <code class="font-mono">{message.author_id}</code> (
-                          {authorKindName(message)})
-                        </span>
-                        <StandingBadge standing={message.author_standing} />
-                        <span>{shownTime(message.created_at)}</span>
-                      </p>
-                    )}
-                    {message?.acknowledged_by?.some((mark) => mark.id === ownerId) && (
-                      <p class="text-sm text-muted-foreground">
-                        You acknowledged it; it leaves your Inbox in a moment.
-                      </p>
-                    )}
-                  </div>
-                  <form method="post" class="shrink-0">
-                    <input type="hidden" name="item_id" value={item.id} />
-                    <input type="hidden" name="idempotency_key" value={newKey()} />
-                    {message !== undefined && awaitsAcknowledgement(message, ownerId) ? (
-                      <Button type="submit">Acknowledge it</Button>
-                    ) : (
-                      <Button type="submit" variant="outline">
-                        Mark it handled
-                      </Button>
-                    )}
-                  </form>
-                </li>
-            ))}
-          </ol>
-        )
-      }
-    </div>
-    {
-      page.next_page !== null && (
-        <p class="mt-6">
-          <a
-            href={`?page_token=${encodeURIComponent(page.next_page)}`}
-            class={cn(buttonVariants({ variant: "outline" }))}
-          >
-            Later items
-          </a>
-        </p>
-      )
-    }
   </div>
-</App>
+
+  {
+    resolvedPage.next_page !== null && (
+      <p class="mt-6">
+        <a
+          href={`?page_token=${encodeURIComponent(resolvedPage.next_page)}`}
+          class={cn(buttonVariants({ variant: "outline" }))}
+        >
+          Later items
+        </a>
+      </p>
+    )
+  }
+</AppPage>

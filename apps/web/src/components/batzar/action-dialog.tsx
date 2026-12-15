@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BusyButton } from "./busy-button.tsx";
 import { Button } from "@/components/ui/button";
 import {
@@ -26,43 +26,86 @@ export async function outcomeOf(changed: Promise<string | undefined>): Promise<O
   return error === undefined ? undefined : { error };
 }
 
+export interface ActionDialogProps {
+  /** The button that opens the dialog; omit when controlled via `open` / `onOpenChange`. */
+  trigger?: ComponentProps<typeof Button>;
+  title: string;
+  description: ReactNode;
+  /** The text of the button that runs the action. */
+  submit: string;
+  cancel?: string;
+  destructive?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onDone?: () => void;
+  onSubmit: (form: FormData) => Promise<Outcome>;
+  /** The fields of the form, if any. */
+  children?: ReactNode;
+}
+
 /**
- * A button that opens what its action needs before it runs: the fields of a form, or only what
- * confirming does. The dialog stays open while the action runs and when it is refused, with what
- * was typed and why.
+ * A button (or controlled dialog) that opens what its action needs before it runs: the fields of
+ * a form, or only what confirming does. The dialog stays open while the action runs and when it is
+ * refused, with what was typed and why.
  */
 export function ActionDialog({
   trigger,
   title,
   description,
   submit,
+  cancel = "Cancel",
   destructive = false,
+  open: controlledOpen,
+  onOpenChange,
+  onDone,
   onSubmit,
   children,
-}: {
-  /** The button that opens the dialog: its text, and its name where the text alone is ambiguous. */
-  trigger: ComponentProps<typeof Button>;
-  title: string;
-  description: ReactNode;
-  /** The text of the button that runs the action. */
-  submit: string;
-  destructive?: boolean;
-  onSubmit: (form: FormData) => Promise<Outcome>;
-  /** The fields of the form, if any. */
-  children?: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
+}: ActionDialogProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>();
+  const outcomeRef = useRef<HTMLDivElement>(null);
+
+  const open = controlledOpen ?? uncontrolledOpen;
+
+  function updateOpen(next: boolean): void {
+    if (controlledOpen === undefined) {
+      setUncontrolledOpen(next);
+    }
+    onOpenChange?.(next);
+  }
+
+  useEffect(() => {
+    if (outcome !== undefined) {
+      outcomeRef.current?.focus();
+    }
+  }, [outcome]);
 
   async function run(form: FormData): Promise<void> {
     setBusy(true);
     setOutcome(undefined);
-    const reached = await onSubmit(form);
-    // Done: the page reloads, and the action cannot run again meanwhile.
-    if (reached !== undefined) {
-      setOutcome(reached);
-      setBusy(false);
+    let stayBusyUntilReload = false;
+    try {
+      const reached = await onSubmit(form);
+      if (reached !== undefined) {
+        setOutcome(reached);
+      } else if (onDone !== undefined) {
+        onDone();
+        updateOpen(false);
+      } else {
+        // Done: the page reloads, and the action cannot run again meanwhile.
+        stayBusyUntilReload = true;
+      }
+    } catch (error: unknown) {
+      const message =
+        error instanceof Error && error.message.length > 0
+          ? error.message
+          : "Something went wrong. Please try again.";
+      setOutcome({ error: message });
+    } finally {
+      if (!stayBusyUntilReload) {
+        setBusy(false);
+      }
     }
   }
 
@@ -75,19 +118,28 @@ export function ActionDialog({
         }
         // The action was done, with something to read first: the page now shows what it changed.
         if (outcome !== undefined && "notice" in outcome) {
-          window.location.reload();
+          if (onDone !== undefined) {
+            onDone();
+            setOutcome(undefined);
+            updateOpen(false);
+          } else {
+            window.location.reload();
+          }
           return;
         }
         setOutcome(undefined);
-        setOpen(next);
+        updateOpen(next);
       }}
     >
-      <DialogTrigger render={<Button variant="outline" size="sm" {...trigger} />} />
+      {trigger !== undefined && (
+        <DialogTrigger render={<Button variant="outline" size="sm" {...trigger} />} />
+      )}
       <DialogContent
         showCloseButton={false}
         className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-md"
       >
         <form
+          aria-busy={busy || undefined}
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -102,7 +154,9 @@ export function ActionDialog({
           </DialogHeader>
           {outcome !== undefined && "notice" in outcome ? (
             <>
-              <p role="status">{outcome.notice}</p>
+              <div ref={outcomeRef} tabIndex={-1} className="outline-none">
+                <p role="status">{outcome.notice}</p>
+              </div>
               <DialogFooter>
                 <DialogClose render={<Button variant="outline" />}>Close</DialogClose>
               </DialogFooter>
@@ -110,10 +164,14 @@ export function ActionDialog({
           ) : (
             <>
               {children}
-              {outcome === undefined ? null : <FieldError>{outcome.error}</FieldError>}
+              {outcome !== undefined && (
+                <div ref={outcomeRef} tabIndex={-1} className="outline-none">
+                  <FieldError>{outcome.error}</FieldError>
+                </div>
+              )}
               <DialogFooter>
                 <DialogClose render={<BusyButton variant="outline" busy={busy} />}>
-                  Cancel
+                  {cancel}
                 </DialogClose>
                 <BusyButton
                   type="submit"

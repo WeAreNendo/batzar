@@ -6,21 +6,16 @@ import type { OwnedAgent, AgentsPage } from "./agents.ts";
  * Agents and the Projects they reach, from `GET /auth/agents`.
  */
 
-/** Where the Owner stands in the guided start. */
+/** Where the Owner stands in the two-milestone guided start. */
 export interface GuidedStart {
-  /**
-   * Whether an Agent of theirs reaches Batzar. The API sees neither an installation nor an Agent
-   * not claimed yet, so this ticks with the Claim.
-   */
-  readonly connected: boolean;
-  /** Whether the Owner has an Agent claimed and not revoked. */
+  /** Whether the Owner has an Agent connected and claimed (not revoked). */
   readonly claimed: boolean;
   /**
    * Whether the Owner, and so their Agents, is a Member of a Project: an Agent inherits its
    * Owner's membership.
    */
   readonly inProject: boolean;
-  /** How many steps are done, out of three. */
+  /** How many milestones are done, out of two. */
   readonly done: number;
 }
 
@@ -28,10 +23,9 @@ export function guidedStartOf(page: AgentsPage): GuidedStart {
   const claimed = page.agents.some((agent) => agent.revoked_at === null);
   const inProject = page.projects.length > 0;
   return {
-    connected: claimed,
     claimed,
     inProject,
-    done: [claimed, claimed, inProject].filter(Boolean).length,
+    done: [claimed, inProject].filter(Boolean).length,
   };
 }
 

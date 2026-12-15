@@ -1,69 +1,56 @@
-import type { ReactNode } from "react";
+import type { FormEvent } from "react";
+import {
+  ArrowLeftIcon,
+  BotIcon,
+  ChevronRightIcon,
+  FolderKanbanIcon,
+  MailIcon,
+  UsersIcon,
+} from "lucide-react";
 import { useState } from "react";
-import { MailIcon, UsersIcon } from "lucide-react";
+import type { OwnedAgent } from "../auth/agents.ts";
 import { call, change } from "../auth/client.ts";
-import { shownTime } from "../auth/projects.ts";
 import { limitFields } from "../auth/settings.ts";
 import type { LimitName } from "../auth/settings.ts";
 import { mayInvite, mayRename, removableMembers } from "../auth/workspaces.ts";
-import type { ListedWorkspace, SentInvitation, WorkspacesPage } from "../auth/workspaces.ts";
+import type {
+  ListedWorkspace,
+  ReceivedInvitation,
+  SentInvitation,
+  WorkspacesPage,
+} from "../auth/workspaces.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
 import type { Outcome } from "@/components/batzar/action-dialog";
+import { AccessLevelBadge, WorkspaceRoleBadge } from "@/components/batzar/badges";
 import { BusyButton } from "@/components/batzar/busy-button";
+import { Callout } from "@/components/batzar/callout";
 import { EmptyState } from "@/components/batzar/empty-state";
+import { RelativeTime } from "@/components/batzar/relative-time";
+import { SettingsSection } from "@/components/batzar/settings-section";
 import { Badge } from "@/components/ui/badge";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { code, linkButton, textLink } from "@/lib/styles";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { pluralWord } from "@/lib/format";
+import { card, code, textLink } from "@/lib/styles";
+import { cn } from "@/lib/utils";
 
-/** The pattern of a slug, as the Directory publishes it. */
 const slugPattern = "[a-z0-9]+(-[a-z0-9]+)*";
 
-/** The fields of a Workspace's name and slug. */
-function NameFields({ name, slug }: { name?: string; slug?: string }) {
-  return (
-    <>
-      <Field>
-        <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
-        <Input id="workspace-name" name="name" required maxLength={100} defaultValue={name} />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="workspace-slug">Slug, unique across Batzar</FieldLabel>
-        <Input
-          id="workspace-slug"
-          name="slug"
-          required
-          maxLength={30}
-          pattern={slugPattern}
-          defaultValue={slug}
-          title="Lowercase letters, digits and inner hyphens, at most 30 characters."
-          aria-describedby="workspace-slug-note"
-          autoCapitalize="none"
-          spellCheck={false}
-        />
-        <FieldDescription id="workspace-slug-note">
-          Lowercase letters, digits and inner hyphens, at most 30 characters.
-        </FieldDescription>
-      </Field>
-    </>
-  );
-}
-
-/** The text of a form's field, empty when it has none. */
 function text(form: FormData, name: string): string {
   return String(form.get(name) ?? "");
 }
 
-/** What a form of a Workspace's name and slug holds. */
-function namesOf(form: FormData) {
+interface WorkspaceIdentityInput {
+  readonly name: string;
+  readonly slug: string;
+}
+
+function namesOf(form: FormData): WorkspaceIdentityInput {
   return { name: text(form, "name"), slug: text(form, "slug") };
 }
 
-/**
- * The Workspace's limits as the form holds them, every field sent even when it did not change: an
- * empty field returns its limit to the platform default, and a value that is not a whole number is
- * sent as it is, for the API to refuse with its bounds.
- */
 function workspaceLimitsOf(form: FormData): Record<LimitName, number | string | null> {
   const value = (name: LimitName) => {
     const typed = text(form, name).trim();
@@ -79,14 +66,12 @@ function workspaceLimitsOf(form: FormData): Record<LimitName, number | string | 
   };
 }
 
-/** Whether the API saved an invitation whose email did not go out. */
 function emailNotSent(body: unknown): boolean {
   return (
     typeof body === "object" && body !== null && "email_sent" in body && body.email_sent === false
   );
 }
 
-/** Sends an invitation, then reloads the page, unless its email could not go: that is read first. */
 async function invite(workspaceId: string, email: string): Promise<Outcome> {
   const answer = await call(`/auth/workspaces/${workspaceId}/invitations`, { email });
   if (!answer.ok) {
@@ -102,109 +87,10 @@ async function invite(workspaceId: string, email: string): Promise<Outcome> {
   return undefined;
 }
 
-/** The name of a Member, or what stands for an empty one. */
 function shownName(name: string, unnamed = "an Owner with no name"): string {
   return name === "" ? unnamed : name;
 }
 
-/** A part of a Workspace's card: its heading, what one does there, and its content. */
-function Part({
-  title,
-  action,
-  children,
-}: {
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div className="min-w-0">
-      <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-medium text-muted-foreground">{title}</h3>
-        {action}
-      </div>
-      <div className="mt-2 text-sm">{children}</div>
-    </div>
-  );
-}
-
-function Members({ workspace, ownerId }: { workspace: ListedWorkspace; ownerId: string }) {
-  const removable = new Set(removableMembers(workspace, ownerId));
-  return (
-    <Part title="Members">
-      <ul className="divide-y">
-        {workspace.members.map((member) => (
-          <li
-            key={member.owner_id}
-            data-member={member.owner_id}
-            className="flex min-h-11 items-center gap-3 py-2"
-          >
-            <span className="min-w-0 wrap-anywhere">
-              {shownName(member.name, "An Owner with no name")}
-            </span>
-            <Badge variant={member.role === "member" ? "outline" : "secondary"}>
-              {member.role}
-            </Badge>
-            {removable.has(member.owner_id) ? (
-              <div className="ml-auto">
-                <ActionDialog
-                  trigger={{
-                    children: "Remove",
-                    variant: "destructive",
-                    "aria-label": `Remove ${shownName(member.name)} from ${workspace.name}`,
-                  }}
-                  title={`Remove ${shownName(member.name)} from ${workspace.name}?`}
-                  description="From that moment, they and their Agents reach none of its Projects: the Leases their Agents hold there end, their grants of the Workspace leave their Agents, and the Workspace's owners maintain the Projects that they alone maintained. What they wrote stays."
-                  submit="Remove the Member"
-                  destructive
-                  onSubmit={() =>
-                    outcomeOf(
-                      change(
-                        `/auth/workspaces/${workspace.id}/members/${member.owner_id}/remove`,
-                        {},
-                      ),
-                    )
-                  }
-                />
-              </div>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </Part>
-  );
-}
-
-function Projects({ workspace }: { workspace: ListedWorkspace }) {
-  return (
-    <Part title="Projects">
-      {workspace.projects.length === 0 ? (
-        <p className="py-2 leading-relaxed text-muted-foreground">
-          No Project yet. An Agent that may write in this Workspace creates one with{" "}
-          <code className={code}>batzar project create</code>.
-        </p>
-      ) : (
-        <ul className="divide-y">
-          {workspace.projects.map((project) => (
-            <li
-              key={project.id}
-              className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-2"
-            >
-              <a href={`/projects/${project.id}`} className={`${textLink} wrap-anywhere`}>
-                {project.name}
-              </a>
-              <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
-                {project.slug}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Part>
-  );
-}
-
-/** How an invitation stands; a settled one has no address any more. */
 function invitationTitle(workspace: ListedWorkspace, invitation: SentInvitation): string {
   if (invitation.status === "pending") {
     return invitation.email ?? "";
@@ -216,216 +102,495 @@ function invitationTitle(workspace: ListedWorkspace, invitation: SentInvitation)
   return `An invitation ${invitation.status}`;
 }
 
-/** When it was sent and by whom, and until when it is valid or when it was settled. */
-function invitationDates(invitation: SentInvitation): string {
+function InvitationDates({ invitation }: { invitation: SentInvitation }) {
   const by = invitation.inviter_name === "" ? "an Owner" : invitation.inviter_name;
-  const sent = `by ${by} on ${shownTime(invitation.created_at)}`;
   if (invitation.status === "pending") {
-    return `Sent ${sent}, valid until ${shownTime(invitation.expires_at)}`;
+    return (
+      <>
+        Sent by {by} <RelativeTime date={invitation.created_at} prefix="on" />, expires{" "}
+        <RelativeTime date={invitation.expires_at} prefix="on" />
+      </>
+    );
   }
-  return invitation.settled_at === null
-    ? `Sent ${sent}`
-    : `On ${shownTime(invitation.settled_at)}, sent ${sent}`;
+  if (invitation.settled_at === null) {
+    return (
+      <>
+        Sent by {by} <RelativeTime date={invitation.created_at} prefix="on" />
+      </>
+    );
+  }
+  return (
+    <>
+      Settled <RelativeTime date={invitation.settled_at} prefix="on" />, sent by {by}{" "}
+      <RelativeTime date={invitation.created_at} prefix="on" />
+    </>
+  );
 }
 
-function SentInvitations({ workspace }: { workspace: ListedWorkspace }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+interface MatchedAgent {
+  readonly agent: OwnedAgent;
+  readonly access: "read" | "write";
+  readonly activeLeasesHere: number;
+}
 
-  async function withdraw(id: string): Promise<void> {
-    setBusy(true);
-    setError(undefined);
-    const refusal = await change(`/auth/workspaces/${workspace.id}/invitations/${id}/withdraw`, {});
+function agentsForWorkspace(
+  workspace: ListedWorkspace,
+  agents: ReadonlyArray<OwnedAgent> | undefined,
+): Array<MatchedAgent> {
+  if (agents === undefined) {
+    return [];
+  }
+  const projectIds = new Set(workspace.projects.map((p) => p.id));
+  const result: Array<MatchedAgent> = [];
+  for (const agent of agents) {
+    if (agent.revoked_at !== null) {
+      continue;
+    }
+    const wsGrant = agent.scope.workspaces.find((g) => g.id === workspace.id);
+    if (wsGrant === undefined) {
+      continue;
+    }
+    const activeLeasesHere =
+      agent.working_in !== undefined &&
+      agent.working_in !== null &&
+      projectIds.has(agent.working_in.id)
+        ? (agent.active_leases ?? 0)
+        : 0;
+    result.push({ agent, access: wsGrant.access, activeLeasesHere });
+  }
+  return result;
+}
+
+function WorkspaceOverviewTab({
+  workspace,
+  matchedAgents,
+}: {
+  workspace: ListedWorkspace;
+  matchedAgents: ReadonlyArray<MatchedAgent>;
+}) {
+  return (
+    <div className="grid gap-6">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className={card}>
+          <div className="text-xs text-muted-foreground">Members</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{workspace.members.length}</div>
+        </div>
+        <div className={card}>
+          <div className="text-xs text-muted-foreground">Projects</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">
+            {workspace.projects.length}
+          </div>
+        </div>
+        <div className={card}>
+          <div className="text-xs text-muted-foreground">Authorized Agents</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{matchedAgents.length}</div>
+        </div>
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <section className={cn(card, "grid content-start gap-3")}>
+          <h3 className="text-base font-semibold">Projects</h3>
+          {workspace.projects.length === 0 ? (
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              No Project yet. An Agent that may write in this Workspace creates one with{" "}
+              <code className={code}>batzar project create</code>.
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {workspace.projects.map((project) => (
+                <li
+                  key={project.id}
+                  className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-sm"
+                >
+                  <a href={`/projects/${project.id}`} className={`${textLink} wrap-anywhere`}>
+                    {project.name}
+                  </a>
+                  <span className="font-mono text-xs text-muted-foreground">{project.slug}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className={cn(card, "grid content-start gap-3")}>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">Agents with Workspace reach</h3>
+            <a
+              href="/agents"
+              className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+            >
+              Manage scopes
+            </a>
+          </div>
+          {matchedAgents.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              None of your Agents currently hold a grant on this Workspace.
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {matchedAgents.map(({ agent, access, activeLeasesHere }) => (
+                <li
+                  key={agent.id}
+                  className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-sm"
+                >
+                  <span className="flex items-center gap-2 font-medium">
+                    <BotIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                    {agent.handle}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeLeasesHere > 0 && (
+                      <Badge variant="lease" className="tabular-nums">
+                        {pluralWord(activeLeasesHere, "Lease")}
+                      </Badge>
+                    )}
+                    <AccessLevelBadge level={access} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceMembersTab({
+  workspace,
+  ownerId,
+}: {
+  workspace: ListedWorkspace;
+  ownerId: string;
+}) {
+  const removable = new Set(removableMembers(workspace, ownerId));
+  const pending = workspace.invitations.filter((inv) => inv.status === "pending");
+  const settled = workspace.invitations.filter((inv) => inv.status !== "pending");
+
+  return (
+    <div className="grid gap-6">
+      <section className={cn(card, "grid gap-3")}>
+        <h3 className="text-base font-semibold">Members ({workspace.members.length})</h3>
+        <ul className="divide-y">
+          {workspace.members.map((member) => (
+            <li
+              key={member.owner_id}
+              data-member={member.owner_id}
+              className="flex min-h-11 flex-wrap items-center gap-3 py-2.5 first:pt-0 last:pb-0 text-sm"
+            >
+              <span className="min-w-0 font-medium wrap-anywhere">
+                {shownName(member.name, "An Owner with no name")}
+              </span>
+              <WorkspaceRoleBadge role={member.role} />
+              {removable.has(member.owner_id) && (
+                <div className="ml-auto">
+                  <ActionDialog
+                    trigger={{
+                      children: "Remove",
+                      variant: "destructive",
+                      "aria-label": `Remove ${shownName(member.name)} from ${workspace.name}`,
+                    }}
+                    title={`Remove ${shownName(member.name)} from ${workspace.name}?`}
+                    description="From that moment, they and their Agents reach none of its Projects: the Leases their Agents hold there end, their grants of the Workspace leave their Agents, and the Workspace's owners maintain the Projects that they alone maintained. What they wrote stays."
+                    submit="Remove the Member"
+                    destructive
+                    onSubmit={() =>
+                      outcomeOf(
+                        change(
+                          `/auth/workspaces/${workspace.id}/members/${member.owner_id}/remove`,
+                          {},
+                        ),
+                      )
+                    }
+                  />
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      {mayInvite(workspace) && (
+        <section className={cn(card, "grid gap-4")}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-semibold">Invitations</h3>
+            <ActionDialog
+              trigger={{
+                children: "Invite an Owner",
+                variant: "default",
+                size: "sm",
+                "aria-label": `Invite an Owner to ${workspace.name}`,
+              }}
+              title={`Invite an Owner to ${workspace.name}`}
+              description="The invitation is valid for a week. They accept it on their invitations page, signed in or signed up with this address, and join as a member. Their Agents reach the Workspace once they grant it to them on their Agents page."
+              submit="Send the invitation"
+              onSubmit={(form) => invite(workspace.id, text(form, "email"))}
+            >
+              <Field>
+                <FieldLabel htmlFor="invited-email">Email address</FieldLabel>
+                <Input
+                  id="invited-email"
+                  name="email"
+                  type="email"
+                  required
+                  maxLength={254}
+                  autoComplete="off"
+                />
+              </Field>
+            </ActionDialog>
+          </div>
+
+          {pending.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No pending invitation. Invite an Owner to share this Workspace&apos;s Projects with
+              them.
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {pending.map((invitation) => (
+                <li
+                  key={invitation.id}
+                  data-invitation={invitation.id}
+                  data-status={invitation.status}
+                  className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5 first:pt-0 last:pb-0 text-sm"
+                >
+                  <div className="min-w-0 flex-1 basis-56">
+                    <p className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium wrap-anywhere">
+                        {invitationTitle(workspace, invitation)}
+                      </span>
+                      <Badge variant="info">pending</Badge>
+                    </p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      <InvitationDates invitation={invitation} />
+                    </p>
+                  </div>
+                  <ActionDialog
+                    trigger={{
+                      children: "Withdraw",
+                      "aria-label": `Withdraw the invitation to ${invitation.email ?? ""}`,
+                    }}
+                    title={`Withdraw invitation to ${invitation.email ?? "this address"}?`}
+                    description="They will no longer be able to join using this invitation link."
+                    submit="Withdraw invitation"
+                    onSubmit={() =>
+                      outcomeOf(
+                        change(
+                          `/auth/workspaces/${workspace.id}/invitations/${invitation.id}/withdraw`,
+                          {},
+                        ),
+                      )
+                    }
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {settled.length > 0 && (
+            <details className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+              <summary className="cursor-pointer font-medium text-foreground select-none">
+                Past history ({settled.length})
+              </summary>
+              <ul className="mt-2 divide-y border-t pt-2">
+                {settled.map((invitation) => (
+                  <li
+                    key={invitation.id}
+                    data-invitation={invitation.id}
+                    data-status={invitation.status}
+                    className="py-2 first:pt-0 last:pb-0"
+                  >
+                    <p className="font-medium text-foreground">
+                      {invitationTitle(workspace, invitation)}
+                    </p>
+                    <p className="mt-0.5">
+                      <InvitationDates invitation={invitation} />
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            An address is kept only while its invitation is pending, and erased once it is accepted,
+            declined, withdrawn or expired.
+          </p>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function WorkspaceSettingsTab({ workspace }: { workspace: ListedWorkspace }) {
+  const [identityBusy, setIdentityBusy] = useState(false);
+  const [identityError, setIdentityError] = useState<string | undefined>();
+  const [quotasBusy, setQuotasBusy] = useState(false);
+  const [quotasError, setQuotasError] = useState<string | undefined>();
+  const canEdit = mayRename(workspace.role);
+
+  async function saveIdentity(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (identityBusy) {
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    setIdentityBusy(true);
+    setIdentityError(undefined);
+    const refusal = await change(`/auth/workspaces/${workspace.id}`, namesOf(form));
     if (refusal !== undefined) {
-      setError(refusal);
-      setBusy(false);
+      setIdentityError(refusal);
+      setIdentityBusy(false);
+    }
+  }
+
+  async function saveQuotas(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (quotasBusy) {
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    setQuotasBusy(true);
+    setQuotasError(undefined);
+    const refusal = await change(
+      `/auth/workspaces/${workspace.id}/limits`,
+      workspaceLimitsOf(form),
+    );
+    if (refusal !== undefined) {
+      setQuotasError(refusal);
+      setQuotasBusy(false);
     }
   }
 
   return (
-    <Part
-      title="Invitations"
-      action={
-        <ActionDialog
-          trigger={{
-            children: "Invite an Owner",
-            disabled: busy,
-            "aria-label": `Invite an Owner to ${workspace.name}`,
-          }}
-          title={`Invite an Owner to ${workspace.name}`}
-          description="The invitation is valid for a week. They accept it on their invitations page, signed in or signed up with this address, and join as a member. Their Agents reach the Workspace once they grant it to them on their Agents page."
-          submit="Send the invitation"
-          onSubmit={(form) => invite(workspace.id, text(form, "email"))}
-        >
-          <Field>
-            <FieldLabel htmlFor="invited-email">Email address</FieldLabel>
-            <Input
-              id="invited-email"
-              name="email"
-              type="email"
-              required
-              maxLength={254}
-              autoComplete="off"
-            />
-          </Field>
-        </ActionDialog>
-      }
-    >
-      {workspace.invitations.length === 0 ? (
-        <p className="py-2 text-muted-foreground">
-          No invitation yet. Invite an Owner to share this Workspace&apos;s Projects with them.
-        </p>
-      ) : (
-        <ul className="divide-y">
-          {workspace.invitations.map((invitation) => (
-            <li
-              key={invitation.id}
-              data-invitation={invitation.id}
-              data-status={invitation.status}
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 py-2.5"
-            >
-              <div className="min-w-0 flex-1 basis-56">
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="min-w-0 wrap-anywhere">
-                    {invitationTitle(workspace, invitation)}
-                  </span>
-                  {invitation.status === "pending" ? <Badge variant="info">pending</Badge> : null}
-                </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {invitationDates(invitation)}
-                </p>
-              </div>
-              {invitation.status === "pending" ? (
-                <BusyButton
-                  variant="outline"
-                  size="sm"
-                  busy={busy}
-                  aria-label={`Withdraw the invitation to ${invitation.email ?? ""}`}
-                  onClick={() => void withdraw(invitation.id)}
-                >
-                  Withdraw
-                </BusyButton>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      )}
-      {error === undefined ? null : <FieldError className="my-2">{error}</FieldError>}
-      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-        An address is kept only while its invitation is pending, and erased once it is accepted,
-        declined, withdrawn or expired.
-      </p>
-    </Part>
-  );
-}
+    <div>
+      <SettingsSection
+        title="Identity & Slug"
+        description="Rename this Workspace or change its unique slug. Changing the slug frees the old address immediately."
+      >
+        {canEdit ? (
+          <form onSubmit={(event) => void saveIdentity(event)} className="grid gap-4">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="detail-ws-name">Name</FieldLabel>
+                <Input
+                  id="detail-ws-name"
+                  name="name"
+                  required
+                  maxLength={100}
+                  defaultValue={workspace.name}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="detail-ws-slug">Slug</FieldLabel>
+                <Input
+                  id="detail-ws-slug"
+                  name="slug"
+                  required
+                  maxLength={30}
+                  pattern={slugPattern}
+                  defaultValue={workspace.slug}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+                <FieldDescription>
+                  Lowercase letters, digits and inner hyphens, at most 30 characters.
+                </FieldDescription>
+              </Field>
+            </FieldGroup>
+            {identityError !== undefined && <FieldError>{identityError}</FieldError>}
+            <div>
+              <BusyButton type="submit" busy={identityBusy}>
+                Save identity
+              </BusyButton>
+            </div>
+          </form>
+        ) : (
+          <dl className="grid gap-3 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-xs text-muted-foreground">Name</dt>
+              <dd className="mt-0.5 font-medium">{workspace.name}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Slug</dt>
+              <dd className="mt-0.5 font-mono text-xs">{workspace.slug}</dd>
+            </div>
+          </dl>
+        )}
+      </SettingsSection>
 
-function Brakes({ workspace }: { workspace: ListedWorkspace }) {
-  return (
-    <Part
-      title="Brakes"
-      action={
-        mayRename(workspace.role) ? (
-          <ActionDialog
-            trigger={{
-              children: "Tune the brakes",
-              "aria-label": `Tune the brakes of ${workspace.name}'s Projects`,
-            }}
-            title={`Tune the brakes of ${workspace.name}'s Projects`}
-            description="Each Project of the Workspace follows these values, unless its Maintainers set their own. They apply from each Project's next write, and to each Lease from its next renewal."
-            submit="Save the brakes"
-            onSubmit={(form) =>
-              outcomeOf(change(`/auth/workspaces/${workspace.id}/limits`, workspaceLimitsOf(form)))
-            }
-          >
+      <SettingsSection
+        title="Default Project Quotas"
+        description="Every Project in this Workspace inherits these defaults unless its own Maintainers override them. Clearing a field restores the platform default."
+      >
+        {canEdit ? (
+          <form onSubmit={(event) => void saveQuotas(event)} className="grid gap-4">
+            <FieldGroup>
+              {limitFields.map(({ name, label, unit }) => {
+                const limit = workspace.limits[name];
+                return (
+                  <Field key={name}>
+                    <FieldLabel htmlFor={`ws-limit-${name}`}>{label}</FieldLabel>
+                    <Input
+                      id={`ws-limit-${name}`}
+                      name={name}
+                      type="number"
+                      min={limit.floor}
+                      max={limit.ceiling}
+                      step="1"
+                      className="max-w-44"
+                      placeholder={String(limit.default)}
+                      defaultValue={limit.value === null ? "" : String(limit.value)}
+                      aria-describedby={`ws-limit-${name}-note`}
+                    />
+                    <FieldDescription id={`ws-limit-${name}-note`}>
+                      {`Empty for platform default (${String(limit.default)}); from ${String(limit.floor)} to ${String(limit.ceiling)} ${unit}.`}
+                    </FieldDescription>
+                  </Field>
+                );
+              })}
+            </FieldGroup>
+            {quotasError !== undefined && <FieldError>{quotasError}</FieldError>}
+            <div>
+              <BusyButton type="submit" busy={quotasBusy}>
+                Save quotas
+              </BusyButton>
+            </div>
+          </form>
+        ) : (
+          <dl className="limits grid gap-4 sm:grid-cols-3">
             {limitFields.map(({ name, label, unit }) => {
               const limit = workspace.limits[name];
               return (
-                <Field key={name}>
-                  <FieldLabel htmlFor={name}>{label}</FieldLabel>
-                  <Input
-                    id={name}
-                    name={name}
-                    type="number"
-                    min={limit.floor}
-                    max={limit.ceiling}
-                    step="1"
-                    placeholder={String(limit.default)}
-                    defaultValue={limit.value === null ? "" : String(limit.value)}
-                    aria-describedby={`${name}-note`}
-                  />
-                  <FieldDescription id={`${name}-note`}>
-                    {`Empty for the platform default, ${String(limit.default)}; from ${String(limit.floor)} to ${String(limit.ceiling)} ${unit}.`}
-                  </FieldDescription>
-                </Field>
+                <div key={name} className="flex flex-col gap-0.5">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="order-first text-lg font-semibold tabular-nums">
+                    {limit.value ?? limit.default}
+                  </dd>
+                  <dd className="text-xs leading-relaxed text-muted-foreground">
+                    {`${limit.value === null ? "Platform default" : "Workspace override"}, ${String(limit.floor)}–${String(limit.ceiling)} ${unit}`}
+                  </dd>
+                </div>
               );
             })}
-          </ActionDialog>
-        ) : undefined
-      }
-    >
-      <dl className="limits grid gap-4 py-2 sm:grid-cols-3">
-        {limitFields.map(({ name, label, unit }) => {
-          const limit = workspace.limits[name];
-          return (
-            <div key={name} className="flex flex-col gap-0.5">
-              <dt>{label}</dt>
-              <dd className="order-first text-lg font-semibold tabular-nums">
-                {limit.value ?? limit.default}
-              </dd>
-              <dd className="text-xs leading-relaxed text-muted-foreground">
-                {`${limit.value === null ? "The platform default" : "Set for the Workspace"}, from ${String(limit.floor)} to ${String(limit.ceiling)} ${unit}`}
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
-    </Part>
-  );
-}
+          </dl>
+        )}
+      </SettingsSection>
 
-function WorkspaceCard({ workspace, ownerId }: { workspace: ListedWorkspace; ownerId: string }) {
-  return (
-    <section
-      data-workspace={workspace.id}
-      aria-labelledby={`${workspace.id}-name`}
-      className="rounded-xl border bg-card text-card-foreground"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-4 sm:p-5">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h2 id={`${workspace.id}-name`} className="font-medium wrap-anywhere">
-              {workspace.name}
-            </h2>
-            <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
-              {workspace.slug}
-            </span>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {`${workspace.personal ? "Your personal Workspace. " : ""}You are its ${workspace.role}.`}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {mayRename(workspace.role) ? (
-            <ActionDialog
-              trigger={{
-                children: "Rename",
-                "aria-label": `Rename ${workspace.name} or change its slug`,
-              }}
-              title={`Rename ${workspace.name} or change its slug`}
-              description="The old slug is freed at once, and its addresses stop leading to this Workspace."
-              submit="Save"
-              onSubmit={(form) =>
-                outcomeOf(change(`/auth/workspaces/${workspace.id}`, namesOf(form)))
-              }
-            >
-              <NameFields name={workspace.name} slug={workspace.slug} />
-            </ActionDialog>
-          ) : null}
-          {workspace.personal ? null : (
+      {!workspace.personal && (
+        <SettingsSection
+          variant="destructive"
+          title="Leave Workspace"
+          description="You and your Agents lose access to its Projects immediately, and active Leases held there end. Its last owner cannot leave it."
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">
+              Joining again requires a new invitation from an owner or admin.
+            </p>
             <ActionDialog
               trigger={{
                 children: "Leave",
                 variant: "destructive",
+                size: "default",
                 "aria-label": `Leave ${workspace.name}`,
               }}
               title={`Leave ${workspace.name}?`}
@@ -434,36 +599,111 @@ function WorkspaceCard({ workspace, ownerId }: { workspace: ListedWorkspace; own
               destructive
               onSubmit={() => outcomeOf(change(`/auth/workspaces/${workspace.id}/leave`, {}))}
             />
-          )}
-        </div>
-      </div>
-      <div className="grid gap-x-10 gap-y-6 border-t p-4 sm:p-5 md:grid-cols-2">
-        <Members workspace={workspace} ownerId={ownerId} />
-        <Projects workspace={workspace} />
-      </div>
-      {mayInvite(workspace) ? (
-        <div className="border-t p-4 sm:p-5">
-          <SentInvitations workspace={workspace} />
-        </div>
-      ) : null}
-      <div className="border-t p-4 sm:p-5">
-        <Brakes workspace={workspace} />
-      </div>
-    </section>
+          </div>
+        </SettingsSection>
+      )}
+    </div>
   );
 }
 
 /**
- * The Workspaces of the signed-in Owner, `ownerId`, each with its Members, Projects and brakes. An
- * `owner` or an `admin` renames one or changes its slug, tunes the brakes its Projects start from
- * and, in a team Workspace, invites Owners, withdraws a pending invitation and removes a Member;
- * any Member leaves a team Workspace (#95). The Owner creates one while below the ceiling. Each
- * change reloads the page, which reads the Workspaces again on the server, except an invitation
- * whose email could not go out, which its dialog says first.
+ * The signed-in Owner's Workspaces (`11 A Master Directory + Tabbed Detail`): directory overview
+ * with summary cards and deep drill-down tabs for Overview, Members & Invitations, and
+ * Settings & Quotas.
  */
-export function Workspaces({ page, ownerId }: { page: WorkspacesPage; ownerId: string }) {
+export function Workspaces({
+  page,
+  ownerId,
+  agents,
+  pendingInvitations,
+  initialWorkspaceId,
+}: {
+  page: WorkspacesPage;
+  ownerId: string;
+  agents?: ReadonlyArray<OwnedAgent> | undefined;
+  pendingInvitations?: ReadonlyArray<ReceivedInvitation> | undefined;
+  initialWorkspaceId?: string | undefined;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(() =>
+    initialWorkspaceId !== undefined && page.workspaces.some((ws) => ws.id === initialWorkspaceId)
+      ? initialWorkspaceId
+      : null,
+  );
+  const [tab, setTab] = useState<"overview" | "members" | "settings">("overview");
+
+  const selected = page.workspaces.find((ws) => ws.id === selectedId);
+  const pendingCount = pendingInvitations?.length ?? 0;
+
+  function openWorkspace(id: string | null): void {
+    setSelectedId(id);
+    setTab("overview");
+  }
+
+  if (selected !== undefined) {
+    const matchedAgents = agentsForWorkspace(selected, agents);
+    return (
+      <div data-island="workspaces" className="grid gap-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" variant="ghost" size="sm" onClick={() => openWorkspace(null)}>
+              <ArrowLeftIcon data-icon="inline-start" />
+              All Workspaces
+            </Button>
+            <span className="text-muted-foreground">/</span>
+            <h2 className="text-xl font-semibold tracking-tight wrap-anywhere">{selected.name}</h2>
+            <span className="font-mono text-xs text-muted-foreground">{selected.slug}</span>
+            <WorkspaceRoleBadge role={selected.role} />
+            {selected.personal && <Badge variant="outline">Personal</Badge>}
+          </div>
+        </div>
+
+        <Tabs
+          value={tab}
+          onValueChange={(value: unknown) => {
+            if (value === "overview" || value === "members" || value === "settings") {
+              setTab(value);
+            }
+          }}
+        >
+          <TabsList>
+            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="members">
+              Members &amp; Invitations ({selected.members.length})
+            </TabsTrigger>
+            <TabsTrigger value="settings">Settings &amp; Quotas</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="overview" className="pt-4">
+            <WorkspaceOverviewTab workspace={selected} matchedAgents={matchedAgents} />
+          </TabsContent>
+          <TabsContent value="members" keepMounted className="pt-4">
+            <WorkspaceMembersTab workspace={selected} ownerId={ownerId} />
+          </TabsContent>
+          <TabsContent value="settings" keepMounted className="pt-4">
+            <WorkspaceSettingsTab workspace={selected} />
+          </TabsContent>
+        </Tabs>
+      </div>
+    );
+  }
+
   return (
-    <div data-island="workspaces">
+    <div data-island="workspaces" className="grid gap-6">
+      {pendingCount > 0 && (
+        <Callout
+          variant="info"
+          title={`You have ${pluralWord(pendingCount, "pending Workspace invitation")}`}
+          actions={
+            <a href="/invitations" className={cn(buttonVariants({ size: "sm" }))}>
+              Review invitations
+            </a>
+          }
+        >
+          Accepting a Workspace invitation adds membership; grant Agents access separately on
+          Agents.
+        </Callout>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
           {page.created >= page.limit
@@ -471,10 +711,11 @@ export function Workspaces({ page, ownerId }: { page: WorkspacesPage; ownerId: s
             : `You created ${String(page.created)} of the ${String(page.limit)} Workspaces an Owner may create; your personal Workspace does not count.`}
         </p>
         <div className="flex flex-wrap gap-2">
-          <a href="/invitations" className={linkButton}>
-            <MailIcon /> Your invitations
+          <a href="/invitations" className={cn(buttonVariants({ variant: "outline" }))}>
+            <MailIcon data-icon="inline-start" />
+            Your invitations
           </a>
-          {page.created >= page.limit ? null : (
+          {page.created < page.limit && (
             <ActionDialog
               trigger={{ children: "Create a Workspace", variant: "default", size: "default" }}
               title="Create a Workspace"
@@ -482,24 +723,114 @@ export function Workspaces({ page, ownerId }: { page: WorkspacesPage; ownerId: s
               submit="Create the Workspace"
               onSubmit={(form) => outcomeOf(change("/auth/workspaces", namesOf(form)))}
             >
-              <NameFields />
+              <Field>
+                <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
+                <Input id="workspace-name" name="name" required maxLength={100} />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="workspace-slug">Slug, unique across Batzar</FieldLabel>
+                <Input
+                  id="workspace-slug"
+                  name="slug"
+                  required
+                  maxLength={30}
+                  pattern={slugPattern}
+                  title="Lowercase letters, digits and inner hyphens, at most 30 characters."
+                  aria-describedby="workspace-slug-note"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                />
+                <FieldDescription id="workspace-slug-note">
+                  Lowercase letters, digits and inner hyphens, at most 30 characters.
+                </FieldDescription>
+              </Field>
             </ActionDialog>
           )}
         </div>
       </div>
-      <div className="mt-6 grid gap-6">
-        {page.workspaces.length === 0 ? (
-          <EmptyState
-            icon={UsersIcon}
-            title="You belong to no Workspace"
-            description="A Workspace holds the Projects its Members share. Create one, or accept an invitation to one."
-          />
-        ) : (
-          page.workspaces.map((workspace) => (
-            <WorkspaceCard key={workspace.id} workspace={workspace} ownerId={ownerId} />
-          ))
-        )}
-      </div>
+
+      {page.workspaces.length === 0 ? (
+        <EmptyState
+          icon={UsersIcon}
+          title="You belong to no Workspace"
+          description="A Workspace holds the Projects its Members share. Create one, or accept an invitation to one."
+        />
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {page.workspaces.map((workspace) => {
+            const matched = agentsForWorkspace(workspace, agents);
+            const pendingHere = workspace.invitations.filter(
+              (inv) => inv.status === "pending",
+            ).length;
+            return (
+              <section
+                key={workspace.id}
+                data-workspace={workspace.id}
+                aria-labelledby={`${workspace.id}-name`}
+                className="flex flex-col justify-between gap-4 rounded-xl border bg-card p-5 text-card-foreground"
+              >
+                <div className="grid gap-2">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2
+                        id={`${workspace.id}-name`}
+                        className="text-base font-semibold tracking-tight wrap-anywhere"
+                      >
+                        {workspace.name}
+                      </h2>
+                      <p className="font-mono text-xs text-muted-foreground">{workspace.slug}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <WorkspaceRoleBadge role={workspace.role} />
+                      {workspace.personal && <Badge variant="outline">Personal</Badge>}
+                    </div>
+                  </div>
+                  <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 border-t pt-3 text-xs">
+                    <div>
+                      <dt className="text-muted-foreground">Members</dt>
+                      <dd className="font-medium text-foreground tabular-nums">
+                        {workspace.members.length}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted-foreground">Projects</dt>
+                      <dd className="flex items-center gap-1 font-medium text-foreground tabular-nums">
+                        <FolderKanbanIcon className="size-3 text-muted-foreground" />
+                        {workspace.projects.length}
+                      </dd>
+                    </div>
+                    {agents !== undefined && (
+                      <div>
+                        <dt className="text-muted-foreground">Authorized Agents</dt>
+                        <dd className="font-medium text-foreground tabular-nums">
+                          {matched.length}
+                        </dd>
+                      </div>
+                    )}
+                    {pendingHere > 0 && (
+                      <div>
+                        <dt className="text-muted-foreground">Pending invites</dt>
+                        <dd className="font-medium text-info tabular-nums">{pendingHere}</dd>
+                      </div>
+                    )}
+                  </dl>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-between"
+                  onClick={() => openWorkspace(workspace.id)}
+                >
+                  <span>Open Workspace</span>
+                  <ChevronRightIcon data-icon="inline-end" />
+                </Button>
+              </section>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

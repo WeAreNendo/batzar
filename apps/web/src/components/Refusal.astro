@@ -1,7 +1,7 @@
 ---
-import { shownTime } from "../auth/projects.ts";
 import type { WriteRefused } from "../auth/writes.ts";
 import { alertBox } from "@/lib/styles";
+import RelativeTime from "./RelativeTime.astro";
 
 // Why the API refused a write of the Owner, as a form shows it above itself: its message, then
 // what to do, or when to write again past the write quota.
@@ -17,6 +17,15 @@ const { refused } = Astro.props;
 >
   <p class="m-0 font-medium">{refused.message}</p>
   <p class="m-0">
-    {refused.retryAt === undefined ? refused.hint : `Try again after ${shownTime(refused.retryAt)}.`}
+    {
+      refused.retryAt === undefined ? (
+        refused.hint
+      ) : (
+        <>
+          Try again <RelativeTime date={refused.retryAt} prefix="on" />
+          .
+        </>
+      )
+    }
   </p>
 </div>
