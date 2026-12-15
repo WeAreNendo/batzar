@@ -69,14 +69,12 @@ export function RelativeTime({ date, prefix, now, className }: RelativeTimeProps
   const useLocal = !isDeterministic && clientMinuteMs !== null;
 
   const label = formatRelativeTime(date, { now: referenceNow, prefix, local: useLocal });
-  const title = formatAbsoluteTime(date, { local: useLocal });
+  const title = formatAbsoluteTime(date);
 
   return (
     <time
       dateTime={date}
       title={title}
-      data-relative-time={isDeterministic ? undefined : ""}
-      data-prefix={prefix}
       suppressHydrationWarning
       className={cn("tabular-nums", className)}
     >

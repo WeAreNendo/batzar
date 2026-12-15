@@ -506,12 +506,12 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
                 <h3 class="text-base font-medium">Dependencies & Gates</h3>
                 {blockerCount > 0 && (
                   <span class="text-xs text-muted-foreground tabular-nums">
-                    {blockerCount} {blockerCount === 1 ? "blocker" : "blockers"}
+                    {blockerCount} waiting
                   </span>
                 )}
               </div>
               {task.depends_on.length === 0 && questions.size === 0 && date === undefined && (
-                <p class="text-muted-foreground">No blockers</p>
+                <p class="text-muted-foreground">Nothing waiting</p>
               )}
               {task.depends_on.length > 0 && (
                 <ul class="dependencies grid gap-3">
@@ -648,7 +648,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
             {visibleArtifacts.length > 0 && (
               <div class={`${card} grid gap-2 text-xs`}>
                 <h3 class="text-sm font-medium text-foreground">
-                  Artifacts ({visibleArtifacts.length})
+                  Links ({visibleArtifacts.length})
                 </h3>
                 <ul class="grid gap-1.5 wrap-anywhere">
                   {visibleArtifacts.map((link) => {
@@ -731,7 +731,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
             {thread.items.length > 0 && (
               <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span class="tabular-nums">
-                  {roots.length} root {roots.length === 1 ? "thread" : "threads"}
+                  {roots.length} top-level {roots.length === 1 ? "Message" : "Messages"}
                   {hiddenSupersededCount > 0 && ` · ${hiddenSupersededCount} superseded hidden`}
                 </span>
                 <a href="#write" class="inline-flex items-center gap-1 hover:text-foreground">

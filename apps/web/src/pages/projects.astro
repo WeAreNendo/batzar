@@ -207,7 +207,12 @@ const deletedProjects = deleted?.items ?? [];
     {
       next !== null && (
         <p>
-          <a href={`/projects?page_token=${encodeURIComponent(next)}`} class={linkButton}>
+          <a
+            href={`/projects?${new URLSearchParams(
+              leasedOnly ? { page_token: next, leased: "1" } : { page_token: next },
+            )}`}
+            class={linkButton}
+          >
             More Projects
           </a>
         </p>

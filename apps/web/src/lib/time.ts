@@ -136,7 +136,7 @@ export function hydrateRelativeTimes(root: ParentNode = document): () => void {
       }
       const prefix = el.dataset.prefix === "on" ? "on" : undefined;
       el.textContent = formatRelativeTime(iso, { now, prefix, local: true });
-      el.title = formatAbsoluteTime(iso, { local: true });
+      el.title = formatAbsoluteTime(iso);
     }
   };
   update();

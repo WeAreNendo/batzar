@@ -2176,7 +2176,7 @@ describe("the sign-in area", () => {
     ).text();
     expect(html).toContain("No Message yet");
     expect(html).toContain('<a href="#write">Write one</a>');
-    expect(spacedTextOf(html)).toContain("Dependencies & Gates No blockers");
+    expect(spacedTextOf(html)).toContain("Dependencies & Gates Nothing waiting");
     expect(spacedTextOf(html)).toMatch(/Last lease lapsed \(not renewed\) .+/);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:31:00\.000Z"/);
   });

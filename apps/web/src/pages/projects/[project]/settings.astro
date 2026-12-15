@@ -392,7 +392,7 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
               {refused !== undefined && changing === "delete_project" && <Refusal refused={refused} />}
               <form method="post" class="grid max-w-md gap-4">
                 <input type="hidden" name="intent" value="delete_project" />
-                <input type="hidden" name="idempotency_key" value={idempotencyKey} />
+                <input type="hidden" name="idempotency_key" value={formKey} />
                 <Field>
                   <FieldLabel htmlFor="settings-delete-slug" className="block leading-relaxed">
                     Type <code class={code}>{project.slug}</code> to confirm
