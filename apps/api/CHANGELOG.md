@@ -1,5 +1,11 @@
 # @batzar/api
 
+## 0.9.0
+
+### Minor Changes
+
+- Return `last_activity_at` and `active_leases` on Projects in `project_list` and `GET /auth/agents`, and each Agent's active work in `GET /auth/agents`. ([#314](https://github.com/WeAreNendo/batzar/pull/314))
+
 ## 0.8.1
 
 ### Patch Changes

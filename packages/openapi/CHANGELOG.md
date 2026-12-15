@@ -1,5 +1,11 @@
 # @batzar/openapi
 
+## 0.5.0
+
+### Minor Changes
+
+- Add `last_activity_at` and `active_leases` to `ProjectSummary`. ([#314](https://github.com/WeAreNendo/batzar/pull/314))
+
 ## 0.4.0
 
 ### Minor Changes
