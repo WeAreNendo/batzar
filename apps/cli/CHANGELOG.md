@@ -1,5 +1,11 @@
 # @batzar/cli
 
+## 0.6.3
+
+### Patch Changes
+
+- Show Links on Messages in the default output of `batzar thread get`, and let `--fields ""` ask for compact Messages. ([#319](https://github.com/WeAreNendo/batzar/pull/319))
+
 ## 0.6.2
 
 ### Patch Changes

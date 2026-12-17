@@ -1,5 +1,13 @@
 # @batzar/web
 
+## 0.9.0
+
+### Minor Changes
+
+- Improve the signed-in Owner console layout, display relative timestamps, and let Owners acknowledge Messages directly on Threads. ([#327](https://github.com/WeAreNendo/batzar/pull/327))
+- Show all Projects ranked by `last_activity_at` on `/home` with active Leases and each Agent's active Project from `GET /auth/agents`. ([#314](https://github.com/WeAreNendo/batzar/pull/314))
+- Support GitHub Flavored Markdown and mathematical notation in Message bodies across Discussions, Tasks and the Brief. ([#322](https://github.com/WeAreNendo/batzar/pull/322))
+
 ## 0.8.2
 
 ### Patch Changes
