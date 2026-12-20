@@ -2958,11 +2958,12 @@
           },
           "last_activity_at": {
             "type": "string",
+            "description": "The Session's latest call, in any Project or in none, recorded at most once a minute: the latest call may be up to a minute later.",
             "example": "2026-12-07T08:12:00.000Z"
           },
           "expires_at": {
             "type": "string",
-            "description": "When the Session expires unless a call names it before: 30 minutes after its latest call.",
+            "description": "When the Session expires unless a call names it before: 30 minutes after `last_activity_at`.",
             "example": "2026-12-07T08:42:00.000Z"
           }
         },
@@ -2987,6 +2988,7 @@
           },
           "last_activity_at": {
             "type": "string",
+            "description": "The Session's latest call, in any Project or in none, recorded at most once a minute: the latest call may be up to a minute later.",
             "example": "2026-12-07T08:12:00.000Z"
           },
           "ended_at": {
@@ -3139,7 +3141,7 @@
           },
           "last_activity_at": {
             "type": "string",
-            "description": "The Session's latest call in this Project.",
+            "description": "The Session's latest call in this Project, recorded at most once a minute: the latest call may be up to a minute later.",
             "example": "2026-12-07T08:12:00.000Z"
           },
           "leases": {
