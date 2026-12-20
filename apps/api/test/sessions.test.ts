@@ -219,6 +219,31 @@ describe("a Session", () => {
     expect((await whoami(agent.accessToken, session.id)).status).toBe(200);
   });
 
+  test("stays open while the Agent calls in another Project than its first", async () => {
+    const agent = await claimedAgent();
+    clock.stop();
+    const session = await open(agent.accessToken);
+    await createProject(agent, session.id);
+    await clock.advance(20 * minute);
+
+    // From here on, the Session acts in the second Project only.
+    const second = await createProject(agent, session.id);
+    await clock.advance(20 * minute);
+    await discussionIn(agent, session.id, second);
+    const latest = clock.now();
+    // The activity is recorded at most once a minute: this call leaves it as it was.
+    await clock.advance(minute / 2);
+    expect((await call(agent.accessToken, session.id, `/v1/projects/${second}`)).status).toBe(200);
+
+    const ended = await end(agent.accessToken, session.id);
+
+    expect(ended.status).toBe(200);
+    expect(await ended.json()).toMatchObject({
+      last_activity_at: new Date(latest).toISOString(),
+      ended_at: new Date(latest + minute / 2).toISOString(),
+    });
+  });
+
   test("expires after 30 minutes without a call", async () => {
     const agent = await claimedAgent();
     clock.stop();

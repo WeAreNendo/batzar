@@ -41,10 +41,14 @@ const Session = z
       example: "ssn_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
     }),
     opened_at: z.string().openapi({ example: "2026-12-07T08:00:00.000Z" }),
-    last_activity_at: z.string().openapi({ example: "2026-12-07T08:12:00.000Z" }),
+    last_activity_at: z.string().openapi({
+      description:
+        "The Session's latest call, in any Project or in none, recorded at most once a minute: the latest call may be up to a minute later.",
+      example: "2026-12-07T08:12:00.000Z",
+    }),
     expires_at: z.string().openapi({
       description:
-        "When the Session expires unless a call names it before: 30 minutes after its latest call.",
+        "When the Session expires unless a call names it before: 30 minutes after `last_activity_at`.",
       example: "2026-12-07T08:42:00.000Z",
     }),
   })
@@ -87,7 +91,8 @@ const ActiveSession = z
     }),
     opened_at: z.string().openapi({ example: "2026-12-07T08:00:00.000Z" }),
     last_activity_at: z.string().openapi({
-      description: "The Session's latest call in this Project.",
+      description:
+        "The Session's latest call in this Project, recorded at most once a minute: the latest call may be up to a minute later.",
       example: "2026-12-07T08:12:00.000Z",
     }),
     leases: z
