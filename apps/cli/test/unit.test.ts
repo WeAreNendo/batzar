@@ -30,7 +30,7 @@ import {
   USAGE,
 } from "../src/exit.ts";
 import { operations } from "../src/generated/operations.ts";
-import { afterHelp, EXAMPLES, EXIT_CODES } from "../src/help.ts";
+import { afterHelp, EXAMPLES, EXIT_CODES, purposeOf } from "../src/help.ts";
 import { apiBase, usageFailure } from "../src/main.ts";
 import {
   failure,
@@ -175,6 +175,16 @@ describe("the command tree", () => {
         ).not.toBe("");
       }
     }
+  });
+
+  test("every resource says its purpose", () => {
+    for (const { id } of operations) {
+      const [resource = ""] = commandPath(id);
+      expect(purposeOf(resource), resource).not.toContain("Operations on");
+    }
+    expect(purposeOf("plan")).toBe(
+      "Create a plan: several Tasks and the Dependencies between them, in one write",
+    );
   });
 
   test("examples name known operations only", () => {
