@@ -159,6 +159,12 @@ const projectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA";
 const discussionId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCB";
 /** A Project of the stand-in for the API with nothing in it yet. */
 const emptyProjectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
+/** The Message of a page under which the form to review sits. */
+function reviewedOn(html: string): string | undefined {
+  const before = html.slice(0, html.indexOf("<h3>Review its result</h3>"));
+  return [...before.matchAll(/<li id="(msg_[^"]+)"[^>]*>\s*<article/g)].at(-1)?.[1];
+}
+
 const signedIn = { cookie: "batzar.session_token=signed-in" };
 const operator = { cookie: "batzar.session_token=operator" };
 
@@ -2006,6 +2012,8 @@ describe("the sign-in area", () => {
   test("lets the Owner review a result in review, approving it or asking for changes", async () => {
     const html = await (await getUnstyled(site, reviewedPath, { headers: signedIn })).text();
     expect(html).toContain("<h3>Review its result</h3>");
+    // As the Project's review policy makes a Task done once approved.
+    expect(html).toContain("Approve it: the Task is done");
     // No verdict is chosen for the Owner, and the browser asks for one.
     const radios = [...html.matchAll(/<input type="radio" name="verdict"[^>]*>/g)];
     expect(radios).toHaveLength(2);
@@ -2082,14 +2090,35 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/value="request_changes"[^>]* checked/);
   });
 
-  test("leads to the later Messages while the result to review is further in the Thread", async () => {
+  test.each([
+    ["corrected by a note", "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMC", "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VC3"],
+    [
+      "followed by an older one, deleted",
+      "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMD",
+      "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD2",
+    ],
+    ["on another page", "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR", "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VMT"],
+  ])("shows the review form under the result under review: one %s", async (_which, task, shown) => {
     const html = await (
-      await getUnstyled(site, `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR`, {
-        headers: signedIn,
-      })
+      await getUnstyled(site, `/projects/${projectId}/threads/${task}`, { headers: signedIn })
     ).text();
-    expect(html).toContain('<a href="?after=Y3Vyc29y">read the later Messages</a>');
-    expect(html).not.toContain("Review its result");
+    expect(html.split("<h3>Review its result</h3>")).toHaveLength(2);
+    expect(reviewedOn(html)).toBe(shown);
+    expect(html).toContain(`<a href="#${shown}">read it, then`);
+  });
+
+  test("keeps the comment of a refused review where the result is on another page", async () => {
+    const longPath = `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR`;
+    const refused = await send(longPath, {
+      intent: "review",
+      idempotency_key: "review-5",
+      review: "Read half of them.",
+    });
+    expect(refused.status).toBe(400);
+    const html = await refused.text();
+    expect(html).toContain("All of it.");
+    expect(html).toContain("A verdict is required: the review was not sent.");
+    expect(html).toContain("Read half of them.");
   });
 
   test("offers to steer a Task only where the Owner wrote it, one of their Agents did, or they are a Maintainer", async () => {

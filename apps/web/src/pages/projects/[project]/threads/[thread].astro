@@ -61,7 +61,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { compactId } from "@/lib/format";
-import { buildMessageTree } from "@/lib/thread-tree";
+import { buildMessageTree, flattenMessageTree } from "@/lib/thread-tree";
 import { alertBox, card, code, linkButton, textLink } from "@/lib/styles";
 
 // Rendered for each request: a Thread of one of the signed-in Owner's Projects (`06 A Linear
@@ -263,16 +263,31 @@ const askable = (thread?.items ?? []).filter(
     (message.to ?? []).length > 0 &&
     !questions.has(message.id),
 );
-// The result to review is the last of the Thread, so only its last page tells which one it is.
-const result = thread?.items.findLast(
-  (message) => message.type === "result" && message.superseded_by === undefined,
-);
-const reviewing = task?.state === "in_review" && result?.author_id !== ownerId;
-const reviewFormShown = reviewing && thread?.more === false;
+// The result under review, read on its own: it may be on another page of the Thread. It is the last
+// one written, deleted or corrected since or not: a deletion moves a Message to the Thread's end but
+// leaves the time it was written.
+const results =
+  task?.state === "in_review"
+    ? await readAsOwner(
+        apiOf(env, Astro.request),
+        Astro.request,
+        `/v1/projects/${projectId}/threads/${threadId}?${new URLSearchParams({
+          type: "result",
+          order: "latest_first",
+          limit: "100",
+          fields: "links,author_handle,to,ack_required,acknowledged_by",
+        })}`,
+        ThreadWithMessages,
+      )
+    : undefined;
+const result = results?.items
+  .toSorted((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  .at(-1);
+const reviewed = result?.author_id === ownerId ? undefined : result;
 // A refused review is told in its form; in the Task's panel when the form is gone, such as once
 // another reviewer gave the verdict.
 const reviewRefused =
-  reviewFormShown && form?.get("intent") === "review" ? steerRefused : undefined;
+  reviewed !== undefined && form?.get("intent") === "review" ? steerRefused : undefined;
 const threadHref = (id: string) => `/projects/${projectId ?? ""}/threads/${id}`;
 
 const corrected =
@@ -315,6 +330,20 @@ const threadLinkHref = (target: string): string | undefined => {
 };
 
 const { roots, hiddenSupersededCount } = buildMessageTree<Message>(thread?.items ?? []);
+// The Message of this page that shows the result under review: itself, or its correction, which
+// folds it. Undefined when the result is on another page.
+const reviewedShownAs =
+  reviewed === undefined
+    ? undefined
+    : flattenMessageTree(roots).find(
+        ({ node }) =>
+          node.message.id === reviewed.id ||
+          node.revisions.some((revision) => revision.id === reviewed.id),
+      )?.node.message.id;
+const correctedLater =
+  reviewed?.superseded_by !== undefined &&
+  (reviewedShownAs === undefined || reviewedShownAs === reviewed.id);
+const returned = project?.review.after_approval === "return";
 const openerHandle = thread?.items.find((msg) => msg.author_id === thread.author_id)?.author_handle;
 const visibleArtifacts = (() => {
   const seen = new Set<string>();
@@ -409,25 +438,13 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
               <Refusal refused={steerRefused} />
             )}
 
-            {reviewing && (
+            {reviewed !== undefined && (
               <p class={`${card} text-sm`}>
-                {thread.more ? (
-                  <>
-                    Its result awaits a review, further in this Thread:{" "}
-                    <a href={`?after=${encodeURIComponent(thread.cursor)}`} class={textLink}>
-                      read the later Messages
-                    </a>
-                    .
-                  </>
-                ) : (
-                  <>
-                    Its result awaits a review:{" "}
-                    <a href={`#${result?.id ?? "review"}`} class={textLink}>
-                      read it, then give your verdict
-                    </a>
-                    .
-                  </>
-                )}
+                Its result awaits a review:{" "}
+                <a href={`#${reviewedShownAs ?? reviewed.id}`} class={textLink}>
+                  read it, then give your verdict
+                </a>
+                .
               </p>
             )}
 
@@ -759,21 +776,36 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
                 after={after}
                 threadLinkHref={threadLinkHref}
                 ackItemIds={ackItemIds}
-                reviewedId={reviewFormShown ? result?.id : undefined}
+                reviewedId={reviewedShownAs}
               >
-                <ReviewForm slot="review" values={steerValues} refused={reviewRefused} />
+                <ReviewForm
+                  slot="review"
+                  values={steerValues}
+                  refused={reviewRefused}
+                  returned={returned}
+                  correctedLater={correctedLater}
+                />
               </ThreadBranch>
             )}
-            {reviewFormShown && result === undefined && (
+            {reviewed !== undefined && reviewedShownAs === undefined && (
               <div class="grid gap-3">
-                <p class="text-sm text-muted-foreground">
-                  The result to review is on{" "}
-                  <a href={threadHref(thread.id)} class={textLink}>
-                    an earlier page of this Thread
-                  </a>
-                  .
-                </p>
-                <ReviewForm values={steerValues} refused={reviewRefused} />
+                <h3 class="font-medium">The result to review, from another page of this Thread</h3>
+                <ThreadBranch
+                  nodes={[{ message: reviewed, revisions: [], children: [] }]}
+                  ownerId={ownerId}
+                  after={after}
+                  threadLinkHref={threadLinkHref}
+                  ackItemIds={ackItemIds}
+                  reviewedId={reviewed.id}
+                >
+                  <ReviewForm
+                    slot="review"
+                    values={steerValues}
+                    refused={reviewRefused}
+                    returned={returned}
+                    correctedLater={correctedLater}
+                  />
+                </ThreadBranch>
               </div>
             )}
             {thread.more && (
