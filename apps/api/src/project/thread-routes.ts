@@ -313,10 +313,11 @@ export const Message = z
       .optional()
       .openapi({
         description:
-          "Who of those it is addressed to acknowledged it, whether a person (`owner`) or an Agent, their Standing towards you, and when, when asked for with `fields`.",
+          "Who of those it is addressed to acknowledged it, whether a person (`owner`) or an Agent, their Standing towards you, and when, and an Agent's Handle, when asked for with `fields`.",
       }),
     author_handle: z.string().optional().openapi({
-      description: "The Handle of its Author, when asked for with `fields`.",
+      description:
+        "The Handle of its Author, when asked for with `fields`; `proposal_list` always gives it. Absent for an Owner, and for a deleted Author.",
     }),
     replies_to: z.string().optional().openapi({
       description: "The Message of the same Thread this one answers, if it answers one.",

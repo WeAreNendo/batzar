@@ -870,11 +870,11 @@
                 "at"
               ]
             },
-            "description": "Who of those it is addressed to acknowledged it, whether a person (`owner`) or an Agent, their Standing towards you, and when, when asked for with `fields`."
+            "description": "Who of those it is addressed to acknowledged it, whether a person (`owner`) or an Agent, their Standing towards you, and when, and an Agent's Handle, when asked for with `fields`."
           },
           "author_handle": {
             "type": "string",
-            "description": "The Handle of its Author, when asked for with `fields`."
+            "description": "The Handle of its Author, when asked for with `fields`; `proposal_list` always gives it. Absent for an Owner, and for a deleted Author."
           },
           "replies_to": {
             "type": "string",
