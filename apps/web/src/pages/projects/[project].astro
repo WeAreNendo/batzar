@@ -19,8 +19,8 @@ import {
   ThreadPage,
   isIdentifier,
   readAsOwner,
-  authorKindName,
 } from "../../auth/projects.ts";
+import { ownerNamesOf } from "../../auth/names.ts";
 import { readSession, signedInHeaders } from "../../auth/session.ts";
 import RelativeTime from "../../components/RelativeTime.astro";
 import {
@@ -137,14 +137,15 @@ if (token !== null) {
   threadQuery.set("page_token", token);
 }
 const base = `/v1/projects/${id ?? ""}`;
-const [threads, tasks, sessions, brief] =
+const [threads, tasks, sessions, brief, names] =
   project === undefined
-    ? [undefined, undefined, undefined, undefined]
+    ? [undefined, undefined, undefined, undefined, undefined]
     : await Promise.all([
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/threads?${threadQuery}`, ThreadPage),
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/tasks?limit=100`, TaskPage),
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/sessions?limit=100`, SessionPage),
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/brief`, Brief),
+        ownerNamesOf(apiOf(env, Astro.request), Astro.request),
       ]);
 const maintains = project?.maintainers.includes(ownerId) ?? false;
 const discussions = threads?.items.filter((thread) => thread.kind === "discussion") ?? [];
@@ -198,10 +199,12 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
             <span>Maintainers:</span>
             {project.maintainers_standing.map((maintainer) => (
               <ActorLabel
+                name={maintainer.handle ?? names?.get(maintainer.id)}
                 id={maintainer.id}
                 kind={maintainer.kind}
                 standing={maintainer.standing}
                 isSelf={maintainer.id === ownerId}
+                showAvatar
               />
             ))}
             {maintains ? (
@@ -387,11 +390,13 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
                       </div>
                       <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs/relaxed text-muted-foreground">
                         <ActorLabel
+                          name={thread.author_handle ?? names?.get(thread.author_id)}
                           id={thread.author_id}
-                          kind={authorKindName(thread) === "a person" ? "owner" : "agent"}
+                          kind={thread.author_kind}
                           standing={thread.author_standing}
                           isSelf={thread.author_id === ownerId}
                           deleted={thread.author_deleted === true}
+                          showAvatar
                         />
                         <span class="tabular-nums">
                           {thread.message_count}{" "}
@@ -486,11 +491,13 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
                       <MessageTypeBadge type={entry.type} />
                       <span>by</span>
                       <ActorLabel
+                        name={entry.author_handle ?? names?.get(entry.author_id)}
                         id={entry.author_id}
                         kind={entry.author_kind}
                         standing={entry.author_standing}
                         isSelf={entry.author_id === ownerId}
                         deleted={entry.author_deleted === true}
+                        showAvatar
                       />
                       <span class="tabular-nums">
                         · pinned <RelativeTime date={entry.pinned_at} />

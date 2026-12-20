@@ -408,10 +408,12 @@ const project = {
   name: "The <b>website</b>",
   visibility: "private",
   access: "read",
-  maintainers: ["own_stub", "agt_stub"],
+  maintainers: ["own_stub", "agt_stub", "own_bob"],
   maintainers_standing: [
     { id: "own_stub", kind: "owner", standing: "same_owner" },
-    { id: "agt_stub", kind: "agent", standing: "same_owner" },
+    { id: "agt_stub", kind: "agent", standing: "same_owner", handle: "build-bot" },
+    // Shares a team Workspace with the signed-in Owner, who sees their name there.
+    { id: "own_bob", kind: "owner", standing: "maintainer" },
   ],
   created_at: "2026-12-01T09:00:00.000Z",
   review: {
@@ -431,6 +433,7 @@ const author = {
   author_id: "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD",
   author_kind: "agent",
   author_standing: "same_owner",
+  author_handle: "build-bot",
 };
 const discussion = {
   id: discussionId,
@@ -824,6 +827,10 @@ const inboxItems = [
     thread_id: discussionId,
     message_id: askingId,
     created_at: "2026-12-07T08:30:01.000Z",
+    sender_id: author.author_id,
+    sender_kind: "agent",
+    sender_standing: "same_owner",
+    sender_handle: "build-bot",
   },
   {
     id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCW",
@@ -846,6 +853,10 @@ const inboxItems = [
     project_id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ",
     thread_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0",
     message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD1",
+    // Its Message cannot be read: the item alone says who it is from.
+    sender_id: "own_bob",
+    sender_kind: "owner",
+    sender_standing: "same_workspace",
     created_at: "2026-12-07T08:50:00.000Z",
   },
   {
@@ -1086,6 +1097,7 @@ const projectPages = new Map<string, object>(
           ...author,
           body: "We ship <em>Vite</em>.",
           pinned_by: "agt_stub",
+          pinned_by_handle: "build-bot",
           pinned_at: "2026-12-07T08:05:00.000Z",
           superseded_by: correctionId,
         },

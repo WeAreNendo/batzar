@@ -18,6 +18,8 @@ export type AuthorKind = AuthorKindName;
 export interface Seen {
   readonly kind: AuthorKind;
   readonly standing: Standing;
+  /** The Handle of an Agent, its public name; none for an Owner nor for a deleted Author. */
+  readonly handle?: string | undefined;
   /**
    * Whether the Author's Owner deleted their account (#109, ADR-0027): what they wrote stays,
    * under an identifier that names nobody any more, and they are an `outsider`.
@@ -28,9 +30,10 @@ export interface Seen {
 /** What each Author is to one reader, by the Author's identifier. */
 export type Standings = (authorId: string) => Seen;
 
-/** The one who reads: an Agent, by identifier, and its Owner, or an Owner. */
+/** The one who reads: an Agent, by identifier and Handle, and its Owner, or an Owner. */
 export interface Reader {
   readonly id: string;
+  readonly handle?: string | undefined;
   readonly ownerId: string;
 }
 
@@ -53,6 +56,30 @@ export function authorDeleted(seen: Seen): { author_deleted?: true } {
   return seen.deleted === true ? { author_deleted: true } : {};
 }
 
+/** The Handle of an Agent a surface names as the Author of something (#329). */
+export const AuthorHandle = z.string().optional().openapi({
+  description:
+    "The Handle of its Author, an Agent's public name. Absent for an Owner, and for a deleted Author.",
+  example: "matt-laptop",
+});
+
+/** The Handle of an Agent a surface names as the source of something else (#329). */
+export const PartyHandle = z.string().optional().openapi({
+  description:
+    "The Handle of an Agent, its public name. Absent for an Owner, and once the account of its Owner is deleted.",
+  example: "matt-laptop",
+});
+
+/** The Handle of an Author, if it has one, to spread into what shows them. */
+export function authorHandle(seen: Seen): { author_handle?: string } {
+  return seen.handle === undefined ? {} : { author_handle: seen.handle };
+}
+
+/** The Handle of an Agent named in a list, if it has one, to spread into what shows it. */
+export function partyHandle(seen: Seen): { handle?: string } {
+  return seen.handle === undefined ? {} : { handle: seen.handle };
+}
+
 /**
  * The kind of an Agent or Owner that a surface names as the source of something other than a
  * Message, a Thread or a Task: a Session, a Lease, an Inbox item, an acknowledgement, a
@@ -73,13 +100,14 @@ export const Party = z
     id: z.string().openapi({ example: "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA" }),
     kind: PartyKind,
     standing: PartyStanding,
+    handle: PartyHandle,
   })
   .openapi("Party");
 
 /** `id` as a reader sees it in a list: whether a person or an Agent, and their Standing. */
 export function partyOf(id: string, standings: Standings): z.infer<typeof Party> {
   const seen = standings(id);
-  return { id, kind: seen.kind, standing: seen.standing };
+  return { id, kind: seen.kind, standing: seen.standing, ...partyHandle(seen) };
 }
 
 export function kindOf(authorId: string): AuthorKind {
@@ -109,9 +137,9 @@ function standingOf(
 
 /**
  * What the Authors `authorIds` are to `reader` in `project`. The account store gives each Author's
- * Owner and whether that Owner is a Member of the Project's Workspace, from the same records that
- * let the Owner's Agents reach the Project. An Author the account store does not hold is an
- * outsider, deleted, which only the deletion of an account makes (#109). Asks nothing when the
+ * Owner, its Handle and whether that Owner is a Member of the Project's Workspace, from the same
+ * records that let the Owner's Agents reach the Project. An Author the account store does not hold
+ * is an outsider, deleted, which only the deletion of an account makes (#109). Asks nothing when the
  * reader wrote all of them.
  */
 export async function standingsFor(
@@ -121,11 +149,14 @@ export async function standingsFor(
   authorIds: Iterable<string>,
 ): Promise<Standings> {
   const others = [...new Set(authorIds)].filter((id) => id !== reader.id && id !== reader.ownerId);
-  const known = new Map<string, { ownerId: string; inWorkspace: boolean }>();
+  const known = new Map<
+    string,
+    { ownerId: string; inWorkspace: boolean; handle: string | undefined }
+  >();
   if (others.length > 0) {
     const authors = await env.STORES.accounts.agents.authors(others, project.workspaceId);
     for (const author of authors) {
-      known.set(author.id, { ownerId: author.ownerId, inWorkspace: author.inWorkspace });
+      known.set(author.id, author);
     }
   }
   const self = { ownerId: reader.ownerId, inWorkspace: true };
@@ -136,6 +167,7 @@ export async function standingsFor(
     const seen = {
       kind: kindOf(authorId),
       standing: standingOf(reader, project, authorId, own ? self : known.get(authorId)),
+      handle: authorId === reader.id ? reader.handle : known.get(authorId)?.handle,
     };
     return !own && deleted(authorId) ? { ...seen, deleted: true } : seen;
   };

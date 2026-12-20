@@ -2,6 +2,7 @@
 import { env } from "cloudflare:workers";
 import { apiOf } from "../../../api.ts";
 import { Project, isIdentifier, readAsOwner } from "../../../auth/projects.ts";
+import { ownerNamesOf } from "../../../auth/names.ts";
 import { readSession, signedInHeaders } from "../../../auth/session.ts";
 import {
   limitChanges,
@@ -117,8 +118,12 @@ if (project === undefined) {
   Astro.response.status = 404;
 }
 const maintains = project?.maintainers.includes(ownerId) ?? false;
-const standingOf = (maintainer: string) =>
-  project?.maintainers_standing?.find(({ id: named }) => named === maintainer)?.standing;
+const names =
+  project === undefined
+    ? undefined
+    : await ownerNamesOf(apiOf(env, Astro.request), Astro.request);
+const partyOf = (maintainer: string) =>
+  project?.maintainers_standing?.find(({ id: named }) => named === maintainer);
 const refusedMaintainers = changing === "maintainer_add" || changing === "maintainer_remove";
 ---
 
@@ -163,13 +168,13 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
                 <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0 text-sm">
                   <div class="flex flex-wrap items-center gap-2">
                     <ActorLabel
+                      name={partyOf(maintainer)?.handle ?? names?.get(maintainer)}
                       id={maintainer}
                       kind={maintainer.startsWith("own_") ? "owner" : "agent"}
-                      standing={standingOf(maintainer)}
+                      standing={partyOf(maintainer)?.standing}
                       isSelf={maintainer === ownerId}
                       showAvatar
                     />
-                    <code class={code}>{maintainer}</code>
                   </div>
                   {maintains && (
                     <form method="post">

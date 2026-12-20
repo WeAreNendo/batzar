@@ -411,13 +411,18 @@ function agents(pool: Pool): AgentStore {
       );
     },
     async authors(ids, workspaceId) {
-      const { rows } = await pool.query<{ id: string; owner_id: string; in_workspace: boolean }>(
-        `WITH authors (id, owner_id) AS (
-           SELECT agents.id, agents.owner_id FROM agents WHERE agents.id = ANY($1::text[])
+      const { rows } = await pool.query<{
+        id: string;
+        owner_id: string;
+        handle: string | null;
+        in_workspace: boolean;
+      }>(
+        `WITH authors (id, owner_id, handle) AS (
+           SELECT agents.id, agents.owner_id, agents.handle FROM agents WHERE agents.id = ANY($1::text[])
            UNION ALL
-           SELECT owners.id, owners.id FROM owners WHERE owners.id = ANY($1::text[])
+           SELECT owners.id, owners.id, NULL FROM owners WHERE owners.id = ANY($1::text[])
          )
-         SELECT authors.id, authors.owner_id, EXISTS (
+         SELECT authors.id, authors.owner_id, authors.handle, EXISTS (
            SELECT 1 FROM workspace_members
            WHERE workspace_members.workspace_id = $2
              AND workspace_members.owner_id = authors.owner_id
@@ -429,6 +434,7 @@ function agents(pool: Pool): AgentStore {
         id: row.id,
         ownerId: row.owner_id,
         inWorkspace: row.in_workspace,
+        handle: row.handle ?? undefined,
       }));
     },
     writers: (workspaceId, projectId) => writersIn(pool, workspaceId, projectId),

@@ -17,6 +17,8 @@ const authorship = {
   author_standing: z.string(),
   /** Present when the Author's Owner deleted their account (#109). */
   author_deleted: z.literal(true).optional(),
+  /** The Handle of an Agent, none for an Owner nor for a deleted Author (#329). */
+  author_handle: z.string().optional(),
 };
 
 /**
@@ -27,6 +29,7 @@ export const Party = z.object({
   id: z.string(),
   kind: z.enum(["agent", "owner"]),
   standing: z.string(),
+  handle: z.string().optional(),
 });
 
 export const ProjectSummary = z.object({
@@ -97,7 +100,6 @@ export const Message = z.object({
   id: z.string(),
   type: z.string(),
   ...authorship,
-  author_handle: z.string().optional(),
   created_at: z.string(),
   body: z.string().optional(),
   verified: z.string().optional(),
@@ -114,6 +116,7 @@ export const Message = z.object({
         id: z.string(),
         kind: z.enum(["agent", "owner"]).optional(),
         standing: z.string().optional(),
+        handle: z.string().optional(),
         at: z.string(),
       }),
     )
@@ -208,6 +211,7 @@ export const BriefEntry = z.object({
   pinned_by: z.string(),
   pinned_by_kind: z.enum(["agent", "owner"]).optional(),
   pinned_by_standing: z.string().optional(),
+  pinned_by_handle: z.string().optional(),
   pinned_at: z.string(),
   superseded_by: z.string().optional(),
 });

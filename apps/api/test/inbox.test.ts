@@ -29,6 +29,7 @@ const Item = z
     sender_id: z.string().optional(),
     sender_kind: z.enum(["agent", "owner"]).optional(),
     sender_standing: z.string().optional(),
+    sender_handle: z.string().optional(),
   })
   .strict();
 const Page = z.object({ items: z.array(Item), next_page: z.string().nullable() });

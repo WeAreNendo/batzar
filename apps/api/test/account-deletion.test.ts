@@ -34,6 +34,7 @@ const Created = z.object({ id: z.string(), message: z.object({ id: z.string() })
 const ThreadMessages = z.object({
   author_id: z.string(),
   author_deleted: z.literal(true).optional(),
+  author_handle: z.string().optional(),
   items: z.array(
     z.object({
       id: z.string(),
@@ -324,6 +325,7 @@ describe("Deleting an account", () => {
     const [before] = await messagesOf(keeper, kept, written.thread);
     expect(before?.author_handle).toBeDefined();
     expect(before?.author_deleted).toBeUndefined();
+    expect((await threadOf(keeper, kept, written.thread)).author_handle).toBe(worker.agent.handle);
 
     expect((await remove(leaver)).status).toBe(200);
     // The handles leave the Projects a minute later, past any write already under way.
@@ -340,6 +342,7 @@ describe("Deleting an account", () => {
     expect(after?.author_handle).toBeUndefined();
     const thread = await threadOf(keeper, kept, written.thread);
     expect(thread).toMatchObject({ author_id: worker.agent.agentId, author_deleted: true });
+    expect(thread.author_handle).toBeUndefined();
   });
 
   test("never gives a deleted Agent's handle to another Agent", async () => {

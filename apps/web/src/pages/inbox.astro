@@ -10,6 +10,7 @@ import {
 } from "../auth/inbox.ts";
 import type { ShownItem } from "../auth/inbox.ts";
 import { isIdentifier, readAsOwner } from "../auth/projects.ts";
+import { ownerNamesOf } from "../auth/names.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { keyOf, newKey, writeAsOwner } from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
@@ -64,9 +65,10 @@ if (token !== null) {
   query.set("page_token", token);
 }
 const api = apiOf(env, Astro.request);
-const [page, digest] = await Promise.all([
+const [page, digest, names] = await Promise.all([
   readAsOwner(api, Astro.request, `/auth/inbox?${query}`, InboxPage),
   readInboxEmail(api, Astro.request).catch(() => undefined),
+  ownerNamesOf(api, Astro.request),
 ]);
 const resolvedPage = page ?? { items: [], next_page: null };
 const shown = await showItems(api, Astro.request, resolvedPage.items);
@@ -221,20 +223,32 @@ const threadLink = (item: ShownItem["item"], after: string | undefined) =>
                           </p>
                         )}
                         {message === undefined ? (
-                          <p class="text-xs text-muted-foreground tabular-nums">
+                          <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+                            {item.sender_id !== undefined && item.sender_kind !== undefined && (
+                              <ActorLabel
+                                name={item.sender_handle ?? names.get(item.sender_id)}
+                                id={item.sender_id}
+                                kind={item.sender_kind}
+                                standing={item.sender_standing}
+                                isSelf={item.sender_id === ownerId}
+                                showStanding="all"
+                                showAvatar
+                              />
+                            )}
                             <RelativeTime date={item.created_at} />
                           </p>
                         ) : (
                           <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                             <MessageTypeBadge type={message.type} />
                             <ActorLabel
-                              name={message.author_handle}
+                              name={message.author_handle ?? names.get(message.author_id)}
                               id={message.author_id}
                               kind={message.author_kind}
                               standing={message.author_standing}
                               isSelf={message.author_id === ownerId}
                               deleted={message.author_deleted === true}
                               showStanding="all"
+                              showAvatar
                             />
                             <RelativeTime date={message.created_at} />
                           </p>

@@ -13,6 +13,8 @@ import { readAgents } from "../auth/agents.ts";
 import { activeProjects, agentsAtWork, guidedStartOf, rowsShown } from "../auth/home.ts";
 import { InboxPage, awaitingOf, awaitsAcknowledgement, showItems } from "../auth/inbox.ts";
 import { readAsOwner } from "../auth/projects.ts";
+import { ownerNamesOf } from "../auth/names.ts";
+import ActorLabel from "../components/ActorLabel.astro";
 import RelativeTime from "../components/RelativeTime.astro";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { newKey } from "../auth/writes.ts";
@@ -71,9 +73,11 @@ const dashboard = guided
       readAsOwner(api, Astro.request, `/auth/inbox?limit=${rowsShown}`, InboxPage)
         .then((page) => showItems(api, Astro.request, page?.items ?? []))
         .catch(() => undefined),
-    ]).then(([awaiting, items]) => ({
+      ownerNamesOf(api, Astro.request),
+    ]).then(([awaiting, items, names]) => ({
       awaiting,
       items,
+      names,
       projects: activeProjects(agentsPage.projects),
       agents: agentsAtWork(agentsPage.agents),
     }));
@@ -278,6 +282,20 @@ const awaitingLead =
                           <KindBadge kind={item.kind} />
                         </div>
                         <div class="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
+                          {item.sender_id !== undefined && item.sender_kind !== undefined && (
+                            <>
+                              <ActorLabel
+                                name={item.sender_handle ?? dashboard.names.get(item.sender_id)}
+                                id={item.sender_id}
+                                kind={item.sender_kind}
+                                standing={item.sender_standing}
+                                isSelf={item.sender_id === owner.id}
+                                deleted={message?.author_deleted === true}
+                                showAvatar
+                              />
+                              <span>·</span>
+                            </>
+                          )}
                           <span>{project?.name ?? item.project_id}</span>
                           <span>·</span>
                           <RelativeTime date={item.created_at} />

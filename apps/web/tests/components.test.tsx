@@ -712,9 +712,8 @@ describe("extracted Design System components", () => {
       </>,
     );
     expect(screen.getByRole("status").textContent).toContain("Active Lease");
-    expect(formatActorLabel({ id: "agt_01JFX000000000000000000201", kind: "agent" })).toBe(
-      "Agent · …0201",
-    );
+    expect(formatActorLabel({ kind: "agent" })).toBe("an Agent");
+    expect(formatActorLabel({ name: " ", kind: "owner" })).toBe("an Owner");
     expect(formatActorLabel({ kind: "owner", deleted: true })).toBe("Deleted Author");
     expect(screen.getByText("Deleted Author")).toBeTruthy();
     expect(

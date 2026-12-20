@@ -132,13 +132,15 @@ export interface AgentStore {
   /** Sets the scope of an Agent of `ownerId` not revoked; `false` when it has no such Agent. */
   changeScope(ownerId: string, agentId: string, scope: AgentScope): Promise<boolean>;
   /**
-   * Of `ids`, the Agents and Owners stored here, each with its Owner and whether that Owner is a
-   * Member of `workspaceId`.
+   * Of `ids`, the Agents and Owners stored here, each with its Owner, whether that Owner is a
+   * Member of `workspaceId`, and its handle for an Agent. An Owner's name is never among them.
    */
   authors(
     ids: ReadonlyArray<string>,
     workspaceId: string,
-  ): Promise<Array<{ id: string; ownerId: string; inWorkspace: boolean }>>;
+  ): Promise<
+    Array<{ id: string; ownerId: string; inWorkspace: boolean; handle: string | undefined }>
+  >;
   /**
    * The Members of a Workspace, and the Agents of its Members, not revoked, whose scope lets them
    * write in it or in the Project `projectId`, by identifier.

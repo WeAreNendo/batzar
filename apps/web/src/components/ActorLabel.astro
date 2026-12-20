@@ -27,7 +27,7 @@ const {
   showAvatar = false,
 } = Astro.props;
 
-const label = formatActorLabel({ id, name, kind, isSelf, deleted });
+const label = formatActorLabel({ name, kind, isSelf, deleted });
 const showBadge =
   standing !== undefined &&
   !deleted &&

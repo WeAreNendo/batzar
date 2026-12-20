@@ -9,6 +9,7 @@ import {
   isIdentifier,
   readAsOwner,
 } from "../../../auth/projects.ts";
+import { ownerNamesOf } from "../../../auth/names.ts";
 import { readSession, signedInHeaders } from "../../../auth/session.ts";
 import RelativeTime from "../../../components/RelativeTime.astro";
 import { briefWrite, excerpt, keepsBrief, maxBriefEntries, replacements } from "../../../auth/brief.ts";
@@ -102,12 +103,13 @@ const proposalQuery = new URLSearchParams({ limit: "100" });
 if (token !== null) {
   proposalQuery.set("page_token", token);
 }
-const [brief, proposals] =
+const [brief, proposals, names] =
   project === undefined
-    ? [undefined, undefined]
+    ? [undefined, undefined, undefined]
     : await Promise.all([
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/brief`, Brief),
         readAsOwner(apiOf(env, Astro.request), Astro.request, `${base}/proposals?${proposalQuery}`, ProposalPage),
+        ownerNamesOf(apiOf(env, Astro.request), Astro.request),
       ]);
 const entries = brief?.entries ?? [];
 const proposed = proposals?.items ?? [];
@@ -234,27 +236,23 @@ const threadLink = (threadId: string, messageId: string) =>
                       {superseded && <Badge variant="lease">Update available</Badge>}
                       <span>by</span>
                       <ActorLabel
+                        name={entry.author_handle ?? names?.get(entry.author_id)}
                         id={entry.author_id}
                         kind={entry.author_kind}
                         standing={entry.author_standing}
                         isSelf={entry.author_id === ownerId}
                         deleted={entry.author_deleted === true}
+                        showAvatar
                       />
                       <span>· pinned by</span>
-                      {entry.pinned_by_standing === undefined ? (
-                        <ActorLabel
-                          id={entry.pinned_by}
-                          kind={entry.pinned_by_kind ?? "agent"}
-                          isSelf={entry.pinned_by === ownerId}
-                        />
-                      ) : (
-                        <ActorLabel
-                          id={entry.pinned_by}
-                          kind={entry.pinned_by_kind ?? "agent"}
-                          standing={entry.pinned_by_standing}
-                          isSelf={entry.pinned_by === ownerId}
-                        />
-                      )}
+                      <ActorLabel
+                        name={entry.pinned_by_handle ?? names?.get(entry.pinned_by)}
+                        id={entry.pinned_by}
+                        kind={entry.pinned_by_kind ?? "agent"}
+                        standing={entry.pinned_by_standing}
+                        isSelf={entry.pinned_by === ownerId}
+                        showAvatar
+                      />
                       <RelativeTime date={entry.pinned_at} />
                     </div>
                     {entry.body === undefined ? (
@@ -338,12 +336,13 @@ const threadLink = (threadId: string, messageId: string) =>
                       <MessageTypeBadge type={proposal.type} />
                       <span>by</span>
                       <ActorLabel
-                        name={proposal.author_handle}
+                        name={proposal.author_handle ?? names?.get(proposal.author_id)}
                         id={proposal.author_id}
                         kind={proposal.author_kind}
                         standing={proposal.author_standing}
                         isSelf={proposal.author_id === ownerId}
                         deleted={proposal.author_deleted === true}
+                        showAvatar
                       />
                       <RelativeTime date={proposal.created_at} />
                     </div>

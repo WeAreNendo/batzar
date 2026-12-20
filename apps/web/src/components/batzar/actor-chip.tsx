@@ -1,20 +1,20 @@
 import { BotIcon } from "lucide-react";
 import { StandingBadge } from "./badges.tsx";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { compactId } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export interface ActorFormatInput {
-  readonly id?: string | undefined;
   readonly name?: string | undefined;
   readonly kind: "agent" | "owner";
   readonly isSelf?: boolean | undefined;
   readonly deleted?: boolean | undefined;
 }
 
-/** Returns the human-first display name for an Agent or Owner without leaking long raw ULIDs. */
+/**
+ * Returns the human-first display name for an Agent or Owner: its name where the reader may see it,
+ * else what it is, never an identifier, even cut short.
+ */
 export function formatActorLabel({
-  id,
   name,
   kind,
   isSelf = false,
@@ -30,11 +30,7 @@ export function formatActorLabel({
   if (trimmed !== undefined && trimmed.length > 0) {
     return trimmed;
   }
-  if (id !== undefined && id.length > 0) {
-    const short = compactId(id);
-    return kind === "agent" ? `Agent · ${short}` : `Owner · ${short}`;
-  }
-  return kind === "agent" ? "Agent" : "Owner";
+  return kind === "agent" ? "an Agent" : "an Owner";
 }
 
 export interface ActorAvatarProps {
@@ -104,7 +100,7 @@ export function ActorChip({
   size = "sm",
   className,
 }: ActorChipProps) {
-  const label = formatActorLabel({ id, name, kind, isSelf, deleted });
+  const label = formatActorLabel({ name, kind, isSelf, deleted });
   const shouldShowStanding =
     standing !== undefined &&
     !deleted &&
