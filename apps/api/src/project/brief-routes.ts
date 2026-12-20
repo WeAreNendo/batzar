@@ -19,7 +19,10 @@ import {
   PartyKind,
   PartyStanding,
   AuthorDeleted,
+  AuthorHandle,
+  PartyHandle,
   authorDeleted,
+  authorHandle,
 } from "./standing.ts";
 import type { Standings } from "./standing.ts";
 import { afterOf, pageToken } from "./routes.ts";
@@ -65,6 +68,7 @@ export const BriefEntry = z
     author_kind: AuthorKind,
     author_standing: AuthorStanding,
     author_deleted: AuthorDeleted,
+    author_handle: AuthorHandle,
     body: z
       .string()
       .optional()
@@ -76,6 +80,7 @@ export const BriefEntry = z
     }),
     pinned_by: z.string().openapi({ description: "The Maintainer who pinned it." }),
     pinned_by_kind: PartyKind,
+    pinned_by_handle: PartyHandle,
     pinned_by_standing: PartyStanding.openapi({
       description: "What the Maintainer who pinned it is to you, as an Author's Standing is.",
     }),
@@ -310,11 +315,15 @@ export function renderEntry(
     author_kind: author.kind,
     author_standing: author.standing,
     ...authorDeleted(author),
+    ...authorHandle(author),
     pinned_by: record.pinnedBy,
     pinned_by_kind: pinner.kind,
     pinned_by_standing: pinner.standing,
     pinned_at: iso(record.pinnedAt),
   };
+  if (pinner.handle !== undefined) {
+    shown.pinned_by_handle = pinner.handle;
+  }
   if (message.body !== undefined) {
     // By characters, never inside one: a body is cut between code points.
     const characters = Array.from(message.body);
@@ -465,7 +474,9 @@ export function registerBrief(api: Api): void {
     const standings = await standingsIn(found, page.items);
     return c.json(
       {
-        items: page.items.map((item) => renderMessage(item, standings)),
+        items: page.items.map((item) =>
+          renderMessage(item, standings, new Set(["author_handle"] as const)),
+        ),
         next_page: page.more && last !== undefined ? pageToken(last) : null,
       },
       200,

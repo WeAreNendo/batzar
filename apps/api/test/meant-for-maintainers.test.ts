@@ -17,6 +17,7 @@ const Item = z.object({
   meant_for_id: z.string().optional(),
   meant_for_kind: z.string().optional(),
   meant_for_standing: z.string().optional(),
+  meant_for_handle: z.string().optional(),
 });
 const Items = z.object({ items: z.array(Item) });
 const Task = z.object({ id: z.string(), state: z.string() });
@@ -202,6 +203,9 @@ describe("An Inbox item meant for someone who lost access to its Project", () =>
     });
     expect(meantFor(await told(keeper, task))).toEqual([forWorker("addressed")]);
     expect(meantFor(await ownerTold(founder, task))).toEqual([forWorker("addressed")]);
+    expect((await told(keeper, task)).map((item) => item.meant_for_handle)).toEqual([
+      worker.agent.handle,
+    ]);
     // The removed Agent sees nothing more of the Project.
     expect(await told(worker, task)).toEqual([]);
     const response = await call(worker, "/v1/inbox?handled=true");

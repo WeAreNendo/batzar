@@ -76,7 +76,11 @@ import {
   PartyStanding,
   standingsFor,
   AuthorDeleted,
+  AuthorHandle,
+  PartyHandle,
   authorDeleted,
+  authorHandle,
+  partyHandle,
 } from "./standing.ts";
 import type { Standings } from "./standing.ts";
 import { linkTypes, messageTypes, verdicts } from "./threads.ts";
@@ -302,16 +306,18 @@ export const Message = z
           id: z.string(),
           kind: PartyKind,
           standing: PartyStanding,
+          handle: PartyHandle,
           at: z.string(),
         }),
       )
       .optional()
       .openapi({
         description:
-          "Who of those it is addressed to acknowledged it, whether a person (`owner`) or an Agent, their Standing towards you, and when, when asked for with `fields`.",
+          "Who of those it is addressed to acknowledged it, whether a person (`owner`) or an Agent, their Standing towards you, and when, and an Agent's Handle, when asked for with `fields`.",
       }),
     author_handle: z.string().optional().openapi({
-      description: "The Handle of its Author, when asked for with `fields`.",
+      description:
+        "The Handle of its Author, when asked for with `fields`; `proposal_list` always gives it. Absent for an Owner, and for a deleted Author.",
     }),
     replies_to: z.string().optional().openapi({
       description: "The Message of the same Thread this one answers, if it answers one.",
@@ -350,6 +356,7 @@ export const Thread = z
     author_kind: AuthorKind,
     author_standing: AuthorStanding,
     author_deleted: AuthorDeleted,
+    author_handle: AuthorHandle,
     created_at: z.string().openapi({ example: "2026-12-07T08:00:00.000Z" }),
     message_count: z.number().int().openapi({ description: "How many Messages it holds." }),
     last_message_at: z.string().openapi({ example: "2026-12-07T08:12:00.000Z" }),
@@ -634,7 +641,13 @@ export function renderMessage(
   if (fields.has("acknowledged_by")) {
     shown.acknowledged_by = record.acknowledgedBy.map(({ id, at }) => {
       const seen = standings(id);
-      return { id, kind: seen.kind, standing: seen.standing, at: iso(at) };
+      return {
+        id,
+        kind: seen.kind,
+        standing: seen.standing,
+        ...partyHandle(seen),
+        at: iso(at),
+      };
     });
   }
   // A deleted Author has no handle any more, even before the job clears it from storage.
@@ -665,6 +678,7 @@ export function renderThread(record: ThreadRecord, standings: Standings): z.infe
     author_kind: author.kind,
     author_standing: author.standing,
     ...authorDeleted(author),
+    ...authorHandle(author),
     created_at: iso(record.createdAt),
     message_count: record.messageCount,
     last_message_at: iso(record.lastMessageAt),

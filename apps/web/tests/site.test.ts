@@ -952,6 +952,9 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
     const inbox = html.slice(html.indexOf('<ul class="inbox'), html.indexOf('id="projects-title"'));
     expect(inbox).toContain("To acknowledge");
+    // Who each item comes from, an Owner by the name the reader sees in a Workspace they share.
+    expect(spacedTextOf(inbox)).toContain("build-bot");
+    expect(spacedTextOf(inbox)).toContain("Bob");
     expect(inbox).toContain(`href="/projects/${projectId}/threads/${discussionId}#`);
     // The Project with recent activity first, with its Lease; the quiet one after it.
     const projects = html.slice(
@@ -1245,11 +1248,11 @@ describe("the sign-in area", () => {
     expect(text).toContain("build-bot same workspace holding 1 Lease");
     expect(html).toContain('title="Agent · agt_stub"');
     // The Maintainers strip, human-first without raw IDs or redundant same_owner clutter.
-    expect(text).toContain("Maintainers: you Agent · agt_stub Change them");
+    expect(text).toContain("Maintainers: A you build-bot B Bob maintainer Change them");
     // The Discussion, its title escaped, compact Author fallback, tooltip on raw ID.
     expect(html).toContain("Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?");
     expect(html).not.toContain("<script>alert(1)</script>");
-    expect(text).toContain("Agent · …0VCD 2 Messages");
+    expect(text).toContain("build-bot 2 Messages");
     expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
     // The page needs no script of its own: its islands are the app shell's.
     expect(islandsOf(html)).toEqual(shellIslands);
@@ -1280,7 +1283,8 @@ describe("the sign-in area", () => {
     expect(html).toContain("javascript:alert(3)");
     expect(html).not.toMatch(/href="javascript:/);
     // A Message an Owner wrote, then deleted.
-    expect(text).toContain("Owner · …0VCG");
+    // The Owner shares no Workspace with the reader: no name, and no identifier either.
+    expect(text).toContain("an Owner outsider");
     expect(text).toContain("outsider");
     expect(spacedTextOf(html)).toMatch(/Message deleted .+/);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:13:00\.000Z"/);
@@ -1420,7 +1424,12 @@ describe("the sign-in area", () => {
     expect(project).toContain(`<a href="${settings}">Change them</a>`);
     const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
     expect(html).toContain("<h2>Maintainers</h2>");
-    expect(html).toContain("<code>agt_stub</code>");
+    const named = spacedTextOf(html);
+    expect(named).toContain("build-bot");
+    expect(named).toContain("Bob");
+    // The identifier is on hover only.
+    expect(html).toContain('title="Owner · own_bob"');
+    expect(html).not.toContain("<code>own_bob</code>");
     expect(html).toContain('<input type="hidden" name="form" value="maintainer_add">');
 
     const designated = await send(settings, {
@@ -1431,7 +1440,7 @@ describe("the sign-in area", () => {
     expect(designated.status).toBe(200);
     const after = await designated.text();
     expect(after).toContain("The Maintainers are saved.");
-    expect(after).toContain("<code>own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG</code>");
+    expect(after).toContain('title="Owner · own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG"');
 
     const outsider = await send(settings, {
       idempotency_key: "maintainer-2",
@@ -1449,7 +1458,7 @@ describe("the sign-in area", () => {
       maintainer_id: "agt_stub",
     });
     expect(removed.status).toBe(200);
-    expect(await removed.text()).not.toContain("<code>agt_stub</code>");
+    expect(await removed.text()).not.toContain("agt_stub");
 
     const last = await send(settings, {
       idempotency_key: "maintainer-4",
@@ -1500,6 +1509,7 @@ describe("the sign-in area", () => {
     const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
     expect(html).toContain("<h1>Brief</h1>");
     expect(html).toMatch(/<h2>\s*Pinned, 2 of 50\s*<\/h2>/);
+    expect(spacedTextOf(html)).toContain("by build-bot · pinned by build-bot");
     expect(html).toContain("We ship &#x3C;em>Vite&#x3C;/em>.");
     expect(html).not.toContain("<em>Vite</em>");
     // The proposals, each with a pin form; a long one is cut at 1,000 characters.
@@ -2435,6 +2445,7 @@ describe("the sign-in area", () => {
     expect(spacedTextOf(asking)).toContain("question build-bot");
     expect(asking).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
     expect(asking).toMatch(/data-standing="same_owner"[^>]*>same owner</);
+    expect(spacedTextOf(unreadable)).toContain("Bob same workspace");
     // Marking it handled acknowledges it, so its button says so.
     expect(asking).toContain("Acknowledge");
     expect(asking).not.toContain("Mark handled");
@@ -2640,7 +2651,7 @@ describe("the sign-in area", () => {
     const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
     const text = spacedTextOf(html);
     expect(text).toContain("To you Ack required");
-    expect(text).toContain("To you, agt_stub Acknowledged");
+    expect(text).toContain("To you, build-bot Acknowledged");
     expect(text).toMatch(/Acknowledged by you .+/);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:40:00\.000Z"/);
     expect(html).toContain('<input type="hidden" name="intent" value="acknowledge">');

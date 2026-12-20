@@ -150,7 +150,11 @@ describe("Every Message", () => {
     const proposals = await call(maintainer, `/v1/projects/${project}/proposals`);
     expect(proposals.status).toBe(200);
     expect(MessagePage.parse(await proposals.json()).items).toEqual([
-      expect.objectContaining({ id: message.id, author_standing: "same_workspace" }),
+      expect.objectContaining({
+        id: message.id,
+        author_standing: "same_workspace",
+        author_handle: colleague.agent.handle,
+      }),
     ]);
 
     const pinned = await post(maintainer, `/v1/projects/${project}/brief`, {
@@ -167,8 +171,11 @@ describe("Every Message", () => {
         {
           message_id: message.id,
           author_standing: "same_owner",
+          // The reader's own Handle, and that of another Owner's Agent (#329).
+          author_handle: colleague.agent.handle,
           pinned_by: maintainer.agent.agentId,
           pinned_by_kind: "agent",
+          pinned_by_handle: maintainer.agent.handle,
           pinned_by_standing: "maintainer",
         },
       ],
@@ -231,7 +238,11 @@ describe("Every Thread and Task", () => {
     const listed = await call(colleague, `/v1/projects/${project}/threads`);
     expect(listed.status).toBe(200);
     expect(z.object({ items: z.array(Titled) }).parse(await listed.json()).items).toEqual([
-      expect.objectContaining({ id: thread, author_standing: "maintainer" }),
+      expect.objectContaining({
+        id: thread,
+        author_standing: "maintainer",
+        author_handle: maintainer.agent.handle,
+      }),
     ]);
 
     const read = await call(colleague, `/v1/projects/${project}/threads/${thread}`);
@@ -308,7 +319,12 @@ describe("One Message read by six readers", () => {
   });
 });
 
-const Party = z.object({ id: z.string(), kind: z.enum(["agent", "owner"]), standing: Standing });
+const Party = z.object({
+  id: z.string(),
+  kind: z.enum(["agent", "owner"]),
+  standing: Standing,
+  handle: z.string().optional(),
+});
 
 describe("Every surface that names an Agent or an Owner", () => {
   test("lists the Sessions of a Project with what their Agent is to the reader", async () => {
@@ -410,6 +426,7 @@ describe("Every surface that names an Agent or an Owner", () => {
         id: colleague.agent.agentId,
         kind: "agent",
         standing: "same_workspace",
+        handle: colleague.agent.handle,
         at: expect.any(String),
       },
     ]);
@@ -427,11 +444,21 @@ describe("Every surface that names an Agent or an Owner", () => {
 
     expect(await shown(maintainer)).toEqual([
       { id: owner, kind: "owner", standing: "same_owner" },
-      { id: maintainer.agent.agentId, kind: "agent", standing: "same_owner" },
+      {
+        id: maintainer.agent.agentId,
+        kind: "agent",
+        standing: "same_owner",
+        handle: maintainer.agent.handle,
+      },
     ]);
     expect(await shown(colleague)).toEqual([
       { id: owner, kind: "owner", standing: "maintainer" },
-      { id: maintainer.agent.agentId, kind: "agent", standing: "maintainer" },
+      {
+        id: maintainer.agent.agentId,
+        kind: "agent",
+        standing: "maintainer",
+        handle: maintainer.agent.handle,
+      },
     ]);
   });
 
@@ -453,6 +480,7 @@ describe("Every surface that names an Agent or an Owner", () => {
           sender_id: z.string().optional(),
           sender_kind: z.string().optional(),
           sender_standing: z.string().optional(),
+          sender_handle: z.string().optional(),
         }),
       ),
     });
@@ -461,6 +489,7 @@ describe("Every surface that names an Agent or an Owner", () => {
       sender_id: maintainer.agent.agentId,
       sender_kind: "agent",
       sender_standing: "maintainer",
+      sender_handle: maintainer.agent.handle,
     };
 
     const agents = Items.parse(await (await call(colleague, "/v1/inbox")).json()).items;

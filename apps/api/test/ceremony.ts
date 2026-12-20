@@ -250,6 +250,8 @@ export interface ClaimedAgent {
   accessToken: string;
   identityAssertion: string;
   agentId: string;
+  /** Its public name. */
+  handle: string;
   owner: SignedIn;
   /** The Owner's personal Workspace. */
   workspace: { id: string; slug: string; name: string };
@@ -284,7 +286,9 @@ export async function claimedAgent(
     ...scope,
   });
   expect(completed.status).toBe(200);
-  const { agent_id: agentId } = z.object({ agent_id: z.string() }).parse(await completed.json());
+  const { agent_id: agentId, handle } = z
+    .object({ agent_id: z.string(), handle: z.string() })
+    .parse(await completed.json());
   await waitInterval();
   const answer = await poll(registered.claim_token);
   expect(answer.status).toBe(200);
@@ -293,6 +297,7 @@ export async function claimedAgent(
     accessToken: claimed.access_token,
     identityAssertion: claimed.identity_assertion,
     agentId,
+    handle,
     owner,
     workspace,
   };

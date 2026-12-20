@@ -17,6 +17,7 @@ import {
 } from "../../../../auth/projects.ts";
 import type { Message } from "../../../../auth/projects.ts";
 import RelativeTime from "../../../../components/RelativeTime.astro";
+import { ownerNamesOf } from "../../../../auth/names.ts";
 import { readSession, signedInHeaders } from "../../../../auth/session.ts";
 import {
   emptyValues,
@@ -344,7 +345,18 @@ const correctedLater =
   reviewed?.superseded_by !== undefined &&
   (reviewedShownAs === undefined || reviewedShownAs === reviewed.id);
 const returned = project?.review.after_approval === "return";
-const openerHandle = thread?.items.find((msg) => msg.author_id === thread.author_id)?.author_handle;
+// The names of those the Thread shows: the Owners the reader shares a Workspace with, and the Agents
+// whose Handle the API gives, to name the addressees of a Message, which it gives by identifier.
+const names = new Map([
+  ...(thread === undefined ? [] : await ownerNamesOf(apiOf(env, Astro.request), Astro.request)),
+  ...[
+    ...(project?.maintainers_standing ?? []).map(({ id, handle }) => [id, handle] as const),
+    ...(thread?.items ?? []).flatMap((message) => [
+      [message.author_id, message.author_handle] as const,
+      ...(message.acknowledged_by ?? []).map(({ id, handle }) => [id, handle] as const),
+    ]),
+  ].flatMap(([id, handle]) => (handle === undefined ? [] : [[id, handle] as const])),
+]);
 const visibleArtifacts = (() => {
   const seen = new Set<string>();
   const collected: Array<{ readonly type: string; readonly url: string; readonly title?: string | undefined }> = [];
@@ -406,7 +418,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
         )}
         <span>A {thread.kind === "task" ? "Task" : "Discussion"} opened by</span>
         <ActorLabel
-          name={openerHandle}
+          name={thread.author_handle ?? names.get(thread.author_id)}
           id={thread.author_id}
           kind={thread.author_kind}
           standing={thread.author_standing}
@@ -773,6 +785,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
               <ThreadBranch
                 nodes={roots}
                 ownerId={ownerId}
+                names={names}
                 after={after}
                 threadLinkHref={threadLinkHref}
                 ackItemIds={ackItemIds}
@@ -793,6 +806,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
                 <ThreadBranch
                   nodes={[{ message: reviewed, revisions: [], children: [] }]}
                   ownerId={ownerId}
+                  names={names}
                   after={after}
                   threadLinkHref={threadLinkHref}
                   ackItemIds={ackItemIds}

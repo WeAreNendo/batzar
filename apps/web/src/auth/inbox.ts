@@ -19,6 +19,11 @@ export const InboxItem = z.object({
   thread_id: z.string(),
   message_id: z.string().optional(),
   created_at: z.string(),
+  // Who it comes from, absent for an item about no Message.
+  sender_id: z.string().optional(),
+  sender_kind: z.enum(["agent", "owner"]).optional(),
+  sender_standing: z.string().optional(),
+  sender_handle: z.string().optional(),
 });
 
 export type InboxItem = z.infer<typeof InboxItem>;

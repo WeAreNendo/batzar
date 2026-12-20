@@ -175,9 +175,7 @@ export async function partiesSeen(
 async function agentReader(env: Env, caller: Caller): Promise<StandingReader> {
   const claimed = await claimedCaller(env, caller);
   const id = sessionIdentity(caller);
-  return claimed === undefined
-    ? { id, ownerId: id }
-    : { id: claimed.agent.id, ownerId: claimed.agent.ownerId };
+  return claimed === undefined ? { id, ownerId: id } : claimed.agent;
 }
 
 /**

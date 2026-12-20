@@ -21,4 +21,6 @@ export const authorship = {
   author_id: z.string(),
   author_kind: AuthorKind,
   author_standing: Standing,
+  // An Agent's public name, where the surface gives it (#329).
+  author_handle: z.string().optional(),
 };

@@ -2,6 +2,7 @@
 import type { Message } from "../auth/projects.ts";
 import { authorLinkRel, safeHref } from "../auth/projects.ts";
 import { awaitsAcknowledgement } from "../auth/inbox.ts";
+import type { Names } from "../auth/names.ts";
 import { newKey } from "../auth/writes.ts";
 import { flattenMessageTree } from "@/lib/thread-tree";
 import type { MessageTreeNode } from "@/lib/thread-tree";
@@ -20,6 +21,8 @@ import RelativeTime from "./RelativeTime.astro";
 interface Props {
   nodes: ReadonlyArray<MessageTreeNode<Message>>;
   ownerId: string;
+  /** The names of those the Messages show, where the reader may see them. */
+  names: Names;
   after: string | null;
   threadLinkHref: (target: string) => string | undefined;
   ackItemIds?: ReadonlyMap<string, string> | undefined;
@@ -32,7 +35,7 @@ interface RecipientDisplay {
   readonly full: string | undefined;
 }
 
-const { nodes, ownerId, after, threadLinkHref, ackItemIds, reviewedId } = Astro.props;
+const { nodes, ownerId, names, after, threadLinkHref, ackItemIds, reviewedId } = Astro.props;
 const flatNodes = flattenMessageTree(nodes, 3);
 
 const depthIndent: ReadonlyArray<string> = [
@@ -58,6 +61,13 @@ function recipientLabel(id: string): RecipientDisplay {
   if (id === ownerId) {
     return { label: "you", full: undefined };
   }
+  const name = names.get(id);
+  if (name !== undefined) {
+    return { label: name, full: id };
+  }
+  if (id.startsWith("own_")) {
+    return { label: "an Owner", full: id };
+  }
   const short = compactId(id);
   return { label: short, full: short === id ? undefined : id };
 }
@@ -79,7 +89,7 @@ function recipientLabel(id: string): RecipientDisplay {
           >
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               <ActorLabel
-                name={message.author_handle}
+                name={message.author_handle ?? names.get(message.author_id)}
                 id={message.author_id}
                 kind={message.author_kind}
                 standing={message.author_standing}
@@ -116,7 +126,7 @@ function recipientLabel(id: string): RecipientDisplay {
                       <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <MessageTypeBadge type={revision.type} />
                         <ActorLabel
-                          name={revision.author_handle}
+                          name={revision.author_handle ?? names.get(revision.author_id)}
                           id={revision.author_id}
                           kind={revision.author_kind}
                           standing={revision.author_standing}
@@ -241,6 +251,7 @@ function recipientLabel(id: string): RecipientDisplay {
                       </code>
                     ) : (
                       <ActorLabel
+                        name={mark.handle ?? names.get(mark.id)}
                         id={mark.id}
                         kind={mark.kind ?? "agent"}
                         standing={mark.standing}
