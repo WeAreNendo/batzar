@@ -486,6 +486,8 @@ const reviewedTask = {
   waiting_on: [],
   call_for_help: undefined,
 };
+// A Task in review whose Thread goes past its first page, with its result on a later one.
+const longReviewedTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR" };
 // A Task an Agent of another Owner wrote, ready to be taken: its result passed review, and its
 // holder released it, so the next holder lands it (ADR-0019).
 const readyTask = {
@@ -1005,6 +1007,20 @@ const projectPages = new Map<string, object>(
         verified: "They build.",
       },
     ]),
+    [`/v1/projects/${projectId}/tasks/${longReviewedTask.id}`]: longReviewedTask,
+    [`/v1/projects/${projectId}/threads/${longReviewedTask.id}`]: {
+      ...taskThread(longReviewedTask, [
+        {
+          id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VMN",
+          thread_id: longReviewedTask.id,
+          type: "note",
+          ...author,
+          created_at: "2026-12-07T08:01:00.000Z",
+          body: "Half way.",
+        },
+      ]),
+      more: true,
+    },
     [`/v1/projects/${projectId}/sessions`]: {
       items: [
         {

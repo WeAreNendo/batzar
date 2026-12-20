@@ -35,16 +35,18 @@ import {
   dependenciesOpen,
   emptySteer,
   maySteer,
+  steerRefusal,
+  steerValuesAfter,
   steerValuesOf,
   steerWrite,
   steers,
 } from "../../../../auth/tasks.ts";
 import type { SteerValues } from "../../../../auth/tasks.ts";
 import ActorLabel from "../../../../components/ActorLabel.astro";
-import Choice from "../../../../components/Choice.astro";
 import MessageForm from "../../../../components/MessageForm.astro";
 import NotFound from "../../../../components/NotFound.astro";
 import Refusal from "../../../../components/Refusal.astro";
+import ReviewForm from "../../../../components/ReviewForm.astro";
 import Section from "../../../../components/Section.astro";
 import TaskBadges from "../../../../components/TaskBadges.astro";
 import TaskLease from "../../../../components/TaskLease.astro";
@@ -54,7 +56,7 @@ import { PriorityBadge, TaskStateBadge } from "@/components/batzar/badges";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
@@ -97,15 +99,18 @@ if (form !== undefined) {
   const here = `/projects/${projectId}/threads/${threadId}`;
   if (steering) {
     const typed = steerValuesOf(form);
-    const changed = await writeAsOwner(apiOf(env, Astro.request), Astro.request, {
-      ...steerWrite(form, typed, projectId ?? "", threadId ?? ""),
-      key: keyOf(form),
-    });
-    if (changed.ok) {
-      return Astro.redirect(`${here}#task`, 303);
+    steerRefused = steerRefusal(form, typed);
+    if (steerRefused === undefined) {
+      const changed = await writeAsOwner(apiOf(env, Astro.request), Astro.request, {
+        ...steerWrite(form, typed, projectId ?? "", threadId ?? ""),
+        key: keyOf(form),
+      });
+      if (changed.ok) {
+        return Astro.redirect(`${here}#task`, 303);
+      }
+      steerRefused = changed.refused;
     }
-    steerRefused = changed.refused;
-    steerValues = steerRefused.code === "secret_detected" ? emptySteer : typed;
+    steerValues = steerValuesAfter(steerRefused, typed);
     Astro.response.status = steerRefused.status;
   } else if (deleting) {
     const message = form.get("message_id");
@@ -258,7 +263,16 @@ const askable = (thread?.items ?? []).filter(
     (message.to ?? []).length > 0 &&
     !questions.has(message.id),
 );
-const resultAuthor = thread?.items.findLast((message) => message.type === "result")?.author_id;
+// The result to review is the last of the Thread, so only its last page tells which one it is.
+const result = thread?.items.findLast(
+  (message) => message.type === "result" && message.superseded_by === undefined,
+);
+const reviewing = task?.state === "in_review" && result?.author_id !== ownerId;
+const reviewFormShown = reviewing && thread?.more === false;
+// A refused review is told in its form; in the Task's panel when the form is gone, such as once
+// another reviewer gave the verdict.
+const reviewRefused =
+  reviewFormShown && form?.get("intent") === "review" ? steerRefused : undefined;
 const threadHref = (id: string) => `/projects/${projectId ?? ""}/threads/${id}`;
 
 const corrected =
@@ -391,46 +405,30 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
             title="This Task"
             class="xl:sticky xl:top-6 xl:col-start-2 xl:row-start-1"
           >
-            {steerRefused !== undefined && <Refusal refused={steerRefused} />}
+            {steerRefused !== undefined && reviewRefused === undefined && (
+              <Refusal refused={steerRefused} />
+            )}
 
-            {task.state === "in_review" && resultAuthor !== ownerId && (
-              <form method="post" class={`${card} grid gap-4`}>
-                <h3 class="font-medium">Review its result</h3>
-                <input type="hidden" name="intent" value="review" />
-                <input type="hidden" name="idempotency_key" value={newKey()} />
-                <FieldSet className="gap-2.5">
-                  <FieldLegend variant="label">Your verdict</FieldLegend>
-                  <Choice
-                    type="radio"
-                    name="verdict"
-                    value="approve"
-                    checked={steerValues.verdict === "approve"}
-                  >
-                    Approve it: the Task is done
-                  </Choice>
-                  <Choice
-                    type="radio"
-                    name="verdict"
-                    value="request_changes"
-                    checked={steerValues.verdict === "request_changes"}
-                  >
-                    Ask for changes: the Task goes back to work
-                  </Choice>
-                </FieldSet>
-                <Field>
-                  <FieldLabel htmlFor="steer-review">What you checked, or what to change</FieldLabel>
-                  <Textarea
-                    id="steer-review"
-                    name="review"
-                    required
-                    rows={4}
-                    defaultValue={steerValues.review}
-                  />
-                </Field>
-                <div>
-                  <Button type="submit">Send the review</Button>
-                </div>
-              </form>
+            {reviewing && (
+              <p class={`${card} text-sm`}>
+                {thread.more ? (
+                  <>
+                    Its result awaits a review, further in this Thread:{" "}
+                    <a href={`?after=${encodeURIComponent(thread.cursor)}`} class={textLink}>
+                      read the later Messages
+                    </a>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Its result awaits a review:{" "}
+                    <a href={`#${result?.id ?? "review"}`} class={textLink}>
+                      read it, then give your verdict
+                    </a>
+                    .
+                  </>
+                )}
+              </p>
             )}
 
             <div class={`${card} grid gap-3 text-sm`}>
@@ -761,7 +759,22 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
                 after={after}
                 threadLinkHref={threadLinkHref}
                 ackItemIds={ackItemIds}
-              />
+                reviewedId={reviewFormShown ? result?.id : undefined}
+              >
+                <ReviewForm slot="review" values={steerValues} refused={reviewRefused} />
+              </ThreadBranch>
+            )}
+            {reviewFormShown && result === undefined && (
+              <div class="grid gap-3">
+                <p class="text-sm text-muted-foreground">
+                  The result to review is on{" "}
+                  <a href={threadHref(thread.id)} class={textLink}>
+                    an earlier page of this Thread
+                  </a>
+                  .
+                </p>
+                <ReviewForm values={steerValues} refused={reviewRefused} />
+              </div>
             )}
             {thread.more && (
               <p>

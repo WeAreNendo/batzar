@@ -2006,7 +2006,20 @@ describe("the sign-in area", () => {
   test("lets the Owner review a result in review, approving it or asking for changes", async () => {
     const html = await (await getUnstyled(site, reviewedPath, { headers: signedIn })).text();
     expect(html).toContain("<h3>Review its result</h3>");
-    expect(html).toContain('value="approve" checked');
+    // No verdict is chosen for the Owner, and the browser asks for one.
+    const radios = [...html.matchAll(/<input type="radio" name="verdict"[^>]*>/g)];
+    expect(radios).toHaveLength(2);
+    for (const [radio] of radios) {
+      expect(radio).toContain("required");
+      expect(radio).not.toContain("checked");
+    }
+    // The form sits under the result, before the form that writes a Message.
+    const resultAt = html.indexOf("The docs are written.");
+    const reviewAt = html.indexOf("<h3>Review its result</h3>");
+    expect(resultAt).toBeGreaterThan(-1);
+    expect(reviewAt).toBeGreaterThan(resultAt);
+    expect(html.indexOf("<h2>Write a Message</h2>")).toBeGreaterThan(reviewAt);
+    expect(html).toContain('<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ">read it, then');
     // In review, its Dependencies no longer change, but it may still be cancelled.
     expect(html).not.toContain("Add the Dependency");
     expect(html).toContain("<h3>Cancel Task</h3>");
@@ -2031,7 +2044,52 @@ describe("the sign-in area", () => {
       request: `POST /v1/projects/${projectId}/tasks/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM/review`,
       body: { verdict: "request_changes", body: "Echo." },
     });
-    expect(shown).toContain('value="request_changes" checked');
+    expect(shown).toMatch(/value="request_changes"[^>]* checked/);
+  });
+
+  test.each<Record<string, string>>([{}, { verdict: "" }, { verdict: "maybe" }])(
+    "sends no review without a verdict (%o), says one is required and keeps the comment",
+    async (verdict) => {
+      const refused = await send(reviewedPath, {
+        intent: "review",
+        idempotency_key: "review-3",
+        // The stand-in for the API would echo it, had the website sent it.
+        review: "Echo. Read half of them.",
+        ...verdict,
+      });
+      expect(refused.status).toBe(400);
+      expect(refused.headers.get("Location")).toBeNull();
+      const html = await refused.text();
+      expect(html).toContain("A verdict is required: the review was not sent.");
+      expect(html).not.toContain(`/tasks/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM/review`);
+      expect(html).toContain("Echo. Read half of them.");
+      expect(html).not.toMatch(/name="verdict"[^>]* checked/);
+    },
+  );
+
+  test("keeps the verdict, not the comment, of a review that held a secret", async () => {
+    const token = ["ghp", "_", "Zq8".repeat(12)].join("");
+    const refused = await send(reviewedPath, {
+      intent: "review",
+      idempotency_key: "review-4",
+      verdict: "request_changes",
+      review: `Remove ${token}.`,
+    });
+    expect(refused.status).toBe(422);
+    const html = await refused.text();
+    expect(html).toContain("The field body holds what looks like a GitHub token.");
+    expect(html).not.toContain(token);
+    expect(html).toMatch(/value="request_changes"[^>]* checked/);
+  });
+
+  test("leads to the later Messages while the result to review is further in the Thread", async () => {
+    const html = await (
+      await getUnstyled(site, `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR`, {
+        headers: signedIn,
+      })
+    ).text();
+    expect(html).toContain('<a href="?after=Y3Vyc29y">read the later Messages</a>');
+    expect(html).not.toContain("Review its result");
   });
 
   test("offers to steer a Task only where the Owner wrote it, one of their Agents did, or they are a Maintainer", async () => {

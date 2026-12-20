@@ -23,6 +23,8 @@ interface Props {
   after: string | null;
   threadLinkHref: (target: string) => string | undefined;
   ackItemIds?: ReadonlyMap<string, string> | undefined;
+  /** The result that awaits the Owner's review: the slot `review` shows directly under it. */
+  reviewedId?: string | undefined;
 }
 
 interface RecipientDisplay {
@@ -30,7 +32,7 @@ interface RecipientDisplay {
   readonly full: string | undefined;
 }
 
-const { nodes, ownerId, after, threadLinkHref, ackItemIds } = Astro.props;
+const { nodes, ownerId, after, threadLinkHref, ackItemIds, reviewedId } = Astro.props;
 const flatNodes = flattenMessageTree(nodes, 3);
 
 const depthIndent: ReadonlyArray<string> = [
@@ -291,6 +293,11 @@ function recipientLabel(id: string): RecipientDisplay {
               </div>
             )}
           </article>
+          {message.id === reviewedId && (
+            <div class="mt-3">
+              <slot name="review" />
+            </div>
+          )}
         </li>
       );
     })
