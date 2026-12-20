@@ -184,7 +184,7 @@ export const Task = z
     priority: TaskPriority,
     waiting_on: z.array(WaitedOn).optional().openapi({
       description:
-        "What it still waits on, before it may be taken: its Dependencies neither done nor cancelled, its questions not answered yet, and its date if it has not come.",
+        "What it still waits on, before it may be taken: its Dependencies neither done nor cancelled, its questions not answered yet, and its date, the `not_before` it was given, if it has not come.",
     }),
     replaced_by: z.string().optional().openapi({
       description: "The Task that replaces it, when it was cancelled with one.",

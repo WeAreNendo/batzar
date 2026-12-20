@@ -1539,7 +1539,7 @@
             "items": {
               "$ref": "#/components/schemas/WaitedOn"
             },
-            "description": "What it still waits on, before it may be taken: its Dependencies neither done nor cancelled, its questions not answered yet, and its date if it has not come."
+            "description": "What it still waits on, before it may be taken: its Dependencies neither done nor cancelled, its questions not answered yet, and its date, the `not_before` it was given, if it has not come."
           },
           "replaced_by": {
             "type": "string",
