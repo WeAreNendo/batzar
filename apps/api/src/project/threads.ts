@@ -233,7 +233,12 @@ export type TaskRefusal =
         readonly until: number;
       };
     }
-  | { readonly code: "task_waiting"; readonly on: ReadonlyArray<string> }
+  | {
+      readonly code: "task_waiting";
+      readonly on: ReadonlyArray<string>;
+      /** Whether a date is among them. */
+      readonly dated: boolean;
+    }
   | { readonly code: "no_ready_task" }
   | { readonly code: "task_closed"; readonly state: "done" | "cancelled" }
   | { readonly code: "evidence_required" }

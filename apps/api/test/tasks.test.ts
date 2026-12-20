@@ -258,9 +258,12 @@ describe("A Task", () => {
     );
     const refused = await take(actor, project, waiting.id);
     expect(refused.status).toBe(409);
-    const body = z.object({ code: z.string(), message: z.string() }).parse(await refused.json());
+    const body = z
+      .object({ code: z.string(), message: z.string(), hint: z.string() })
+      .parse(await refused.json());
     expect(body.code).toBe("task_waiting");
     expect(body.message).toContain(first.id);
+    expect(body.hint).not.toContain("--not-before");
 
     await taken(actor, project, first.id);
     expect((await close(actor, project, first.id, { verified: "Probed it." })).status).toBe(200);

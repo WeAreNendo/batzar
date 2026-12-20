@@ -340,11 +340,18 @@ export function leaseNotHeld(): ApiError {
   };
 }
 
-export function taskWaiting(on: ReadonlyArray<string>): ApiError {
+/**
+ * The refusal of a Lease on a Task that waits on `on`. With a date among them, `dated`, it says how
+ * to move that date: a parked Task cannot be taken to be released with another one.
+ */
+export function taskWaiting(on: ReadonlyArray<string>, dated: boolean): ApiError {
+  const move = dated
+    ? ' To move its date, use "batzar task update --not-before" with the new one: that needs no Lease.'
+    : "";
   return {
     code: "task_waiting",
     message: `The Task is not ready: it waits on ${on.join(", ")}: Tasks (thr_…) neither done nor cancelled, questions (msg_…) not answered yet, or a date to come.`,
-    hint: 'Take the next ready Task with "batzar task take"; "batzar task get" lists what this one waits on in `waiting_on`.',
+    hint: `Take the next ready Task with "batzar task take"; "batzar task get" lists what this one waits on in \`waiting_on\`.${move}`,
   };
 }
 

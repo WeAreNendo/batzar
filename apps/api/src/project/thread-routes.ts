@@ -753,7 +753,7 @@ export function refusal(refused: WriteRefusal): Refused {
       // Without a reader the holder is named without its Standing: `refusalTo` adds it.
       return { error: leaseHeld(refused.holder), status: 409 };
     case "task_waiting":
-      return { error: taskWaiting(refused.on), status: 409 };
+      return { error: taskWaiting(refused.on, refused.dated), status: 409 };
     case "no_ready_task":
       return { error: noReadyTask(), status: 404 };
     case "task_closed":
