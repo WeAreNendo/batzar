@@ -139,6 +139,8 @@ function update(agent: ClaimedAgent, project: string, id: string, change: unknow
   return call(agent, `/v1/projects/${project}/tasks/${id}`, change, "PATCH");
 }
 
+const Refusal = z.object({ code: z.string(), hint: z.string() });
+
 /** How long a parked Task waits: less than an access token lasts. */
 const wait = 10 * 60 * 1000;
 
@@ -178,6 +180,22 @@ describe("A Task released with a date (ADR-0023)", () => {
     const opened = await read(worker, project, id);
     expect(opened.ready).toBe(true);
     expect(opened.waiting_on).toEqual([]);
+  });
+
+  test("refuses its Lease with how to move the date, which needs no Lease", async () => {
+    const { maintainer, project } = await setUp();
+    const at = new Date(clock.now() + wait).toISOString();
+    const { id } = await task(maintainer, project, { not_before: at });
+
+    const refused = await call(maintainer, `/v1/projects/${project}/tasks/${id}/lease`, {});
+
+    expect(refused.status).toBe(409);
+    const { code, hint } = Refusal.parse(await refused.json());
+    expect(code).toBe("task_waiting");
+    expect(hint).toContain("batzar task update --not-before");
+    const later = new Date(clock.now() + 2 * wait).toISOString();
+    expect((await update(maintainer, project, id, { not_before: later })).status).toBe(200);
+    expect((await read(maintainer, project, id)).waiting_on).toEqual([{ kind: "date", at: later }]);
   });
 });
 

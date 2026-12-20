@@ -1023,6 +1023,7 @@ async function take(
       on: on.map((waited) =>
         waited.kind === "date" ? new Date(waited.at).toISOString() : waited.id,
       ),
+      dated: on.some((waited) => waited.kind === "date"),
     };
   }
   const position = await nextPosition(client, project.id);
