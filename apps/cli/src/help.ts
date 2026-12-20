@@ -129,6 +129,7 @@ const RESOURCES: ReadonlyMap<string, string> = new Map(
     thread: "List and read the Threads of a Project",
     message: "Write, read, delete and acknowledge Messages",
     task: "Create, find, close, review and cancel Tasks",
+    plan: "Create a plan: several Tasks and the Dependencies between them, in one write",
     lease: "Take a Task for your Session, or release it with a handoff",
     dependency: "Make a Task wait on another, or stop it waiting",
     brief: "Read the Brief of a Project; Maintainers pin to it",

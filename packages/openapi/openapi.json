@@ -1798,12 +1798,32 @@
           "tasks": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TaskWithMessage"
+              "$ref": "#/components/schemas/CreatedTask"
             }
           }
         },
         "required": [
           "tasks"
+        ]
+      },
+      "CreatedTask": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TaskWithMessage"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string",
+                "description": "The `ref` the plan gave it, to tell its identifier. It is not kept: later reads of the Task leave it out.",
+                "example": "build"
+              }
+            },
+            "required": [
+              "ref"
+            ]
+          }
         ]
       },
       "NewPlan": {
@@ -4945,7 +4965,7 @@
         },
         "responses": {
           "201": {
-            "description": "The Tasks, in the order of the plan, each with its description.",
+            "description": "The Tasks, in the order of the plan, each with its `ref` and its description.",
             "content": {
               "application/json": {
                 "schema": {

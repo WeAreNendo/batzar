@@ -325,6 +325,15 @@ const PlannedTask = NewTask.omit({ depends_on: true })
   })
   .openapi("PlannedTask");
 
+/** A Task as its plan created it: under its `ref`, which the API answers and does not keep. */
+const CreatedTask = TaskWithMessage.extend({
+  ref: z.string().openapi({
+    description:
+      "The `ref` the plan gave it, to tell its identifier. It is not kept: later reads of the Task leave it out.",
+    example: "build",
+  }),
+}).openapi("CreatedTask");
+
 const NewPlan = z
   .object({
     tasks: z
@@ -686,10 +695,10 @@ export const planCreate = createRoute({
   },
   responses: {
     201: {
-      description: "The Tasks, in the order of the plan, each with its description.",
+      description: "The Tasks, in the order of the plan, each with its `ref` and its description.",
       content: {
         "application/json": {
-          schema: z.object({ tasks: z.array(TaskWithMessage) }).openapi("Plan"),
+          schema: z.object({ tasks: z.array(CreatedTask) }).openapi("Plan"),
         },
       },
     },
@@ -1161,7 +1170,9 @@ export function registerTasks(api: Api): void {
     );
     return c.json(
       {
-        tasks: written.ok.map(({ task, message }) => ({
+        // The Tasks come in the order of the plan, a replay's too: its key came with the same plan.
+        tasks: written.ok.map(({ task, message }, index) => ({
+          ref: body.tasks[index]?.ref ?? "",
           ...renderTask(task, standings),
           message: renderMessage(message, standings),
         })),

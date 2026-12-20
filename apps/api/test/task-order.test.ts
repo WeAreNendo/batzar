@@ -31,7 +31,7 @@ const Task = z.object({
 const TaskWithMessage = Task.extend({ message: Message });
 const Taken = Task.extend({ description: Message.optional() });
 const Cancelled = TaskWithMessage.extend({ released: z.array(z.string()).optional() });
-const Plan = z.object({ tasks: z.array(TaskWithMessage) });
+const Plan = z.object({ tasks: z.array(TaskWithMessage.extend({ ref: z.string() })) });
 const TaskPage = z.object({ items: z.array(Task), next_page: z.string().nullable() });
 
 function call(
@@ -270,6 +270,7 @@ describe("A plan of Tasks (ADR-0023)", () => {
     );
 
     expect(plan.tasks.map((item) => item.title)).toEqual(["Deploy", "Build", "Test"]);
+    expect(plan.tasks.map((item) => item.ref)).toEqual(body.tasks.map((item) => item.ref));
     const [deploy, build, testing] = plan.tasks;
     expect(new Set(deploy?.depends_on.map((item) => item.task_id))).toEqual(
       new Set([build?.id, testing?.id]),
@@ -283,7 +284,9 @@ describe("A plan of Tasks (ADR-0023)", () => {
       Plan,
       201,
     );
-    expect(again.tasks.map((item) => item.id)).toEqual(plan.tasks.map((item) => item.id));
+    expect(again.tasks.map((item) => [item.ref, item.id])).toEqual(
+      plan.tasks.map((item) => [item.ref, item.id]),
+    );
     const all = await json(await call(maintainer, `/v1/projects/${project}/tasks`), TaskPage);
     expect(all.items).toHaveLength(4);
   });
