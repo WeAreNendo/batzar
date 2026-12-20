@@ -1,0 +1,65 @@
+---
+import type { SteerValues } from "../auth/tasks.ts";
+import { newKey } from "../auth/writes.ts";
+import type { WriteRefused } from "../auth/writes.ts";
+import Choice from "./Choice.astro";
+import Refusal from "./Refusal.astro";
+import { Button } from "@/components/ui/button";
+import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
+import { card } from "@/lib/styles";
+
+// The form an Owner reviews the result of a Task with. No verdict is chosen for them. It posts to
+// the page that shows it, at its own anchor, so that a refusal shows where the Owner was.
+interface Props {
+  values: SteerValues;
+  refused?: WriteRefused | undefined;
+  /** Whether an approved Task returns to its holder, who lands the work, rather than being done. */
+  returned: boolean;
+  /** Whether the Author corrected the result in a Message this page does not show. */
+  correctedLater: boolean;
+}
+const { values, refused, returned, correctedLater } = Astro.props;
+---
+
+<form id="review" method="post" action="#review" class={`${card} grid scroll-mt-20 gap-4`}>
+  <h3 class="font-medium">Review its result</h3>
+  {refused !== undefined && <Refusal refused={refused} />}
+  {
+    correctedLater && (
+      <p class="text-sm text-muted-foreground">
+        Its Author corrected this result since, in a Message on another page of this Thread.
+      </p>
+    )
+  }
+  <input type="hidden" name="intent" value="review" />
+  <input type="hidden" name="idempotency_key" value={newKey()} />
+  <FieldSet className="gap-2.5">
+    <FieldLegend variant="label">Your verdict</FieldLegend>
+    <Choice
+      type="radio"
+      name="verdict"
+      value="approve"
+      required
+      checked={values.verdict === "approve"}
+    >
+      {returned ? "Approve it: the Task goes back to its holder, to land the work" : "Approve it: the Task is done"}
+    </Choice>
+    <Choice
+      type="radio"
+      name="verdict"
+      value="request_changes"
+      required
+      checked={values.verdict === "request_changes"}
+    >
+      Ask for changes: the Task goes back to work
+    </Choice>
+  </FieldSet>
+  <Field>
+    <FieldLabel htmlFor="steer-review">What you checked, or what to change</FieldLabel>
+    <Textarea id="steer-review" name="review" required rows={4} defaultValue={values.review} />
+  </Field>
+  <div>
+    <Button type="submit">Send the review</Button>
+  </div>
+</form>

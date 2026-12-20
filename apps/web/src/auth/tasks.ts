@@ -1,5 +1,6 @@
 import { isIdentifier } from "./projects.ts";
 import type { Project, Task } from "./projects.ts";
+import type { WriteRefused } from "./writes.ts";
 
 /**
  * What the signed-in Owner does to Tasks from the website's forms, through the same `/v1`
@@ -23,7 +24,8 @@ export const emptyTask: TaskValues = { title: "", description: "", dependsOn: []
 export interface SteerValues {
   readonly reason: string;
   readonly replacedBy: string;
-  readonly verdict: "approve" | "request_changes";
+  /** Undefined until the Owner chooses one: no form chooses it for them. */
+  readonly verdict: "approve" | "request_changes" | undefined;
   readonly review: string;
   /** A date and time in UTC, as an `<input type="datetime-local">` gives it, or empty. */
   readonly notBefore: string;
@@ -34,7 +36,7 @@ export interface SteerValues {
 export const emptySteer: SteerValues = {
   reason: "",
   replacedBy: "",
-  verdict: "approve",
+  verdict: undefined,
   review: "",
   notBefore: "",
   question: "",
@@ -61,12 +63,18 @@ export function newTask(values: TaskValues) {
   return { title: values.title, description: values.description, depends_on: values.dependsOn };
 }
 
+/** The verdict the Owner chose, if any: never one in place of another or of none. */
+function verdictOf(form: FormData): SteerValues["verdict"] {
+  const verdict = form.get("verdict");
+  return verdict === "approve" || verdict === "request_changes" ? verdict : undefined;
+}
+
 /** The values of the forms of a Task's page. */
 export function steerValuesOf(form: FormData): SteerValues {
   return {
     reason: text(form, "reason"),
     replacedBy: text(form, "replaced_by"),
-    verdict: text(form, "verdict") === "request_changes" ? "request_changes" : "approve",
+    verdict: verdictOf(form),
     review: text(form, "review"),
     notBefore: text(form, "not_before"),
     question: text(form, "question"),
@@ -88,6 +96,27 @@ const steerIntents = [
 /** Whether a form of a Task's page changes the Task, rather than writing a Message. */
 export function steers(form: FormData): boolean {
   return (steerIntents as ReadonlyArray<unknown>).includes(form.get("intent"));
+}
+
+/** Why a form of a Task's page is not sent to the API, if it is not: a review without a verdict. */
+export function steerRefusal(form: FormData, values: SteerValues): WriteRefused | undefined {
+  if (form.get("intent") !== "review" || values.verdict !== undefined) {
+    return undefined;
+  }
+  return {
+    code: "invalid_request",
+    message: "A verdict is required: the review was not sent.",
+    hint: "Under “Your verdict”, approve the result or ask for changes, then send the review again.",
+    status: 400,
+  };
+}
+
+/**
+ * What the forms of a Task's page show again after `refused`: what the Owner typed, unless the API
+ * found a secret in it, which the page must not repeat. The verdict they chose holds none.
+ */
+export function steerValuesAfter(refused: WriteRefused, values: SteerValues): SteerValues {
+  return refused.code === "secret_detected" ? { ...emptySteer, verdict: values.verdict } : values;
 }
 
 /** A write of the API that changes a Task, as `writeAsOwner` sends it with its key. */

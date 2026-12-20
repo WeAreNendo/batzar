@@ -486,6 +486,27 @@ const reviewedTask = {
   waiting_on: [],
   call_for_help: undefined,
 };
+// Tasks in review whose result is not simply the last one of the page: on another page than the
+// first; sent back, done again, then corrected by a note; and sent back, done again, then the first
+// result deleted, which moves it to the end of the Thread.
+const longReviewedTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR" };
+const correctedTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMC" };
+const redoneTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMD" };
+const resultOf = (task: { id: string }, id: string, minute: string, body?: string) => ({
+  id,
+  thread_id: task.id,
+  type: "result",
+  ...author,
+  created_at: `2026-12-07T08:${minute}:00.000Z`,
+  ...(body === undefined ? { deleted_at: "2026-12-07T09:00:00.000Z" } : { body }),
+});
+/** The results of a Thread that are on another page than the one the stand-in answers. */
+const resultsElsewhere = new Map([
+  [
+    `/v1/projects/${projectId}/threads/${longReviewedTask.id}`,
+    [resultOf(longReviewedTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VMT", "30", "All of it.")],
+  ],
+]);
 // A Task an Agent of another Owner wrote, ready to be taken: its result passed review, and its
 // holder released it, so the next holder lands it (ADR-0019).
 const readyTask = {
@@ -1005,6 +1026,38 @@ const projectPages = new Map<string, object>(
         verified: "They build.",
       },
     ]),
+    [`/v1/projects/${projectId}/tasks/${longReviewedTask.id}`]: longReviewedTask,
+    [`/v1/projects/${projectId}/tasks/${correctedTask.id}`]: correctedTask,
+    [`/v1/projects/${projectId}/threads/${correctedTask.id}`]: taskThread(correctedTask, [
+      resultOf(correctedTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VC1", "10", "First try."),
+      {
+        ...resultOf(correctedTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VC2", "20", "Second try."),
+        superseded_by: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VC3",
+      },
+      {
+        ...resultOf(correctedTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VC3", "21", "Second try, reworded."),
+        type: "note",
+        supersedes: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VC2",
+      },
+    ]),
+    [`/v1/projects/${projectId}/tasks/${redoneTask.id}`]: redoneTask,
+    [`/v1/projects/${projectId}/threads/${redoneTask.id}`]: taskThread(redoneTask, [
+      resultOf(redoneTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD2", "20", "Second try."),
+      resultOf(redoneTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD1", "10"),
+    ]),
+    [`/v1/projects/${projectId}/threads/${longReviewedTask.id}`]: {
+      ...taskThread(longReviewedTask, [
+        {
+          id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VMN",
+          thread_id: longReviewedTask.id,
+          type: "note",
+          ...author,
+          created_at: "2026-12-07T08:01:00.000Z",
+          body: "Half way.",
+        },
+      ]),
+      more: true,
+    },
     [`/v1/projects/${projectId}/sessions`]: {
       items: [
         {
@@ -1458,6 +1511,19 @@ export default {
       }
       if (/^\/v1\/projects\/[^/]+\/sessions$/.test(url.pathname)) {
         sessionReads += 1;
+      }
+      if (url.searchParams.get("type") === "result") {
+        // The results of a Thread, the last position first.
+        const thread = z
+          .object({ items: z.array(z.looseObject({ type: z.string() })) })
+          .loose()
+          .parse(projectPages.get(url.pathname));
+        const items = [...thread.items, ...(resultsElsewhere.get(url.pathname) ?? [])];
+        return Response.json({
+          ...thread,
+          items: items.filter((message) => message.type === "result").reverse(),
+          more: false,
+        });
       }
       const page = projectPages.get(url.pathname);
       return page === undefined
