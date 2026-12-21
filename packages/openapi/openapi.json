@@ -2546,6 +2546,7 @@
         "properties": {
           "id": {
             "type": "string",
+            "description": "The item, to mark it handled. An item for the holder of a Task takes a new identifier each time the Lease moves it to another Session, or to every Session of the Agent: its `message_id` tells that you read its Message already.",
             "example": "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
           },
           "kind": {

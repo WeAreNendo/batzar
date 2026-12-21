@@ -233,6 +233,33 @@ describe("A decisive verdict", () => {
     expect(await settled(holder, task)).toEqual(["task_reviewed"]);
   });
 
+  test("comes with the reviewer's note, which the result that lands the Task settles too: neither comes back", async () => {
+    const { holder, reviewer, project } = await setUp();
+    const other = await execution(holder.agent);
+    const task = await inReview(holder, project);
+    const note = await send(reviewer, `/v1/projects/${project}/threads/${task}/messages`, {
+      type: "note",
+      body: "Read: nothing stands.",
+      to: [`holder:${task}`],
+    });
+    expect(note.status).toBe(201);
+    expect((await review(reviewer, project, task, "approve")).status).toBe(200);
+    // The holder reads both, and handles neither.
+    expect((await awaiting(holder, task)).map((item) => item.kind)).toEqual([
+      "addressed",
+      "task_reviewed",
+    ]);
+
+    expect((await json(await close(holder, project, task), Written)).state).toBe("done");
+
+    expect(await awaiting(holder, task)).toEqual([]);
+    expect(await awaiting(other, task)).toEqual([]);
+    expect((await settled(holder, task)).toSorted((a, b) => a.localeCompare(b))).toEqual([
+      "addressed",
+      "task_reviewed",
+    ]);
+  });
+
   test("is settled by a release", async () => {
     const { holder, reviewer, project } = await setUp();
     const task = await inReview(holder, project);
