@@ -274,3 +274,44 @@ export function awaitsAcknowledgement(message: Message, ownerId: string): boolea
     !(message.acknowledged_by ?? []).some((mark) => mark.id === ownerId)
   );
 }
+
+/** The items about one Thread or Task, which the Inbox shows as one row. */
+export interface InboxRow {
+  /** The first of its items, which the row shows until it expands. */
+  readonly first: ShownItem;
+  readonly items: ReadonlyArray<ShownItem>;
+  /** The Messages its items are about, each once, where the page could read them. */
+  readonly messages: ReadonlyArray<ShownItem & { readonly message: Message }>;
+}
+
+/** `shown` as one row for each Thread, in the order of their first items. */
+export function rowsOf(shown: ReadonlyArray<ShownItem>): Array<InboxRow> {
+  const byThread = Map.groupBy(shown, ({ item }) => `${item.project_id}/${item.thread_id}`);
+  return [...byThread.values()].flatMap((items) => {
+    const [first] = items;
+    if (first === undefined) {
+      return [];
+    }
+    const messages = new Map<string, ShownItem & { readonly message: Message }>();
+    for (const each of items) {
+      if (each.message !== undefined && !messages.has(each.message.id)) {
+        messages.set(each.message.id, { ...each, message: each.message });
+      }
+    }
+    return [{ first, items, messages: [...messages.values()] }];
+  });
+}
+
+/**
+ * Whether the Inbox offers the Owner `ownerId` a reply: to a Message addressed to them, which it
+ * settles. A Maintainer also gets items meant for someone who lost access; a reply of theirs would
+ * settle nothing, so they mark those handled.
+ */
+export function mayReply({ item, message }: ShownItem, ownerId: string): boolean {
+  return (
+    (item.kind === "addressed" || item.kind === "ack_required") &&
+    message?.body !== undefined &&
+    (message.to ?? []).includes(ownerId) &&
+    message.superseded_by === undefined
+  );
+}

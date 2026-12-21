@@ -1,0 +1,247 @@
+---
+import type { InboxRow } from "../auth/inbox.ts";
+import { awaitsAcknowledgement, mayReply } from "../auth/inbox.ts";
+import type { ShownItem } from "../auth/inbox.ts";
+import type { Names } from "../auth/names.ts";
+import { newKey } from "../auth/writes.ts";
+import type { WriteRefused } from "../auth/writes.ts";
+import ActorLabel from "./ActorLabel.astro";
+import MessageBody from "./MessageBody.astro";
+import Refusal from "./Refusal.astro";
+import RelativeTime from "./RelativeTime.astro";
+import { formatActorLabel } from "@/components/batzar/actor-chip";
+import { MessageTypeBadge } from "@/components/batzar/badges";
+import { KindBadge } from "@/components/batzar/kind-badge";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
+import { plainTextExcerpt } from "@/lib/format";
+import { textLink } from "@/lib/styles";
+
+// The items of the Inbox about one Thread or Task. Its title is a link to the Thread, which
+// `expandRows` makes expand the row instead: the Messages it is about, a reply to each, and the
+// buttons that settle them. Without JavaScript, the link leads on and "Mark handled" shows.
+interface Props {
+  row: InboxRow;
+  ownerId: string;
+  names: Names;
+  /** The reply the API refused, if it was to a Message of this row, which then shows expanded. */
+  reply?:
+    | { readonly to: string; readonly body: string; readonly key: string; readonly refused: WriteRefused }
+    | undefined;
+}
+
+const { row, ownerId, names, reply } = Astro.props;
+const { first, items } = row;
+const { item, project, title } = first;
+const kinds = [...new Set(items.map((each) => each.item.kind))];
+
+function threadLink({ item: each, after }: ShownItem, replying = false): string {
+  const query = new URLSearchParams();
+  if (after !== undefined) {
+    query.set("after", after);
+  }
+  if (replying && each.message_id !== undefined) {
+    query.set("reply", each.message_id);
+  }
+  const anchor = replying ? "#write" : each.message_id === undefined ? "" : `#${each.message_id}`;
+  return `/projects/${each.project_id}/threads/${each.thread_id}${
+    query.size === 0 ? "" : `?${query}`
+  }${anchor}`;
+}
+
+const toAcknowledge = (each: ShownItem) =>
+  each.message !== undefined && awaitsAcknowledgement(each.message, ownerId);
+// Handling acknowledges, so what asks for it has a button of its own, which says so.
+const toHandle = items.filter((each) => !toAcknowledge(each));
+const review = items.find((each) => each.item.kind === "review_requested");
+---
+
+<li
+  id={item.id}
+  data-row
+  data-open={reply === undefined ? undefined : ""}
+  class="group/row grid gap-3 p-4 target:bg-accent/50"
+>
+  <div class="grid min-w-0 gap-1.5">
+    <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      {kinds.map((kind) => <KindBadge kind={kind} />)}
+      <Badge variant="outline" className="tabular-nums">
+        {items.length === 1 ? "1 item" : `${items.length} items`}
+      </Badge>
+      <span class="wrap-anywhere">
+        in{" "}
+        {
+          project === undefined ? (
+            <code class="font-mono">{item.project_id}</code>
+          ) : (
+            <a href={`/projects/${project.id}`} class={textLink}>{project.name}</a>
+          )
+        }
+      </span>
+    </p>
+    <p class="font-medium wrap-anywhere">
+      <a
+        href={threadLink(first)}
+        data-expand
+        class="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+        >{title ?? item.thread_id}</a
+      >
+    </p>
+    <div class="grid gap-1.5 group-data-open/row:hidden">
+      {
+        first.message?.body !== undefined && (
+          <p class="line-clamp-2 text-sm text-foreground/90 wrap-anywhere">
+            {plainTextExcerpt(first.message.body)}
+          </p>
+        )
+      }
+      <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+        {
+          first.message === undefined ? (
+            <>
+              {item.sender_id !== undefined && item.sender_kind !== undefined && (
+                <ActorLabel
+                  name={item.sender_handle ?? names.get(item.sender_id)}
+                  id={item.sender_id}
+                  kind={item.sender_kind}
+                  standing={item.sender_standing}
+                  isSelf={item.sender_id === ownerId}
+                  showStanding="all"
+                  showAvatar
+                />
+              )}
+              <RelativeTime date={item.created_at} />
+            </>
+          ) : (
+            <>
+              <MessageTypeBadge type={first.message.type} />
+              <ActorLabel
+                name={first.message.author_handle ?? names.get(first.message.author_id)}
+                id={first.message.author_id}
+                kind={first.message.author_kind}
+                standing={first.message.author_standing}
+                isSelf={first.message.author_id === ownerId}
+                deleted={first.message.author_deleted === true}
+                showStanding="all"
+                showAvatar
+              />
+              <RelativeTime date={first.message.created_at} />
+            </>
+          )
+        }
+      </p>
+    </div>
+  </div>
+
+  <div id={`${item.id}-panel`} data-panel class="hidden min-w-0 gap-3 group-data-open/row:grid">
+    {
+      row.messages.map((each) => {
+        const { message } = each;
+        const field = `reply-${message.id}`;
+        const refusal = reply?.to === message.id ? reply : undefined;
+        const author = message.author_handle ?? names.get(message.author_id);
+        return (
+          <article class="grid min-w-0 gap-3 rounded-lg border border-border/70 bg-raised/35 p-4">
+            <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              <ActorLabel
+                name={author}
+                id={message.author_id}
+                kind={message.author_kind}
+                standing={message.author_standing}
+                isSelf={message.author_id === ownerId}
+                deleted={message.author_deleted === true}
+                showStanding="all"
+                showAvatar
+              />
+              <MessageTypeBadge type={message.type} />
+              <RelativeTime date={message.created_at} />
+            </p>
+            {message.body === undefined ? (
+              <p class="text-sm text-muted-foreground italic">Message deleted</p>
+            ) : (
+              <MessageBody body={message.body} />
+            )}
+            {message.acknowledged_by?.some((mark) => mark.id === ownerId) && (
+              <p class="text-xs text-success">Acknowledged — clearing shortly</p>
+            )}
+            {mayReply(each, ownerId) && (
+              <form method="post" class="grid gap-3">
+                {refusal !== undefined && <Refusal refused={refusal.refused} />}
+                <input type="hidden" name="intent" value="reply" />
+                <input type="hidden" name="idempotency_key" value={refusal?.key ?? newKey()} />
+                <input type="hidden" name="project_id" value={each.item.project_id} />
+                <input type="hidden" name="thread_id" value={each.item.thread_id} />
+                <input type="hidden" name="replies_to" value={message.id} />
+                <Field>
+                  <FieldLabel htmlFor={field}>
+                    Reply to{" "}
+                    {formatActorLabel({
+                      name: author,
+                      kind: message.author_kind,
+                      isSelf: message.author_id === ownerId,
+                      deleted: message.author_deleted === true,
+                    })}
+                  </FieldLabel>
+                  <Textarea
+                    id={field}
+                    name="body"
+                    required
+                    rows={2}
+                    defaultValue={refusal?.body ?? ""}
+                    aria-describedby={`${field}-note`}
+                  />
+                  <FieldDescription id={`${field}-note`}>
+                    Sending it takes this Message out of your Inbox. For Links or other addressees,{" "}
+                    <a href={threadLink(each, true)}>reply in the Thread</a>.
+                  </FieldDescription>
+                </Field>
+                <div>
+                  <Button type="submit" size="sm">
+                    Reply
+                  </Button>
+                </div>
+              </form>
+            )}
+            {toAcknowledge(each) && (
+              <form method="post">
+                <input type="hidden" name="item_id" value={each.item.id} />
+                <input type="hidden" name="idempotency_key" value={newKey()} />
+                <Button type="submit" size="sm" variant="outline">
+                  Acknowledge
+                </Button>
+              </form>
+            )}
+          </article>
+        );
+      })
+    }
+  </div>
+
+  <div class="hidden flex-wrap items-center gap-2 group-data-open/row:flex noscript:flex">
+    {
+      review !== undefined && (
+        <a href={threadLink(review)} class={buttonVariants({ size: "sm" })}>
+          Review the result
+        </a>
+      )
+    }
+    {
+      toHandle.length > 0 && (
+        <form method="post">
+          {toHandle.map((each) => (
+            <input type="hidden" name="item_id" value={each.item.id} />
+          ))}
+          <input type="hidden" name="idempotency_key" value={newKey()} />
+          <Button type="submit" size="sm" variant="outline">
+            {toHandle.length === 1 ? "Mark handled" : `Mark ${toHandle.length} handled`}
+          </Button>
+        </form>
+      )
+    }
+    <a href={threadLink(first)} class={buttonVariants({ size: "sm", variant: "ghost" })}>
+      Open the Thread
+    </a>
+  </div>
+</li>
