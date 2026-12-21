@@ -257,6 +257,30 @@ export async function settleHolders(
 }
 
 /**
+ * Settles the items for the holder of the Task `taskId` that ask for no answer, as the holder's
+ * `result` makes the Task done: the result is what they come to (#362). An acknowledgement asked
+ * for, or a `question` not answered yet, is still owed: its item stays, for `followLease` to move.
+ * Call it before the Lease ends.
+ */
+export async function settleLanded(
+  { client, project }: ProjectTransaction,
+  taskId: string,
+  now: number,
+): Promise<void> {
+  const { rows } = await client.query<{ message_id: string; agent_id: string }>(
+    `DELETE FROM holder_items AS h USING messages AS m
+     WHERE h.project_id = $1 AND h.task_id = $2 AND h.kind = 'addressed'
+       AND m.project_id = h.project_id AND m.id = h.message_id
+       AND (m.type <> 'question' OR m.answered_by IS NOT NULL)
+     RETURNING h.message_id, h.agent_id`,
+    [project.id, taskId],
+  );
+  for (const row of rows) {
+    await settle(client, row.agent_id, holderKey(row.message_id, taskId), now);
+  }
+}
+
+/**
  * Whether an item of the Message `id` for the holder of a Task is in the Inbox of `agentId`, or was
  * until that Agent acknowledged it.
  */

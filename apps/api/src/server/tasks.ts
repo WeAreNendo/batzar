@@ -44,7 +44,7 @@ import {
   setGates,
   unblocked,
 } from "./gates.ts";
-import { followLease } from "./holders.ts";
+import { followLease, settleLanded } from "./holders.ts";
 import { awaited, deliver, meantForKey, settle } from "./inbox-items.ts";
 import { schedule } from "./jobs.ts";
 import { check, insertMessage, keyed, mustMessage, nextPosition, openThread } from "./threads.ts";
@@ -1737,6 +1737,9 @@ async function end(
       await settleVerdicts(transaction, id, actor.id, now);
       await inReview();
     } else {
+      if (state === "done") {
+        await settleLanded(transaction, id, now);
+      }
       await drop(transaction, id, now);
     }
     await change(transaction, id, state, now);
