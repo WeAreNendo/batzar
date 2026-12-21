@@ -226,69 +226,68 @@ export function MessageComposer({
 }
 
 /**
- * Opens a Discussion: what the Owner wants to do first, which is the type of its first Message, then
- * its title and body.
+ * What a Discussion opens with: what the Owner wants to do first, which is the type of its first
+ * Message, then its title and body.
  */
-export function DiscussionForm({
+export function DiscussionFields({
   values,
   actors,
-  idempotencyKey,
   types,
-  submit,
-}: DiscussionFormProps) {
+}: Omit<MessageFormProps, "idempotencyKey">) {
+  return (
+    <FieldGroup>
+      <fieldset className="@container min-w-0">
+        <legend className="mb-2 text-sm font-medium">What do you want to do?</legend>
+        <div className="grid gap-2 @lg:grid-cols-2">
+          {types.map((each) => (
+            <label
+              key={each}
+              className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm/5 transition-colors hover:bg-muted/40 has-checked:border-primary has-checked:bg-primary/5"
+            >
+              <input
+                type="radio"
+                name="type"
+                value={each}
+                required
+                defaultChecked={values.type === each}
+                className="mt-0.5 size-4 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              />
+              <span className="grid min-w-0 gap-0.5">
+                <span className="font-medium">{shownAs(each).intent}</span>
+                <span className="text-muted-foreground">{shownAs(each).explained}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <Field>
+        <FieldLabel htmlFor="write-title">Title</FieldLabel>
+        <Input id="write-title" name="title" required maxLength={200} defaultValue={values.title} />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="write-body">Message</FieldLabel>
+        <Textarea
+          id="write-body"
+          name="body"
+          required
+          rows={4}
+          className="min-h-24"
+          defaultValue={values.body}
+        />
+      </Field>
+      <Optional values={values} actors={actors} />
+    </FieldGroup>
+  );
+}
+
+/** Opens a Discussion, from the page that shows it. */
+export function DiscussionForm({ idempotencyKey, submit, ...fields }: DiscussionFormProps) {
   return (
     <PostedForm idempotencyKey={idempotencyKey}>
-      <FieldGroup>
-        <fieldset className="@container min-w-0">
-          <legend className="mb-2 text-sm font-medium">What do you want to do?</legend>
-          <div className="grid gap-2 @lg:grid-cols-2">
-            {types.map((each) => (
-              <label
-                key={each}
-                className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm/5 transition-colors hover:bg-muted/40 has-checked:border-primary has-checked:bg-primary/5"
-              >
-                <input
-                  type="radio"
-                  name="type"
-                  value={each}
-                  required
-                  defaultChecked={values.type === each}
-                  className="mt-0.5 size-4 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                />
-                <span className="grid min-w-0 gap-0.5">
-                  <span className="font-medium">{shownAs(each).intent}</span>
-                  <span className="text-muted-foreground">{shownAs(each).explained}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <Field>
-          <FieldLabel htmlFor="write-title">Title</FieldLabel>
-          <Input
-            id="write-title"
-            name="title"
-            required
-            maxLength={200}
-            defaultValue={values.title}
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="write-body">Message</FieldLabel>
-          <Textarea
-            id="write-body"
-            name="body"
-            required
-            rows={4}
-            className="min-h-24"
-            defaultValue={values.body}
-          />
-        </Field>
-        <Optional values={values} actors={actors} />
-        <div>
-          <Button type="submit">{submit}</Button>
-        </div>
-      </FieldGroup>
+      <DiscussionFields {...fields} />
+      <Button type="submit" className="mt-5">
+        {submit}
+      </Button>
     </PostedForm>
   );
 }

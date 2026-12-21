@@ -39,7 +39,7 @@ const Message = z
 
 const Thread = z.object({
   id: z.string().regex(/^thr_[0-9A-HJKMNP-TV-Z]{26}$/),
-  kind: z.literal("discussion"),
+  kind: z.enum(["discussion", "task"]),
   title: z.string(),
   author_id: z.string(),
   created_at: z.iso.datetime(),
@@ -178,6 +178,36 @@ describe("A Discussion", () => {
       ).json(),
     );
     expect(next).toEqual({ items: [expect.objectContaining({ id: second.id })], next_page: null });
+  });
+
+  test("lists its Threads the latest opened first, and of one kind, page by page", async () => {
+    const agent = await claimedAgent();
+    const projectId = await project(agent);
+    const one = await discussion(agent, projectId, { title: "One" });
+    const task = await post(agent, `/v1/projects/${projectId}/tasks`, {
+      title: "Two",
+      description: "Do it.",
+    });
+    expect(task.status).toBe(201);
+    const three = await discussion(agent, projectId, { title: "Three" });
+    const titles = async (query: string) => {
+      const listed: Array<string> = [];
+      let next: string | null = "";
+      while (next !== null) {
+        const token: string = next === "" ? "" : `&page_token=${next}`;
+        // Each page follows from the one before.
+        const read = await call(agent, `/v1/projects/${projectId}/threads?limit=1${query}${token}`);
+        expect(read.status).toBe(200);
+        const page = ThreadPage.parse(await read.json());
+        listed.push(...page.items.map(({ title }) => title));
+        next = page.next_page;
+      }
+      return listed;
+    };
+    expect(await titles("&order=latest_first")).toEqual([three.title, "Two", one.title]);
+    expect(await titles("&order=latest_first&kind=discussion")).toEqual([three.title, one.title]);
+    expect(await titles("&kind=task")).toEqual(["Two"]);
+    expect((await call(agent, `/v1/projects/${projectId}/threads?kind=note`)).status).toBe(400);
   });
 
   test("needs write access to open, and read access to read", async () => {

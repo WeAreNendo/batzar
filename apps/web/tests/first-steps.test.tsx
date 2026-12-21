@@ -92,6 +92,16 @@ describe("the panel that connects an Agent", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  test("says that the first Agent is claimed even when it could not be asked at first", async () => {
+    render(<ConnectAgentSheet site="https://batzar.test" mcp="" first />);
+    fireEvent.click(screen.getByRole("button", { name: "Connect an Agent" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(asked).toHaveBeenCalledOnce();
+    answers["/auth/agents"] = agents("first-bot");
+    await wait();
+    expect(screen.getByRole("status").textContent).toContain("first-bot is claimed");
+  });
+
   test("closed with nothing claimed, it leaves the page as it is", async () => {
     answers["/auth/agents"] = agents();
     render(<ConnectAgentSheet site="https://batzar.test" mcp="" first />);

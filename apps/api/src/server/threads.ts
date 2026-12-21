@@ -196,18 +196,31 @@ export async function readMessages(
   });
 }
 
-/** The Threads opened after the Thread `after`, oldest first. */
+/**
+ * One page of the Threads that follow the Thread `after`, by when they were opened: the oldest
+ * first, or the latest first; of one kind if `kind` says so.
+ */
 export async function readThreads(
   client: PoolClient,
   projectId: string,
-  page: { after: string | undefined; limit: number },
+  page: {
+    after: string | undefined;
+    limit: number;
+    kind?: ThreadRecord["kind"] | undefined;
+    latestFirst?: boolean | undefined;
+  },
 ): Promise<ThreadPage> {
+  // Without a Thread to follow, a page starts at the end its order starts from.
+  const [follows, start, order] =
+    page.latestFirst === true ? ["<", "2147483647", "DESC"] : [">", "0", "ASC"];
   const { rows } = await client.query<ThreadRow>(
     `SELECT ${threadColumns} FROM threads AS t
      WHERE t.project_id = $1
-       AND t.rank > coalesce((SELECT rank FROM threads WHERE project_id = $1 AND id = $2), 0)
-     ORDER BY t.rank LIMIT $3`,
-    [projectId, page.after ?? null, page.limit + 1],
+       AND t.rank ${follows}
+         coalesce((SELECT rank FROM threads WHERE project_id = $1 AND id = $2), ${start})
+       AND ($4::text IS NULL OR t.kind = $4)
+     ORDER BY t.rank ${order} LIMIT $3`,
+    [projectId, page.after ?? null, page.limit + 1, page.kind ?? null],
   );
   return { items: rows.slice(0, page.limit).map(thread), more: rows.length > page.limit };
 }

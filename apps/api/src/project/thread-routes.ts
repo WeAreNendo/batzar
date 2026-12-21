@@ -461,7 +461,8 @@ export const threadList = createRoute({
   path: "/v1/projects/{project_id}/threads",
   operationId: "thread_list",
   summary: "List the Threads of a Project",
-  description: "Lists the Threads of a Project you may reach, oldest first.",
+  description:
+    "Lists the Threads of a Project you may reach, oldest first unless `order` says otherwise.",
   tags: ["thread"],
   security,
   middleware: [asReader] as const,
@@ -473,6 +474,13 @@ export const threadList = createRoute({
       }),
       limit: z.coerce.number().int().min(1).max(100).default(20).openapi({
         description: "How many Threads a page holds, 20 if left out, 100 at most.",
+      }),
+      kind: z.enum(["discussion", "task"]).optional().openapi({
+        description: "Only the Threads of this kind.",
+      }),
+      order: z.enum(["oldest_first", "latest_first"]).default("oldest_first").openapi({
+        description:
+          "`oldest_first`, the default, or `latest_first`, by when each Thread was opened. Keep the same `order` and `kind` from one page to the next.",
       }),
     }),
   },
@@ -1147,7 +1155,7 @@ export function registerThreads(api: Api): void {
 
   api.openapi(threadList, async (c) => {
     const { project_id: id } = c.req.valid("param");
-    const { page_token: token, limit } = c.req.valid("query");
+    const { page_token: token, limit, kind, order } = c.req.valid("query");
     const after = token === undefined ? undefined : afterOf(token, threadId);
     if (token !== undefined && after === undefined) {
       return c.json(invalidPageToken(), 400);
@@ -1156,7 +1164,12 @@ export function registerThreads(api: Api): void {
     if ("error" in found) {
       return c.json(found.error, found.status);
     }
-    const page = await found.object.threads({ after, limit });
+    const page = await found.object.threads({
+      after,
+      limit,
+      kind,
+      latestFirst: order === "latest_first",
+    });
     const last = page.items.at(-1)?.id;
     const standings = await standingsIn(found, page.items);
     return c.json(

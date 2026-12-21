@@ -13,6 +13,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { FieldError } from "@/components/ui/field";
+import { cn } from "@/lib/utils";
 
 /**
  * What an action came to: nothing once it is done and the page is on its way to show it, the error
@@ -35,6 +36,8 @@ export interface ActionDialogProps {
   submit: string;
   cancel?: string;
   destructive?: boolean;
+  /** Gives a longer form more room. */
+  wide?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onDone?: () => void;
@@ -55,6 +58,7 @@ export function ActionDialog({
   submit,
   cancel = "Cancel",
   destructive = false,
+  wide = false,
   open: controlledOpen,
   onOpenChange,
   onDone,
@@ -136,7 +140,10 @@ export function ActionDialog({
       )}
       <DialogContent
         showCloseButton={false}
-        className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-md"
+        className={cn(
+          "max-h-[calc(100svh-2rem)] overflow-y-auto",
+          wide ? "sm:max-w-xl" : "sm:max-w-md",
+        )}
       >
         <form
           aria-busy={busy || undefined}

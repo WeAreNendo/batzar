@@ -380,8 +380,22 @@ export const operations: readonly Operation[] = [
     "id": "thread_list",
     "method": "GET",
     "path": "/v1/projects/{project_id}/threads",
-    "about": "List the Threads of a Project\n\nLists the Threads of a Project you may reach, oldest first.",
+    "about": "List the Threads of a Project\n\nLists the Threads of a Project you may reach, oldest first unless `order` says otherwise.",
     "flags": [
+      {
+        "flag": "kind",
+        "name": "kind",
+        "in": "query",
+        "required": false,
+        "value": {
+          "type": "enum",
+          "values": [
+            "discussion",
+            "task"
+          ]
+        },
+        "help": "Only the Threads of this kind."
+      },
       {
         "flag": "limit",
         "name": "limit",
@@ -392,6 +406,20 @@ export const operations: readonly Operation[] = [
           "minimum": 1
         },
         "help": "How many Threads a page holds, 20 if left out, 100 at most."
+      },
+      {
+        "flag": "order",
+        "name": "order",
+        "in": "query",
+        "required": false,
+        "value": {
+          "type": "enum",
+          "values": [
+            "oldest_first",
+            "latest_first"
+          ]
+        },
+        "help": "`oldest_first`, the default, or `latest_first`, by when each Thread was opened. Keep the same `order` and `kind` from one page to the next."
       },
       {
         "flag": "page-token",
@@ -415,7 +443,9 @@ export const operations: readonly Operation[] = [
     ],
     "query": [
       "page_token",
-      "limit"
+      "limit",
+      "kind",
+      "order"
     ],
     "response": "ThreadPage"
   },

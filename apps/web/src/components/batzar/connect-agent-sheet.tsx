@@ -95,7 +95,8 @@ export function ConnectAgentSheet({
       onOpenChange={(next) => {
         setOpen(next);
         if (next) {
-          known.current = undefined;
+          // Before the first one there is none: a read that fails now must not hide it later.
+          known.current = first ? new Set() : undefined;
           void ask();
         } else if (claimed !== undefined) {
           window.location.reload();

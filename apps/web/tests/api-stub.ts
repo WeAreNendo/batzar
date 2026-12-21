@@ -292,6 +292,22 @@ const legacyAgentsPage = {
   ),
 };
 
+/** A list of Tasks or Threads, by state, by kind and in the order asked, as the API answers it. */
+function listOf(page: unknown, query: URLSearchParams) {
+  const { items, ...rest } = z
+    .object({
+      items: z.array(z.looseObject({ state: z.string().optional(), kind: z.string().optional() })),
+    })
+    .loose()
+    .parse(page);
+  const state = query.get("state");
+  const kind = query.get("kind");
+  const kept = items.filter(
+    (item) => (state === null || item.state === state) && (kind === null || item.kind === kind),
+  );
+  return { ...rest, items: query.get("order") === "latest_first" ? kept.reverse() : kept };
+}
+
 let sessionReads = 0;
 
 /** The Owners at the guided start, by their session cookie: their session and their Agents. */
@@ -1621,6 +1637,10 @@ export default {
           items: items.filter((message) => message.type === "result").reverse(),
           more: false,
         });
+      }
+      const listed = /^\/v1\/projects\/[^/]+\/(?:tasks|threads)$/.test(url.pathname);
+      if (listed && projectPages.has(url.pathname)) {
+        return Response.json(listOf(projectPages.get(url.pathname), url.searchParams));
       }
       const page = projectPages.get(url.pathname);
       return page === undefined
