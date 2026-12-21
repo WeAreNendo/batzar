@@ -957,7 +957,7 @@ describe("the sign-in area", () => {
     const html = await response.text();
     expect(html).not.toContain("Welcome");
     expect(html).not.toContain("Activity not read");
-    expect(html).toContain("6 items await you across your Projects.");
+    expect(html).toContain("7 items await you across your Projects.");
     expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
     const inbox = html.slice(html.indexOf('<ul class="inbox'), html.indexOf('id="projects-title"'));
     expect(inbox).toContain("To acknowledge");
@@ -1314,7 +1314,11 @@ describe("the sign-in area", () => {
   });
 
   /** Sends a form of a page as the browser does: from the website's origin, with the cookie. */
-  async function send(path: string, fields: Record<string, string>, origin?: string) {
+  async function send(
+    path: string,
+    fields: Record<string, string> | Array<Array<string>>,
+    origin?: string,
+  ) {
     return getUnstyled(site, path, {
       method: "POST",
       headers: {
@@ -2539,7 +2543,7 @@ describe("the sign-in area", () => {
     expect(asking).toMatch(/data-standing="same_owner"[^>]*>same owner</);
     expect(spacedTextOf(unreadable)).toContain("Bob same workspace");
     // Marking it handled acknowledges it, so its button says so.
-    expect(asking).toContain("Acknowledge");
+    expect(asking).toMatch(/>\s*Acknowledge\s*<\/button>/);
     expect(asking).not.toContain("Mark handled");
 
     // A result to review, which asks for no acknowledgement.
@@ -2547,6 +2551,12 @@ describe("the sign-in area", () => {
     expect(review).toContain("Write the &lt;b&gt;docs&lt;/b&gt;");
     expect(spacedTextOf(review)).toContain("result");
     expect(review).not.toContain("Acknowledge");
+    // The verdict is given on its Task: the row leads there, and offers no reply.
+    expect(linksOf(review)).toContainEqual([
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ`,
+      "Review the result",
+    ]);
+    expect(review).not.toContain("<textarea");
 
     // A kind the website does not know yet is named as the API spells it, and leads to its Thread.
     expect(unknown).toMatch(/data-kind="verdict_given"[^>]*>verdict given</);
@@ -2571,8 +2581,71 @@ describe("the sign-in area", () => {
     ]);
     expect(spacedTextOf(late)).toContain("note");
     expect(html).not.toContain("<b>");
-    // The page needs no script of its own: its islands are the app shell's.
+    // A row expands with a script of the page, not an island.
     expect(islandsOf(html)).toEqual(shellIslands);
+  });
+
+  test("shows the Inbox as one row for each Thread, with its count, each Message in full and a reply to it", async () => {
+    const html = await (await getUnstyled(site, "/inbox", { headers: signedIn })).text();
+    const rows = html.split('<li id="itm_').slice(1);
+    const long = rows.filter((row) => row.includes("A long talk"));
+    expect(long).toHaveLength(1);
+    const [row = ""] = long;
+    expect(spacedTextOf(row)).toContain("2 items");
+    expect(spacedTextOf(rows[0] ?? "")).toContain("1 item ");
+
+    // Both Messages, rendered as in their Thread, each with a reply to its Author.
+    expect(row).toContain("Late in the Thread.");
+    expect(row).toContain("Do we <strong>close</strong> it?");
+    expect(spacedTextOf(row).match(/Reply to build-bot/g)).toHaveLength(2);
+    expect(row).toContain(
+      '<input type="hidden" name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9">',
+    );
+    expect(linksOf(row)).toContainEqual([
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI&amp;reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9#write`,
+      "reply in the Thread",
+    ]);
+
+    // One button marks both handled; no row starts expanded.
+    expect(spacedTextOf(row)).toContain("Mark 2 handled");
+    expect(row.match(/name="item_id"/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<li[^>]*\bdata-open/);
+  });
+
+  test("replies to a Message from the Inbox as its Thread does, and shows a refused reply again in its row", async () => {
+    const fields = {
+      intent: "reply",
+      idempotency_key: "inbox-reply-1",
+      project_id: projectId,
+      thread_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6",
+      replies_to: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9",
+    };
+    const sent = await send("/inbox", { ...fields, body: "Yes, close it." });
+    expect(sent.status).toBe(303);
+    expect(sent.headers.get("Location")).toBe("/inbox?replied");
+    const after = await get(site, "/inbox?replied", { headers: signedIn });
+    expect(await after.text()).toContain("Your reply is sent.");
+
+    // It names the Message it answers and nobody else, so it goes to that Message's Author.
+    const echoed = await send("/inbox", { ...fields, body: "Echo." });
+    expect(echoed.status).toBe(422);
+    const shown = await echoed.text();
+    expect(textOf(shown).replaceAll("&quot;", '"')).toContain(
+      `POST /v1/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6/messages {"type":"note","body":"Echo.","links":[],"to":[],"ack_required":false,"replies_to":"msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9"}`,
+    );
+    // Only its row is expanded, with what was typed and the same key, so that it is sent once.
+    const open = shown.split('<li id="itm_').filter((row) => /^[^>]*\bdata-open/.test(row));
+    expect(open).toHaveLength(1);
+    expect(open[0]).toContain("A long talk");
+    expect(open[0]).toMatch(/<textarea[^>]*>Echo\.<\/textarea>/);
+    expect(open[0]).toContain('name="idempotency_key" value="inbox-reply-1"');
+    expect(shown.match(/The hint of invalid_request/g)).toHaveLength(1);
+
+    // A secret is not repeated, and a Message no longer in the Inbox still says why it was refused.
+    const secret = await send("/inbox", { ...fields, body: "ghp_x" });
+    expect(await secret.text()).not.toContain("ghp_x");
+    const gone = await send("/inbox", { ...fields, replies_to: ownMessage, body: "Echo." });
+    expect(await gone.text()).toContain("The hint of invalid_request");
   });
 
   test("puts every signed-in page in the app shell: the sidebar, the Inbox's count, the account and the theme menu", async () => {
@@ -2596,7 +2669,7 @@ describe("the sign-in area", () => {
         expect(html, `${page} ${href}`).toMatch(new RegExp(`<a href="${href}"`));
       }
       expect(html, page).toMatch(
-        /<span[^>]*class="[^"]*\bawaiting\b[^"]*"[^>]*>6<span class="sr-only"> waiting<\/span>/,
+        /<span[^>]*class="[^"]*\bawaiting\b[^"]*"[^>]*>7<span class="sr-only"> waiting<\/span>/,
       );
       expect(html, page).toContain("ada@example.test");
       // The theme menu in the sidebar and in the top bar of a phone, and the phone's menu.
@@ -2728,6 +2801,16 @@ describe("the sign-in area", () => {
     });
     expect(handled.status).toBe(303);
     expect(handled.headers.get("Location")).toBe("/inbox");
+
+    // Several at once, each a write of its own; one refused is said.
+    const several = [
+      ["idempotency_key", "inbox-4"],
+      ["item_id", "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VD5"],
+      ["item_id", "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VDA"],
+    ];
+    expect((await send("/inbox", several)).status).toBe(303);
+    const oneGone = [...several, ["item_id", "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VNO"]];
+    expect((await send("/inbox", oneGone)).status).toBe(404);
 
     // Only an identifier goes into the path: anything else names no item, and the API says so.
     const refused = await send("/inbox", {

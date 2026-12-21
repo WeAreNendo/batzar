@@ -835,6 +835,16 @@ function longThread(after: string | null) {
               to: ["own_stub"],
               ack_required: false,
             },
+            {
+              id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9",
+              thread_id: longId,
+              type: "question",
+              ...author,
+              created_at: "2026-12-07T09:05:00.000Z",
+              body: "Do we **close** it?",
+              to: ["own_stub"],
+              ack_required: false,
+            },
           ]
         : [],
     cursor: after === "cGFnZTI" ? "cGFnZTM" : "cGFnZTI",
@@ -843,8 +853,8 @@ function longThread(after: string | null) {
 }
 
 // The Owner's Inbox: pointers only, to the Message to acknowledge, to the result in review, to a
-// kind the website does not know, to a Project it cannot read, to one whose reads fail, and to a
-// Message past the first page of its Thread.
+// kind the website does not know, to a Project it cannot read, to one whose reads fail, and to two
+// Messages past the first page of their Thread.
 const inboxItems = [
   {
     id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCV",
@@ -900,6 +910,14 @@ const inboxItems = [
     thread_id: longId,
     message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7",
     created_at: "2026-12-07T09:00:00.000Z",
+  },
+  {
+    id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VDA",
+    kind: "addressed",
+    project_id: projectId,
+    thread_id: longId,
+    message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9",
+    created_at: "2026-12-07T09:05:00.000Z",
   },
 ];
 

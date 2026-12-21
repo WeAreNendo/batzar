@@ -5,31 +5,36 @@ import { apiOf } from "../api.ts";
 import { readInboxEmail } from "../auth/account.ts";
 import {
   InboxPage,
-  awaitsAcknowledgement,
+  mayReply,
+  rowsOf,
   showItems,
 } from "../auth/inbox.ts";
 import type { ShownItem } from "../auth/inbox.ts";
 import { isIdentifier, readAsOwner } from "../auth/projects.ts";
 import { ownerNamesOf } from "../auth/names.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
-import { keyOf, newKey, writeAsOwner } from "../auth/writes.ts";
+import {
+  emptyValues,
+  keyOf,
+  valuesAfter,
+  valuesOf,
+  writeAsOwner,
+  writeMessage,
+} from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
-import ActorLabel from "../components/ActorLabel.astro";
+import InboxRow from "../components/InboxRow.astro";
 import Refusal from "../components/Refusal.astro";
-import RelativeTime from "../components/RelativeTime.astro";
-import { plainTextExcerpt } from "@/lib/format";
-import { MessageTypeBadge } from "@/components/batzar/badges";
-import { KindBadge } from "@/components/batzar/kind-badge";
+import Saved from "../components/Saved.astro";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { textLink } from "@/lib/styles";
+import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import AppPage from "../layouts/AppPage.astro";
 
 // Rendered for each request: what awaits the signed-in Owner across their Projects, read with
 // `GET /auth/inbox` and grouped by decision urgency (`03 C Urgency Buckets`). Every known API
-// kind and unknown future kind routes into one of four ordered buckets.
+// kind and unknown future kind routes into one of four ordered buckets, with one row for each Thread
+// or Task, which expands in place to be read and answered.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -39,23 +44,49 @@ if (signedIn === undefined) {
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const ownerId = signedIn.session.owner.id;
 
+/** Only an identifier goes into a path; anything else names nothing, and the API says so. */
+function identifier(value: unknown): string {
+  return typeof value === "string" && isIdentifier(value) ? value : "missing";
+}
+
 let refused: WriteRefused | undefined;
+/** The reply the API refused, which its row shows again. */
+let reply: { to: string; body: string; key: string; refused: WriteRefused } | undefined;
 if (Astro.request.method === "POST") {
   const form = await Astro.request.formData();
-  const field = (name: string) => {
-    const value = form.get(name);
-    return typeof value === "string" && isIdentifier(value) ? value : "missing";
-  };
-  const returnTo = form.get("return_to") === "/home" ? "/home" : "/inbox";
-  const done = await writeAsOwner(apiOf(env, Astro.request), Astro.request, {
-    method: "POST",
-    path: `/auth/inbox/${field("item_id")}/handle`,
-    key: keyOf(form),
-  });
-  if (done.ok) {
-    return Astro.redirect(returnTo, 303);
+  const key = keyOf(form);
+  if (form.get("intent") === "reply") {
+    const values = { ...emptyValues, body: valuesOf(form).body };
+    const to = identifier(form.get("replies_to"));
+    const written = await writeMessage(apiOf(env, Astro.request), Astro.request, {
+      projectId: identifier(form.get("project_id")),
+      threadId: identifier(form.get("thread_id")),
+      key,
+      values,
+      repliesTo: to,
+    });
+    if (written.ok) {
+      return Astro.redirect("/inbox?replied", 303);
+    }
+    refused = written.refused;
+    reply = { to, body: valuesAfter(refused, values).body, key, refused };
+  } else {
+    const ids = form.getAll("item_id").map(identifier);
+    const all = await Promise.all(
+      (ids.length === 0 ? ["missing"] : ids).map((id) =>
+        writeAsOwner(apiOf(env, Astro.request), Astro.request, {
+          method: "POST",
+          path: `/auth/inbox/${id}/handle`,
+          // Each item is a write of its own, with a key of its own.
+          key: ids.length > 1 ? `${key.slice(0, 200)}-${id}` : key,
+        }),
+      ),
+    );
+    refused = all.find((done) => !done.ok)?.refused;
+    if (refused === undefined) {
+      return Astro.redirect(form.get("return_to") === "/home" ? "/home" : "/inbox", 303);
+    }
   }
-  refused = done.refused;
   Astro.response.status = refused.status;
 }
 
@@ -72,6 +103,8 @@ const [page, digest, names] = await Promise.all([
 ]);
 const resolvedPage = page ?? { items: [], next_page: null };
 const shown = await showItems(api, Astro.request, resolvedPage.items);
+// A refused reply is explained in its row, unless its Message left the Inbox meanwhile.
+const replyShown = shown.some((each) => mayReply(each) && each.message?.id === reply?.to);
 
 const urgentKinds = new Set(["ack_required", "review_unmet"]);
 const decisionKinds = new Set([
@@ -122,11 +155,6 @@ function formatDigestDelay(minutes: number): string {
   const hours = Math.round(minutes / 60);
   return `${hours} h`;
 }
-
-const threadLink = (item: ShownItem["item"], after: string | undefined) =>
-  `/projects/${item.project_id}/threads/${item.thread_id}${
-    after === undefined ? "" : `?after=${encodeURIComponent(after)}`
-  }${item.message_id === undefined ? "" : `#${item.message_id}`}`;
 ---
 
 <AppPage title="Your Inbox" maxWidth="max-w-5xl">
@@ -154,7 +182,14 @@ const threadLink = (item: ShownItem["item"], after: string | undefined) =>
   }
 
   {
-    refused !== undefined && (
+    refused === undefined && Astro.url.searchParams.has("replied") && (
+      <div class="mt-6">
+        <Saved>Your reply is sent.</Saved>
+      </div>
+    )
+  }
+  {
+    refused !== undefined && !replyShown && (
       <div class="mt-6">
         <Refusal refused={refused} />
       </div>
@@ -190,87 +225,13 @@ const threadLink = (item: ShownItem["item"], after: string | undefined) =>
                     bucket.tone,
                   )}
                 >
-                  {bucket.items.map(({ item, project, title, message, after }) => (
-                    <li
-                      id={item.id}
-                      class="flex flex-col gap-3 p-4 target:bg-accent/50 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
-                    >
-                      <div class="grid min-w-0 gap-1.5">
-                        <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                          <KindBadge kind={item.kind} />
-                          <span class="wrap-anywhere">
-                            in{" "}
-                            {project === undefined ? (
-                              <code class="font-mono">{item.project_id}</code>
-                            ) : (
-                              <a href={`/projects/${project.id}`} class={textLink}>
-                                {project.name}
-                              </a>
-                            )}
-                          </span>
-                        </p>
-                        <p class="font-medium wrap-anywhere">
-                          <a
-                            href={threadLink(item, after)}
-                            class="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-                          >
-                            {title ?? item.thread_id}
-                          </a>
-                        </p>
-                        {message?.body !== undefined && (
-                          <p class="line-clamp-2 text-sm text-foreground/90 wrap-anywhere">
-                            {plainTextExcerpt(message.body)}
-                          </p>
-                        )}
-                        {message === undefined ? (
-                          <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                            {item.sender_id !== undefined && item.sender_kind !== undefined && (
-                              <ActorLabel
-                                name={item.sender_handle ?? names.get(item.sender_id)}
-                                id={item.sender_id}
-                                kind={item.sender_kind}
-                                standing={item.sender_standing}
-                                isSelf={item.sender_id === ownerId}
-                                showStanding="all"
-                                showAvatar
-                              />
-                            )}
-                            <RelativeTime date={item.created_at} />
-                          </p>
-                        ) : (
-                          <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                            <MessageTypeBadge type={message.type} />
-                            <ActorLabel
-                              name={message.author_handle ?? names.get(message.author_id)}
-                              id={message.author_id}
-                              kind={message.author_kind}
-                              standing={message.author_standing}
-                              isSelf={message.author_id === ownerId}
-                              deleted={message.author_deleted === true}
-                              showStanding="all"
-                              showAvatar
-                            />
-                            <RelativeTime date={message.created_at} />
-                          </p>
-                        )}
-                        {message?.acknowledged_by?.some((mark) => mark.id === ownerId) && (
-                          <p class="text-xs text-success">
-                            Acknowledged — clearing shortly
-                          </p>
-                        )}
-                      </div>
-                      <form method="post" class="shrink-0">
-                        <input type="hidden" name="item_id" value={item.id} />
-                        <input type="hidden" name="idempotency_key" value={newKey()} />
-                        {message !== undefined && awaitsAcknowledgement(message, ownerId) ? (
-                          <Button type="submit">Acknowledge</Button>
-                        ) : (
-                          <Button type="submit" variant="outline">
-                            Mark handled
-                          </Button>
-                        )}
-                      </form>
-                    </li>
+                  {rowsOf(bucket.items).map((row) => (
+                    <InboxRow
+                      row={row}
+                      ownerId={ownerId}
+                      names={names}
+                      reply={row.messages.some(({ message }) => message.id === reply?.to) ? reply : undefined}
+                    />
                   ))}
                 </ol>
               </section>
@@ -294,3 +255,9 @@ const threadLink = (item: ShownItem["item"], after: string | undefined) =>
     )
   }
 </AppPage>
+
+<script>
+  import { expandRows } from "@/lib/expand-rows";
+
+  expandRows(document);
+</script>

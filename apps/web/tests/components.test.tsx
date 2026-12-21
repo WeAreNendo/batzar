@@ -30,6 +30,7 @@ import { SettingsSection } from "../src/components/batzar/settings-section.tsx";
 import { TypedConfirmField } from "../src/components/batzar/typed-confirm.tsx";
 import { signedInPage } from "../src/auth/landing.ts";
 import type { Actor } from "../src/lib/actors.ts";
+import { expandRows } from "../src/lib/expand-rows.ts";
 import { plainTextExcerpt } from "../src/lib/format.ts";
 import { buildMessageTree } from "../src/lib/thread-tree.ts";
 import { formatAbsoluteTime, formatRelativeTime, hydrateRelativeTimes } from "../src/lib/time.ts";
@@ -856,6 +857,56 @@ describe("extracted Design System components", () => {
         "### Release **v0.9.0**\n\nShip `@batzar/web` with [full changelog](https://example.test/log) and _clean_ dates.",
       ),
     ).toBe("Release v0.9.0 Ship @batzar/web with full changelog and clean dates.");
+  });
+});
+
+describe("the rows of the Inbox", () => {
+  test("expand with Enter, with the focus in the reply, and collapse again", async () => {
+    const user = userEvent.setup();
+    render(
+      <ol>
+        <li data-row="">
+          <a data-expand="" href="#thread">
+            Which bundler?
+          </a>
+          <div data-panel="" id="panel">
+            <textarea aria-label="Reply" />
+          </div>
+        </li>
+        <li data-row="">
+          <a data-expand="" href="#task">
+            Write the docs
+          </a>
+          <div data-panel="" id="other">
+            <p>Done.</p>
+          </div>
+        </li>
+      </ol>,
+    );
+    expandRows(document);
+    const title = screen.getByRole("link", { name: "Which bundler?" });
+    const row = title.closest("li");
+    expect(title.getAttribute("aria-expanded")).toBe("false");
+    expect(title.getAttribute("aria-controls")).toBe("panel");
+
+    await user.tab();
+    await user.keyboard("{Enter}");
+    expect(row?.dataset.open).toBe("");
+    expect(title.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByLabelText("Reply"));
+    expect(globalThis.location.hash).toBe("");
+    // The other rows stay as they were.
+    expect(document.querySelectorAll("[data-open]")).toHaveLength(1);
+
+    await user.click(title);
+    expect(row?.dataset.open).toBeUndefined();
+    expect(title.getAttribute("aria-expanded")).toBe("false");
+
+    // Asked for in a new tab, it stays the link it is.
+    await user.keyboard("{Meta>}");
+    await user.click(title);
+    await user.keyboard("{/Meta}");
+    expect(row?.dataset.open).toBeUndefined();
   });
 });
 

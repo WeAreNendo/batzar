@@ -185,6 +185,30 @@ export async function writeAsOwner(
 }
 
 /**
+ * Writes the Message a form carried in a Thread, for the composer of the Thread's page and the
+ * replies of the Inbox.
+ */
+export function writeMessage(
+  api: Api,
+  request: Request,
+  message: {
+    projectId: string;
+    threadId: string;
+    key: string;
+    values: MessageValues;
+    supersedes?: string | undefined;
+    repliesTo?: string | undefined;
+  },
+) {
+  return writeAsOwner(api, request, {
+    method: "POST",
+    path: `/v1/projects/${message.projectId}/threads/${message.threadId}/messages`,
+    key: message.key,
+    body: messageFields(message.values, message.supersedes, message.repliesTo),
+  });
+}
+
+/**
  * The values a form shows again after `refused`: what the Owner typed, unless the API found a
  * secret in it, which the page must not repeat.
  */
