@@ -1,10 +1,16 @@
 import pg from "pg";
 import type { TestProject } from "vite-plus/test/node";
 import { migrate } from "../../../src/server/migrations.ts";
-import { asAdministrator, databaseName, databaseUrl, dropDatabase } from "./database.ts";
+import {
+  asAdministrator,
+  databaseName,
+  databaseUrl,
+  dropAbandonedDatabases,
+  dropDatabase,
+} from "./database.ts";
 
-// Run once before the tests on the server (vite.config.ts): migrates a template database, from
-// which each test file copies its own.
+// Run once before the tests on the server (vite.config.ts): drops the databases that earlier runs
+// left behind, then migrates a template database, from which each test file copies its own.
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -14,6 +20,7 @@ declare module "vitest" {
 }
 
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
+  await dropAbandonedDatabases();
   const template = databaseName("template");
   await asAdministrator(async (client) => {
     await client.query(`CREATE DATABASE ${pg.escapeIdentifier(template)}`);

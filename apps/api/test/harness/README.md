@@ -58,6 +58,12 @@ docker run -d --name batzar-postgres -e POSTGRES_PASSWORD=postgres -p 55432:5432
 export BATZAR_TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:55432/postgres
 ```
 
+A run killed midway, as `vp run ready` kills the tests of the API when those of another package
+fail, drops none of its databases. Each run therefore starts by dropping the test databases named
+over an hour ago that nobody is connected to; the name of each holds the second it was made at. The
+server that the tests of the entry point start stops by itself once they are gone
+(`./node/stop-with-parent.ts`).
+
 `./node/global-setup.ts` migrates a template database once per run, and prints the tests that
 wait for their store. Each test file then copies a database of its own from the template, and
 starts the server over it on a port of the loopback. `send` reaches it over HTTP as Cloudflare
