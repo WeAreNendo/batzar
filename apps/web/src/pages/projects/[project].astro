@@ -75,7 +75,8 @@ const form =
   Astro.request.method === "POST" && isIdentifier(id) ? await Astro.request.formData() : undefined;
 const idempotencyKey = form === undefined ? newKey() : keyOf(form);
 const discussionKey = form?.get("intent") === "write" ? idempotencyKey : newKey();
-let values: MessageValues = emptyValues;
+// Which type its first Message takes is the first thing the form asks: none is chosen for them.
+let values: MessageValues = { ...emptyValues, type: "" };
 let refused: WriteRefused | undefined;
 let deletionRefused: WriteRefused | undefined;
 let taskValues: TaskValues = emptyTask;
@@ -552,8 +553,7 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
         />
         <MessageForm
           heading="Open a Discussion"
-          submit="Open the Discussion"
-          withTitle
+          opens="Open the Discussion"
           values={values}
           actors={actors}
           idempotencyKey={discussionKey}

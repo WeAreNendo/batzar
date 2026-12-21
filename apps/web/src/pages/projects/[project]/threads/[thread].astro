@@ -863,11 +863,11 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
                     ? "Reply"
                     : "Write a Message"
               }
-              submit={supersedes === undefined ? "Write it" : "Write the correction"}
               values={values}
               actors={actors}
               idempotencyKey={idempotencyKey}
               supersedes={supersedes}
+              superseded={corrected}
               repliesTo={repliesTo}
               refused={refused}
             />

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { ActionDialog } from "../src/components/batzar/action-dialog.tsx";
 import { ActorChip, formatActorLabel } from "../src/components/batzar/actor-chip.tsx";
 import { ActorPicker } from "../src/components/batzar/actor-picker.tsx";
+import { DiscussionForm, MessageComposer } from "../src/components/batzar/message-composer.tsx";
 import { BusyButton } from "../src/components/batzar/busy-button.tsx";
 import { Callout } from "../src/components/batzar/callout.tsx";
 import { CodeInput } from "../src/components/batzar/code-input.tsx";
@@ -857,6 +858,73 @@ describe("extracted Design System components", () => {
         "### Release **v0.9.0**\n\nShip `@batzar/web` with [full changelog](https://example.test/log) and _clean_ dates.",
       ),
     ).toBe("Release v0.9.0 Ship @batzar/web with full changelog and clean dates.");
+  });
+});
+
+/** What the form on the page would send. */
+function sent(): Record<string, FormDataEntryValue> {
+  const form = document.querySelector("form");
+  return form === null ? {} : Object.fromEntries(new FormData(form));
+}
+
+describe("the forms that write a Message", () => {
+  const values = { title: "", type: "note", body: "", links: "", to: "", ackRequired: false };
+  const props = {
+    values,
+    actors: [],
+    idempotencyKey: "key-1",
+    types: ["note", "question", "finding", "decision"],
+  };
+  test("a Thread's takes a body alone, as a note, with the same fields as ever", async () => {
+    const user = userEvent.setup();
+    render(<MessageComposer {...props} />);
+    await user.type(screen.getByLabelText("Message"), "Thanks.");
+    expect(document.querySelector("form")?.checkValidity()).toBe(true);
+    expect(screen.getByRole("button", { name: "Post note" })).toBeTruthy();
+    expect(sent()).toEqual({
+      intent: "write",
+      idempotency_key: "key-1",
+      body: "Thanks.",
+      type: "note",
+      to: "",
+      links: "",
+    });
+  });
+
+  test("a Thread's names its button after the type chosen, and folds its Links", async () => {
+    const user = userEvent.setup();
+    render(<MessageComposer {...props} repliesTo="msg_1" />);
+    await user.click(screen.getByRole("radio", { name: /Question/ }));
+    expect(screen.getByRole("button", { name: "Ask question" })).toBeTruthy();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("button", { name: "Report finding" })).toBeTruthy();
+    expect(sent()).toMatchObject({ type: "finding", replies_to: "msg_1" });
+    const links = document.querySelector("details");
+    expect(links?.open).toBe(false);
+    await user.click(screen.getByText("Add a link"));
+    expect(links?.open).toBe(true);
+  });
+
+  test("a correction keeps its wording, whatever its type", async () => {
+    const user = userEvent.setup();
+    render(<MessageComposer {...props} supersedes="msg_1" />);
+    await user.click(screen.getByRole("radio", { name: /Decision/ }));
+    expect(screen.getByRole("button", { name: "Write the correction" })).toBeTruthy();
+  });
+
+  test("a Discussion's asks first what to do, and waits for it", async () => {
+    const user = userEvent.setup();
+    render(
+      <DiscussionForm {...props} values={{ ...values, type: "" }} submit="Open the Discussion" />,
+    );
+    const intents = screen.getByRole("group", { name: "What do you want to do?" });
+    expect(intents.querySelectorAll("input:checked")).toHaveLength(0);
+    await user.type(screen.getByLabelText("Title"), "Which host?");
+    await user.type(screen.getByLabelText("Message"), "Workers or Pages?");
+    expect(document.querySelector("form")?.checkValidity()).toBe(false);
+    await user.click(screen.getByRole("radio", { name: /Ask a question/ }));
+    expect(document.querySelector("form")?.checkValidity()).toBe(true);
+    expect(sent()).toMatchObject({ type: "question", title: "Which host?" });
   });
 });
 

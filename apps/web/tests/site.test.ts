@@ -214,9 +214,26 @@ const shellIslands = ["CommandJump", "AccountMenu", "ThemeToggle", "MobileNav", 
 function suggestedBy(html: string, id: string): Array<string> {
   const props = [...html.matchAll(/<astro-island\b[^>]*\bprops="([^"]*)"/g)]
     .map((match) => (match[1] ?? "").replaceAll("&quot;", '"'))
-    .find((each) => each.includes(`"id":[0,"${id}"]`));
+    .find(
+      (each) =>
+        each.includes(`"id":[0,"${id}"]`) ||
+        // The forms that write a Message hold their picker.
+        (id === "write-to" && each.includes('"idempotencyKey"')),
+    );
   // Astro writes each value of the props beside its kind: 0 for a plain one.
   return [...(props ?? "").matchAll(/"name":\[0,"([^"]*)"\]/g)].map((match) => match[1] ?? "");
+}
+
+/** The types of Message that a form offers, and the one chosen. */
+function typesOf(html: string) {
+  const radios = [...html.matchAll(/<input[^>]*\bname="type"[^>]*>/g)].map(([radio]) => ({
+    value: /\bvalue="([a-z]+)"/.exec(radio)?.[1] ?? "",
+    checked: /\bchecked/.test(radio),
+  }));
+  return {
+    offered: radios.map(({ value }) => value),
+    chosen: radios.find(({ checked }) => checked)?.value,
+  };
 }
 
 /** The state of each step of the guided start, in order. */
@@ -1283,8 +1300,8 @@ describe("the sign-in area", () => {
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(text).toContain("build-bot 2 Messages");
     expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
-    // Beside the app shell's, one island: who the Message is addressed to.
-    expect(islandsOf(html)).toEqual([...shellIslands, "ActorPicker"]);
+    // Beside the app shell's, one island: the form that writes a Message.
+    expect(islandsOf(html)).toEqual([...shellIslands, "DiscussionForm"]);
   });
 
   test("shows a Thread's Messages with their type, Author and Standing, as untrusted text", async () => {
@@ -1317,8 +1334,8 @@ describe("the sign-in area", () => {
     expect(text).toContain("outsider");
     expect(spacedTextOf(html)).toMatch(/Message deleted .+/);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:13:00\.000Z"/);
-    // Beside the app shell's, one island: who the Message is addressed to.
-    expect(islandsOf(html)).toEqual([...shellIslands, "ActorPicker"]);
+    // Beside the app shell's, one island: the form that writes a Message.
+    expect(islandsOf(html)).toEqual([...shellIslands, "MessageComposer"]);
   });
 
   test("answers 404 for a Project or a Thread the Owner cannot reach", async () => {
@@ -1361,8 +1378,13 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/<form method="post">/);
     expect(html).toMatch(/<input type="hidden" name="idempotency_key" value="[0-9a-f-]{36}">/);
     expect(html).toContain('name="title"');
-    const types = [...html.matchAll(/<option value="([a-z]+)"/g)].map((match) => match[1]);
-    expect(types).toEqual(["note", "question", "finding", "decision"]);
+    // What to do comes first, with none chosen, then the title and the body.
+    expect(typesOf(html)).toEqual({
+      offered: ["note", "question", "finding", "decision"],
+      chosen: undefined,
+    });
+    const opening = html.slice(html.indexOf("Open a Discussion</h2>"));
+    expect(opening).toMatch(/name="type".*name="title".*name="body"/s);
 
     const response = await send(`/projects/${projectId}`, {
       intent: "write",
@@ -1607,8 +1629,7 @@ describe("the sign-in area", () => {
       '<option value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCV">Its correction, msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCV</option>',
     );
     // A proposal is written as a decision or a finding.
-    const types = [...html.matchAll(/<option value="([a-z]+)"/g)].map((match) => match[1]);
-    expect(types).toEqual(["decision", "finding"]);
+    expect(typesOf(html)).toEqual({ offered: ["decision", "finding"], chosen: "decision" });
   });
 
   test("sends the Brief's changes to the API, then shows the Brief again", async () => {
@@ -1730,7 +1751,11 @@ describe("the sign-in area", () => {
     });
     // The form is shown again with what was typed, and the same idempotency key.
     expect(html).toContain('value="form-2"');
-    expect(html).toContain("The PR");
+    expect(typesOf(html).chosen).toBe("decision");
+    expect(html).toMatch(/<textarea[^>]*\bname="body"[^>]*>Echo\.<\/textarea>/);
+    expect(html).toMatch(/<input[^>]*\bname="ack_required"[^>]*\bchecked/);
+    // Its Links are unfolded, since there are some.
+    expect(html).toMatch(/<details open="">.*?The PR\nhttps:\/\/vite\.dev<\/textarea>/s);
   });
 
   test("shows replies, answered questions and Links to a Thread, and offers a reply to each Message", async () => {
@@ -1758,7 +1783,7 @@ describe("the sign-in area", () => {
     ).text();
     expect(form).toContain("<h2>Reply</h2>");
     expect(form).toContain(
-      '<input type="hidden" name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE">',
+      '<input type="hidden" name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE"',
     );
     // A reply to what the Thread does not show is no reply.
     const stray = await (
@@ -1826,9 +1851,14 @@ describe("the sign-in area", () => {
       await getUnstyled(site, `${threadPath}?supersede=${ownMessage}`, { headers: signedIn })
     ).text();
     expect(correcting).toContain("<h2>Correct your Message</h2>");
-    expect(correcting).toContain(`<input type="hidden" name="supersedes" value="${ownMessage}">`);
+    expect(correcting).toContain(`<input type="hidden" name="supersedes" value="${ownMessage}"`);
     expect(correcting).toContain(">Rspack builds in half the time.</textarea>");
-    expect(correcting).toMatch(/<option value="finding" selected>/);
+    expect(typesOf(correcting).chosen).toBe("finding");
+    expect(correcting).toMatch(/<button[^>]*>Write the correction<\/button>/);
+    // The Message it corrects is shown above the form.
+    expect(textOf(/<blockquote.*?<\/blockquote>/s.exec(correcting)?.[0] ?? "")).toContain(
+      "Rspack builds in half the time.",
+    );
 
     const corrected = await send(threadPath, {
       intent: "write",
@@ -2216,7 +2246,7 @@ describe("the sign-in area", () => {
     ).text();
 
     expect(form).toContain("<h2>Reply</h2>");
-    expect(form).toContain(`<input type="hidden" name="replies_to" value="${result}">`);
+    expect(form).toContain(`<input type="hidden" name="replies_to" value="${result}"`);
     expect(form).not.toContain("The Message to reply to is not on this page of the Thread");
   });
 
@@ -2436,7 +2466,7 @@ describe("the sign-in area", () => {
     expect(discussionHtml).not.toContain('href="data:');
     // Author Standing framing preserved on the Message card.
     expect(discussionHtml).toContain('data-standing="outsider"');
-    expect(islandsOf(discussionHtml)).toEqual([...shellIslands, "ActorPicker"]);
+    expect(islandsOf(discussionHtml)).toEqual([...shellIslands, "MessageComposer"]);
 
     // Every stylesheet linked from the Thread page (including KaTeX CSS) is served 200 OK.
     const stylesheets = [
@@ -2619,7 +2649,7 @@ describe("the sign-in area", () => {
     expect(row).toContain("Do we <strong>close</strong> it?");
     expect(spacedTextOf(row).match(/Reply to build-bot/g)).toHaveLength(2);
     expect(row).toContain(
-      '<input type="hidden" name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9">',
+      '<input type="hidden" name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9"',
     );
     expect(linksOf(row)).toContainEqual([
       `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI&amp;reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9#write`,

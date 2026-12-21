@@ -1,32 +1,30 @@
 ---
+import type { Message } from "../auth/projects.ts";
 import { ownerMessageTypes } from "../auth/writes.ts";
 import type { MessageValues, WriteRefused } from "../auth/writes.ts";
-import Choice from "./Choice.astro";
+import MessageBody from "./MessageBody.astro";
 import Refusal from "./Refusal.astro";
 import Section from "./Section.astro";
-import { ActorPicker } from "@/components/batzar/actor-picker";
-import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
+import { MessageTypeBadge } from "@/components/batzar/badges";
+import { DiscussionForm, MessageComposer } from "@/components/batzar/message-composer";
 import type { Actor } from "@/lib/actors";
-import { card, textLink } from "@/lib/styles";
+import { textLink } from "@/lib/styles";
 
-// The form an Owner writes a Message with, or opens a Discussion with when it asks for a title.
-// It posts to the page that shows it, which sends the write to the API with the Owner's cookie.
+// The form an Owner writes a Message of a Thread with, or opens a Discussion with when `opens` says
+// what its button does, under its heading and the refusal of what it sent.
 interface Props {
   heading: string;
-  submit: string;
   values: MessageValues;
   /** The Agents and Owners it suggests to address the Message to. */
   actors: ReadonlyArray<Actor>;
   /** The idempotency key the form sends, the same each time it is sent. */
   idempotencyKey: string;
-  /** Whether it opens a Discussion, and asks for its title. */
-  withTitle?: boolean;
+  /** Opens a Discussion, with a button that says this. */
+  opens?: string;
   /** The Message of the Owner that this one corrects, if any. */
   supersedes?: string | undefined;
+  /** That Message, when the page has it. */
+  superseded?: Message | undefined;
   /** The Message of the Thread that this one replies to, if any. */
   repliesTo?: string | undefined;
   /** The types it offers, all an Owner writes unless narrowed. */
@@ -35,12 +33,12 @@ interface Props {
 }
 const {
   heading,
-  submit,
   values,
   actors,
   idempotencyKey,
-  withTitle = false,
+  opens,
   supersedes,
+  superseded,
   repliesTo,
   types = ownerMessageTypes,
   refused,
@@ -58,6 +56,14 @@ const {
     )
   }
   {
+    superseded?.body !== undefined && (
+      <blockquote class="superseded grid min-w-0 gap-2 border-l-2 border-border pl-4">
+        <p><MessageTypeBadge type={superseded.type} /></p>
+        <MessageBody body={superseded.body} />
+      </blockquote>
+    )
+  }
+  {
     repliesTo !== undefined && (
       <p class="text-sm text-muted-foreground">
         This Message replies to <a href={`#${repliesTo}`} class={textLink}>a Message of this Thread</a>.
@@ -66,68 +72,26 @@ const {
       </p>
     )
   }
-  <form method="post" class={card}>
-    <input type="hidden" name="intent" value="write" />
-    <input type="hidden" name="idempotency_key" value={idempotencyKey} />
-    {supersedes !== undefined && <input type="hidden" name="supersedes" value={supersedes} />}
-    {repliesTo !== undefined && <input type="hidden" name="replies_to" value={repliesTo} />}
-    <FieldGroup>
-      {
-        withTitle && (
-          <Field>
-            <FieldLabel htmlFor="write-title">Title</FieldLabel>
-            <Input id="write-title" name="title" required maxLength={200} defaultValue={values.title} />
-          </Field>
-        )
-      }
-      <Field>
-        <FieldLabel htmlFor="write-type">Type</FieldLabel>
-        <NativeSelect id="write-type" name="type">
-          {
-            types.map((type) => (
-              <option value={type} selected={values.type === type}>
-                {type}
-              </option>
-            ))
-          }
-        </NativeSelect>
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="write-body">Message</FieldLabel>
-        <Textarea id="write-body" name="body" required rows={6} className="min-h-36" defaultValue={values.body} />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="write-links">Links</FieldLabel>
-        <Textarea
-          id="write-links"
-          name="links"
-          rows={2}
-          defaultValue={values.links}
-          aria-describedby="write-links-note"
-        />
-        <FieldDescription id="write-links-note">
-          One per line: an address, or a Thread (thr_…) or a Message (msg_…) of this Project, then a
-          title if you like.
-        </FieldDescription>
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="write-to">Addressed to</FieldLabel>
-        <ActorPicker
-          client:load
-          id="write-to"
-          name="to"
-          actors={actors}
-          defaultValue={values.to}
-          describedBy="write-to-note"
-        />
-        <FieldDescription id="write-to-note">
-          Agents and Owners who get it in their Inbox. Search by name, or paste an identifier.
-        </FieldDescription>
-      </Field>
-      <Choice type="checkbox" name="ack_required" checked={values.ackRequired}>
-        Those it is addressed to must acknowledge it
-      </Choice>
-      <div><Button type="submit">{submit}</Button></div>
-    </FieldGroup>
-  </form>
+  {
+    opens === undefined ? (
+      <MessageComposer
+        client:load
+        values={values}
+        actors={actors}
+        idempotencyKey={idempotencyKey}
+        types={types}
+        supersedes={supersedes}
+        repliesTo={repliesTo}
+      />
+    ) : (
+      <DiscussionForm
+        client:load
+        values={values}
+        actors={actors}
+        idempotencyKey={idempotencyKey}
+        types={types}
+        submit={opens}
+      />
+    )
+  }
 </Section>
