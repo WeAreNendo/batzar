@@ -11,6 +11,7 @@ import {
   PinIcon,
 } from "lucide-react";
 import { apiOf } from "../../api.ts";
+import { actorsOf } from "../../auth/actors.ts";
 import {
   Brief,
   Project,
@@ -148,6 +149,13 @@ const [threads, tasks, sessions, brief, names] =
         ownerNamesOf(apiOf(env, Astro.request), Astro.request),
       ]);
 const maintains = project?.maintainers.includes(ownerId) ?? false;
+const actors =
+  project === undefined
+    ? []
+    : await actorsOf(apiOf(env, Astro.request), Astro.request, project, ownerId, [
+        ...(threads?.items ?? []),
+        ...(tasks?.items ?? []),
+      ]);
 const discussions = threads?.items.filter((thread) => thread.kind === "discussion") ?? [];
 const allTasks = tasks?.items ?? [];
 const activeTaskCount = allTasks.filter((task) => !closed(task)).length;
@@ -547,6 +555,7 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
           submit="Open the Discussion"
           withTitle
           values={values}
+          actors={actors}
           idempotencyKey={discussionKey}
           refused={refused}
         />

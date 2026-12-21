@@ -7,6 +7,7 @@ import { InboxIcon } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { ActionDialog } from "../src/components/batzar/action-dialog.tsx";
 import { ActorChip, formatActorLabel } from "../src/components/batzar/actor-chip.tsx";
+import { ActorPicker } from "../src/components/batzar/actor-picker.tsx";
 import { BusyButton } from "../src/components/batzar/busy-button.tsx";
 import { Callout } from "../src/components/batzar/callout.tsx";
 import { CodeInput } from "../src/components/batzar/code-input.tsx";
@@ -28,6 +29,7 @@ import { RelativeTime } from "../src/components/batzar/relative-time.tsx";
 import { SettingsSection } from "../src/components/batzar/settings-section.tsx";
 import { TypedConfirmField } from "../src/components/batzar/typed-confirm.tsx";
 import { signedInPage } from "../src/auth/landing.ts";
+import type { Actor } from "../src/lib/actors.ts";
 import { plainTextExcerpt } from "../src/lib/format.ts";
 import { buildMessageTree } from "../src/lib/thread-tree.ts";
 import { formatAbsoluteTime, formatRelativeTime, hydrateRelativeTimes } from "../src/lib/time.ts";
@@ -854,5 +856,112 @@ describe("extracted Design System components", () => {
         "### Release **v0.9.0**\n\nShip `@batzar/web` with [full changelog](https://example.test/log) and _clean_ dates.",
       ),
     ).toBe("Release v0.9.0 Ship @batzar/web with full changelog and clean dates.");
+  });
+});
+
+/** The suggestion that Enter would choose. */
+function highlighted(): string | null | undefined {
+  return screen.queryAllByRole("option").find((option) => "highlighted" in option.dataset)
+    ?.textContent;
+}
+
+describe("the picker of Agents and Owners", () => {
+  const bot = "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD";
+  const bob = "own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG";
+  const stranger = "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VZZ";
+  const unnamed = "own_01KBX4ZJ3W8R5Q7N2M6P9T0VYY";
+  const actors: ReadonlyArray<Actor> = [
+    { id: bot, kind: "agent", name: "build-bot", standing: "same_owner" },
+    { id: bob, kind: "owner", name: "Bob", standing: "same_workspace" },
+    { id: unnamed, kind: "owner", standing: "outsider" },
+  ];
+
+  function show(props: Partial<Parameters<typeof ActorPicker>[0]> = {}) {
+    const { container } = render(
+      <form aria-label="form">
+        <label htmlFor="to">Addressed to</label>
+        <ActorPicker id="to" name="to" actors={actors} {...props} />
+      </form>,
+    );
+    const form = container.querySelector("form");
+    return {
+      user: userEvent.setup(),
+      input: screen.getByRole<HTMLInputElement>("combobox", { name: "Addressed to" }),
+      sent: () => (form === null ? undefined : new FormData(form).get("to")),
+    };
+  }
+
+  test("suggests by name, with each one's Standing, and never an unnamed one", async () => {
+    const { user, input } = show();
+    await user.click(input);
+
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "build-botsame owner",
+      "BBobsame workspace",
+    ]);
+
+    await user.type(input, "@BUILD");
+    await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+    await user.clear(input);
+    await user.type(input, "nobody");
+    expect(await screen.findByText(/Nobody known here by that name/)).toBeTruthy();
+  });
+
+  test("works with the keyboard alone: arrows, Enter, Escape and Backspace", async () => {
+    const { user, input, sent } = show();
+    await user.tab();
+    expect(document.activeElement).toBe(input);
+
+    await user.keyboard("bob{Enter}");
+    await waitFor(() => expect(sent()).toBe(bob));
+    expect(input.value).toBe("");
+    // Escape closes the list and, pressed again, drops nobody.
+    await user.keyboard("{Escape}{Escape}");
+    await waitFor(() => expect(input.getAttribute("aria-expanded")).toBe("false"));
+    expect(sent()).toBe(bob);
+
+    // The list opens again on the one chosen.
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(highlighted()).toContain("Bob"));
+    await user.keyboard("{ArrowUp}");
+    await waitFor(() => expect(highlighted()).toContain("build-bot"));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(sent()).toBe(`${bob} ${bot}`));
+    await user.keyboard("{Escape}{Backspace}");
+    await waitFor(() => expect(sent()).toBe(bob));
+    await user.click(screen.getByRole("button", { name: "Remove Bob" }));
+    await waitFor(() => expect(sent()).toBe(""));
+  });
+
+  test("takes whole identifiers pasted, of someone it does not suggest too, each once", async () => {
+    const { user, input, sent } = show({ defaultValue: bot });
+    await user.click(input);
+    await user.paste(`${stranger}, ${bot}\n${bob}`);
+
+    await waitFor(() => expect(sent()).toBe(`${bot} ${stranger} ${bob}`));
+    expect(input.value).toBe("");
+    expect(screen.getByRole("button", { name: "Remove Agent …0VZZ" })).toBeTruthy();
+  });
+
+  test("shows those chosen at first, and keeps one only where one is asked", async () => {
+    const { user, input, sent } = show({ single: true, defaultValue: unnamed });
+    expect(sent()).toBe(unnamed);
+    expect(screen.getByRole("button", { name: "Remove Owner …0VYY" })).toBeTruthy();
+
+    await user.click(input);
+    await user.paste(bob);
+    await waitFor(() => expect(sent()).toBe(bob));
+  });
+
+  test("lets no form go with a name typed but not chosen, or with nobody where one is required", async () => {
+    const { user, input } = show({ required: true });
+    expect(input.validationMessage).toBe("Choose an Agent or an Owner.");
+    await user.type(input, "Bob the");
+    expect(input.validationMessage).toContain("Choose someone from the list");
+    await user.clear(input);
+    await user.paste(bob);
+    await waitFor(() => expect(input.validationMessage).toBe(""));
   });
 });
