@@ -7,7 +7,7 @@ import Refusal from "./Refusal.astro";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
-import { card } from "@/lib/styles";
+import { card, textLink } from "@/lib/styles";
 
 // The form an Owner reviews the result of a Task with. No verdict is chosen for them. It posts to
 // the page that shows it, at its own anchor, so that a refusal shows where the Owner was.
@@ -16,19 +16,24 @@ interface Props {
   refused?: WriteRefused | undefined;
   /** Whether an approved Task returns to its holder, who lands the work, rather than being done. */
   returned: boolean;
-  /** Whether the Author corrected the result in a Message this page does not show. */
-  correctedLater: boolean;
+  /** The Message in which the Author corrected the result, and whether this page shows it. */
+  correction?: { readonly id: string; readonly shown: boolean } | undefined;
 }
-const { values, refused, returned, correctedLater } = Astro.props;
+const { values, refused, returned, correction } = Astro.props;
 ---
 
 <form id="review" method="post" action="#review" class={`${card} grid scroll-mt-20 gap-4`}>
   <h3 class="font-medium">Review its result</h3>
   {refused !== undefined && <Refusal refused={refused} />}
   {
-    correctedLater && (
+    correction !== undefined && (
       <p class="text-sm text-muted-foreground">
-        Its Author corrected this result since, in a Message on another page of this Thread.
+        Its Author corrected this result since, in{" "}
+        {correction.shown ? (
+          <a href={`#${correction.id}`} class={textLink}>a Message on this page</a>
+        ) : (
+          "a Message on another page of this Thread"
+        )}.
       </p>
     )
   }
