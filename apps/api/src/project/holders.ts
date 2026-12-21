@@ -1,7 +1,8 @@
 /**
  * Messages addressed to the holder of a Task (ADR-0019): their Inbox items belong to the Session
  * that holds the Task's Lease, follow the Lease to its next holder, and fall back to the Agent of
- * the last holder when nobody holds the Task. The server records where each such item is, in
+ * the last holder when nobody holds the Task; the result with which the holder makes the Task done
+ * settles those that ask for no answer. The server records where each such item is, in
  * `holder_items`, so that it can move it when the Lease moves or ends (src/server/holders.ts).
  */
 

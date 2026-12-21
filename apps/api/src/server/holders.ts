@@ -8,10 +8,12 @@ import type { ProjectTransaction } from "./threads.ts";
 
 /**
  * Messages addressed to the holder of a Task, on the server (ADR-0019, ADR-0022): the rows of
- * `holder_items`, with the keys of src/project/holders.ts. Their Inbox items belong to the Session that holds the Task's Lease, follow the Lease to
- * its next holder, and fall back to the Agent of the last holder when nobody holds the Task. Each
- * move is written in the Inbox in the transaction of the change that makes it. Call every function
- * under the lock of the Project's row.
+ * `holder_items`, with the keys of src/project/holders.ts. Their Inbox items belong to the
+ * Session that holds the Task's Lease, follow the Lease to its next holder, and fall back to the
+ * Agent of the last holder when nobody holds the Task; the result with which the holder makes the
+ * Task done settles those that ask for no answer (`settleLanded`). Each move is written in the
+ * Inbox in the transaction of the change that makes it. Call every function under the lock of the
+ * Project's row.
  */
 
 /** Who holds the Task `taskId`, or held it last; `undefined` if it was never leased. */
@@ -253,6 +255,30 @@ export async function settleHolders(
   );
   for (const row of rows) {
     await settle(client, row.agent_id, holderKey(messageId, row.task_id), now);
+  }
+}
+
+/**
+ * Settles the items for the holder of the Task `taskId` that ask for no answer, as the holder's
+ * `result` makes the Task done: the result is what they come to (#362). An acknowledgement asked
+ * for, or a `question` not answered yet, is still owed: its item stays, for `followLease` to move.
+ * Call it before the Lease ends.
+ */
+export async function settleLanded(
+  { client, project }: ProjectTransaction,
+  taskId: string,
+  now: number,
+): Promise<void> {
+  const { rows } = await client.query<{ message_id: string; agent_id: string }>(
+    `DELETE FROM holder_items AS h USING messages AS m
+     WHERE h.project_id = $1 AND h.task_id = $2 AND h.kind = 'addressed'
+       AND m.project_id = h.project_id AND m.id = h.message_id
+       AND (m.type <> 'question' OR m.answered_by IS NOT NULL)
+     RETURNING h.message_id, h.agent_id`,
+    [project.id, taskId],
+  );
+  for (const row of rows) {
+    await settle(client, row.agent_id, holderKey(row.message_id, taskId), now);
   }
 }
 
