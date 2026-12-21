@@ -14,26 +14,32 @@ import { jobsIntervalMs, purgeIntervalMs, startServer } from "./server.ts";
 // before the reload: src/server/migrate.ts.
 
 async function runWorker(config: ServerConfig): Promise<void> {
-  let server: Awaited<ReturnType<typeof startServer>>;
+  const starting = startServer({
+    ...config,
+    purgeEveryMs: purgeIntervalMs,
+    jobsEveryMs: jobsIntervalMs,
+  });
+  // Set before it listens: SIGTERM ends a process that has no handler for it at once, under the
+  // requests it took since. One that is still starting stops once it started (issue #386).
+  process.on("SIGTERM", () => {
+    void starting
+      .then((server) => server.stop())
+      .then(
+        () => process.exit(0),
+        () => process.exit(1),
+      );
+  });
+  // Ctrl-C in a terminal reaches every process of the group: the primary asks them to stop. A
+  // hang-up, which would end a process, is the primary's to act on too.
+  process.on("SIGINT", () => undefined);
+  process.on("SIGHUP", () => undefined);
   try {
-    server = await startServer({
-      ...config,
-      purgeEveryMs: purgeIntervalMs,
-      jobsEveryMs: jobsIntervalMs,
-    });
+    await starting;
   } catch {
     // The error is not logged: its text may name the database. The primary starts another later.
     logServerEvent({ event: "server_start_failed", pid: process.pid });
     process.exit(1);
   }
-  const stop = () => {
-    void server.stop().then(() => process.exit(0));
-  };
-  process.on("SIGTERM", stop);
-  // Ctrl-C in a terminal reaches every process of the group: the primary asks them to stop. A
-  // hang-up, which would end a process, is the primary's to act on too.
-  process.on("SIGINT", () => undefined);
-  process.on("SIGHUP", () => undefined);
 }
 
 const config = loadConfig();
