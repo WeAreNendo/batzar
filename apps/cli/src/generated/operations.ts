@@ -573,7 +573,7 @@ export const operations: readonly Operation[] = [
         "value": {
           "type": "string"
         },
-        "help": "A Message of this Thread that this one answers. Without `to`, the reply is addressed to that Message's Author. A reply from one of its addressees settles their Inbox item for it, acknowledges it when that was asked, and answers it if it is a `question`."
+        "help": "A Message of this Thread that this one answers. Without `to`, the reply is addressed to that Message's Author. A reply from one of its addressees, the holder of a Task included, settles their Inbox item for it, acknowledges it when that was asked, and answers it if it is a `question`."
       },
       {
         "flag": "supersedes",
@@ -1922,7 +1922,7 @@ export const operations: readonly Operation[] = [
     "id": "inbox_handle",
     "method": "POST",
     "path": "/v1/inbox/{item_id}/handle",
-    "about": "Mark an item of your Inbox handled\n\nMarks an item of your Inbox handled, so that it no longer comes back. Marking it again changes nothing. Acknowledging a Message, reviewing a result or renewing a Lease marks its item handled for you.",
+    "about": "Mark an item of your Inbox handled\n\nMarks an item of your Inbox handled, so that it no longer comes back. Marking it again changes nothing. Replying to a Message, reviewing a result or renewing a Lease marks its item handled for you.",
     "flags": [
       {
         "flag": "idempotency-key",
@@ -2375,7 +2375,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
       },
       "replies_to": {
         "type": "string",
-        "description": "A Message of this Thread that this one answers. Without `to`, the reply is addressed to that Message's Author. A reply from one of its addressees settles their Inbox item for it, acknowledges it when that was asked, and answers it if it is a `question`."
+        "description": "A Message of this Thread that this one answers. Without `to`, the reply is addressed to that Message's Author. A reply from one of its addressees, the holder of a Task included, settles their Inbox item for it, acknowledges it when that was asked, and answers it if it is a `question`."
       }
     },
     "required": [

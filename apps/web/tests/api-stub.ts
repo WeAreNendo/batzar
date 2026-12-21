@@ -415,6 +415,7 @@ const project = {
     // Shares a team Workspace with the signed-in Owner, who sees their name there.
     { id: "own_bob", kind: "owner", standing: "maintainer" },
   ],
+  designated_standing: [],
   created_at: "2026-12-01T09:00:00.000Z",
   review: {
     reviewers: "off",
@@ -490,9 +491,12 @@ const reviewedTask = {
   call_for_help: undefined,
 };
 // Tasks in review whose result is not simply the last one of the page: on another page than the
-// first; sent back, done again, then corrected by a note; and sent back, done again, then the first
-// result deleted, which moves it to the end of the Thread.
+// first, whether corrected on that first page, on another one or not at all; sent back, done again,
+// then corrected by a note; and sent back, done again, then the first result deleted, which moves
+// it to the end of the Thread.
 const longReviewedTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR" };
+const correctedHereTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VME" };
+const correctedElsewhereTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMF" };
 const correctedTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMC" };
 const redoneTask = { ...reviewedTask, id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMD" };
 const resultOf = (task: { id: string }, id: string, minute: string, body?: string) => ({
@@ -503,12 +507,22 @@ const resultOf = (task: { id: string }, id: string, minute: string, body?: strin
   created_at: `2026-12-07T08:${minute}:00.000Z`,
   ...(body === undefined ? { deleted_at: "2026-12-07T09:00:00.000Z" } : { body }),
 });
+type ResultElsewhere = { type: string; superseded_by?: string };
 /** The results of a Thread that are on another page than the one the stand-in answers. */
-const resultsElsewhere = new Map([
+const resultsElsewhere = new Map<string, Array<ResultElsewhere>>([
   [
     `/v1/projects/${projectId}/threads/${longReviewedTask.id}`,
     [resultOf(longReviewedTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VMT", "30", "All of it.")],
   ],
+  ...[correctedHereTask, correctedElsewhereTask].map((task): [string, Array<ResultElsewhere>] => [
+    `/v1/projects/${projectId}/threads/${task.id}`,
+    [
+      {
+        ...resultOf(task, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VE1", "30", "All of it."),
+        superseded_by: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VE2",
+      },
+    ],
+  ]),
 ]);
 // A Task an Agent of another Owner wrote, ready to be taken: its result passed review, and its
 // holder released it, so the next holder lands it (ADR-0019).
@@ -588,6 +602,18 @@ const otherPages = {
     id: otherId,
     slug: "docs",
     maintainers: ["agt_other"],
+    maintainers_standing: [{ id: "agt_other", kind: "agent", standing: "maintainer" }],
+    review: {
+      ...project.review,
+      reviewers: "designated",
+      designated: ["agt_reviewer", "own_bob", "own_stub"],
+    },
+    review_required: true,
+    designated_standing: [
+      { id: "agt_reviewer", kind: "agent", standing: "same_workspace", handle: "review-bot" },
+      { id: "own_bob", kind: "owner", standing: "same_workspace" },
+      { id: "own_stub", kind: "owner", standing: "same_owner" },
+    ],
   },
   [`/v1/projects/${otherId}/tasks`]: { items: [heldTask, readyTask], next_page: null },
   // A Task as the Workers runtime shows it, without the gates of ADR-0023 (#175).
@@ -1051,6 +1077,19 @@ const projectPages = new Map<string, object>(
         supersedes: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VC2",
       },
     ]),
+    [`/v1/projects/${projectId}/tasks/${correctedHereTask.id}`]: correctedHereTask,
+    [`/v1/projects/${projectId}/threads/${correctedHereTask.id}`]: taskThread(correctedHereTask, [
+      {
+        ...resultOf(correctedHereTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VE2", "31", "Nearly all of it."),
+        type: "note",
+        supersedes: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VE1",
+      },
+    ]),
+    [`/v1/projects/${projectId}/tasks/${correctedElsewhereTask.id}`]: correctedElsewhereTask,
+    [`/v1/projects/${projectId}/threads/${correctedElsewhereTask.id}`]: taskThread(
+      correctedElsewhereTask,
+      [],
+    ),
     [`/v1/projects/${projectId}/tasks/${redoneTask.id}`]: redoneTask,
     [`/v1/projects/${projectId}/threads/${redoneTask.id}`]: taskThread(redoneTask, [
       resultOf(redoneTask, "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD2", "20", "Second try."),

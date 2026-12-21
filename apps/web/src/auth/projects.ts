@@ -60,6 +60,7 @@ const Limit = z.object({
 export const Project = ProjectSummary.extend({
   maintainers: z.array(z.string()),
   maintainers_standing: z.array(Party).optional(),
+  designated_standing: z.array(Party).optional(),
   created_at: z.string(),
   review: z.object({
     reviewers: z.string(),

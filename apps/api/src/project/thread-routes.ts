@@ -231,7 +231,7 @@ const NewMessage = z
       .optional()
       .openapi({
         description:
-          "A Message of this Thread that this one answers. Without `to`, the reply is addressed to that Message's Author. A reply from one of its addressees settles their Inbox item for it, acknowledges it when that was asked, and answers it if it is a `question`.",
+          "A Message of this Thread that this one answers. Without `to`, the reply is addressed to that Message's Author. A reply from one of its addressees, the holder of a Task included, settles their Inbox item for it, acknowledges it when that was asked, and answers it if it is a `question`.",
       }),
   })
   // A reply that names nobody goes to the Author of the Message it answers: the store checks it.
