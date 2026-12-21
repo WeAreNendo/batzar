@@ -447,6 +447,35 @@ describe("A Message addressed to the holder of a Task", () => {
     expect(await listed([holder, next])).toEqual([[], [message]]);
   });
 
+  test("written by its holder, reaches the next one although its Author replied to it after the release", async () => {
+    const { sessions, writer, project, task } = await setUp();
+    const [holder] = sessions;
+    await take(holder, project, task);
+    const question = await noted(
+      await toHolder(holder, project, task, { type: "question", body: "Is the old key revoked?" }),
+    );
+    await release(holder, project, task, [`holder:${task}`]);
+    // The two reach the Agent of the last holder as the Lease ends, in no set order.
+    const left = (await inbox(holder)).items.map((item) => item.message_id);
+    const handoff = left.find((message) => message !== question);
+    expect(handoff).toBeDefined();
+
+    // The Author adds to both, once the Lease has ended.
+    await reply(holder, project, task, question);
+    await reply(holder, project, task, handoff ?? "");
+    await take(writer, project, task);
+
+    const [atHolder, atWriter] = await listed([holder, writer]);
+    expect(atHolder).toEqual([]);
+    expect(atWriter).toHaveLength(2);
+    expect(new Set(atWriter)).toEqual(new Set([question, handoff]));
+    const read = await call(writer, `/v1/projects/${project}/messages?thread_id=${task}`);
+    const { items } = z
+      .object({ items: z.array(z.object({ id: z.string(), answered_by: z.string().optional() })) })
+      .parse(await read.json());
+    expect(items.find((item) => item.id === question)?.answered_by).toBeUndefined();
+  });
+
   test("falls back to the Agent of the last holder when its Session ends", async () => {
     const { sessions, writer, project, task } = await setUp();
     const [holder, other] = sessions;

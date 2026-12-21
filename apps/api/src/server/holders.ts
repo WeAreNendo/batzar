@@ -261,8 +261,9 @@ export async function settleHolders(
 /**
  * Whether `author` answers the Message `messageId`, addressed to `to`, as the holder of a Task it
  * names: the Session that holds the Lease, or any of the Agent of the last holder when nobody holds
- * it. Its item is then settled, and follows no Lease any more (#364). One that still waits for the
- * next holder, since its Author held the Task, is not answered by that Author.
+ * it. Its item is then settled, and follows no Lease any more (#364). The Session that wrote the
+ * Message never answers it, nor does its Agent before the Message was told to anyone: a Message left
+ * for the next holder still reaches it.
  */
 export async function answeredByHolder(
   transaction: ProjectTransaction,
@@ -283,12 +284,14 @@ export async function answeredByHolder(
     ) {
       continue;
     }
-    const { rows } = await client.query<{ delivered: boolean }>(
-      `SELECT delivered FROM holder_items
-       WHERE project_id = $1 AND message_id = $2 AND task_id = $3`,
-      [project.id, messageId, taskId],
+    const { rowCount } = await client.query(
+      `SELECT 1 FROM messages AS m LEFT JOIN holder_items AS h
+         ON h.project_id = m.project_id AND h.message_id = m.id AND h.task_id = $3
+       WHERE m.project_id = $1 AND m.id = $2
+         AND (m.session_id = $4 OR h.delivered IS FALSE)`,
+      [project.id, messageId, taskId, author.sessionId ?? null],
     );
-    if (rows[0]?.delivered === false) {
+    if (rowCount !== 0) {
       continue;
     }
     const key = holderKey(messageId, taskId);
