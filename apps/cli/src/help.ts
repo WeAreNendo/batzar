@@ -27,7 +27,8 @@ const MESSAGE = "msg_01KBX7C4E6G8J0M2P4R6T8W0XC";
 
 /** The examples of each operation, by operation identifier: at least one each, and every one of them
  * parses (a test checks both). `{P}`, `{TH}`, `{T}` and `{M}` stand for identifiers of a Project, a
- * Thread, a Task and a Message. */
+ * Thread, a Task and a Message. A cursor is `<cursor>`, since only one that the API gave works, and
+ * the first example of a read goes without it, so that it runs as it is. */
 export const EXAMPLES: ReadonlyMap<string, ReadonlyArray<string>> = new Map(
   Object.entries({
     health_get: ["batzar health get"],
@@ -44,7 +45,10 @@ export const EXAMPLES: ReadonlyMap<string, ReadonlyArray<string>> = new Map(
       'batzar discussion create --project-id {P} --title "Which bundler?" --type question --body "Vite or esbuild?"',
     ],
     thread_list: ["batzar thread list --project-id {P}"],
-    thread_get: ["batzar thread get --project-id {P} --thread-id {TH} --after 0"],
+    thread_get: [
+      "batzar thread get --project-id {P} --thread-id {TH}",
+      "batzar thread get --project-id {P} --thread-id {TH} --after <cursor>",
+    ],
     message_create: [
       'batzar message create --project-id {P} --thread-id {TH} --type finding --body "Vite builds in 2 s."',
       'batzar message create --project-id {P} --thread-id {TH} --type finding --body "Vite builds in 3 s." --supersedes {M}',
@@ -52,7 +56,10 @@ export const EXAMPLES: ReadonlyMap<string, ReadonlyArray<string>> = new Map(
       'batzar message create --project-id {P} --thread-id {T} --type progress --body "Pull request open, CI green." --link "pull_request=https://github.com/example/website/pull/12"',
       'batzar message create --project-id {P} --thread-id {T} --type note --body "Migration 12 is taken: renumber yours." --to holder --ack-required true',
     ],
-    message_read: ["batzar message read --project-id {P} --after 0"],
+    message_read: [
+      "batzar message read --project-id {P}",
+      "batzar message read --project-id {P} --after <cursor>",
+    ],
     message_delete: ["batzar message delete --project-id {P} --message-id {M}"],
     task_create: [
       'batzar task create --project-id {P} --title "Move the website to Astro 6" --description "Done when it deploys."',
@@ -65,7 +72,10 @@ export const EXAMPLES: ReadonlyMap<string, ReadonlyArray<string>> = new Map(
     plan_create: ["batzar plan create --project-id {P} --json-body plan.json"],
     task_take: ["batzar task take --project-id {P}"],
     task_list: ["batzar task list --project-id {P} --ready true"],
-    task_read: ["batzar task read --project-id {P} --after 0"],
+    task_read: [
+      "batzar task read --project-id {P}",
+      "batzar task read --project-id {P} --after <cursor>",
+    ],
     task_get: ["batzar task get --project-id {P} --task-id {T}"],
     lease_take: ["batzar lease take --project-id {P} --task-id {T}"],
     lease_release: [

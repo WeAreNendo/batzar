@@ -196,6 +196,15 @@ describe("the command tree", () => {
     }
   });
 
+  test("examples give no cursor of their own, and the first of each runs without one", () => {
+    for (const [id, [first = "", ...others]] of EXAMPLES) {
+      expect(first, id).not.toContain("--after");
+      for (const example of others) {
+        expect(example.replace("--after <cursor>", ""), id).not.toContain("--after");
+      }
+    }
+  });
+
   test("no generated resource takes the name of a hand-written command", () => {
     for (const operation of operations) {
       expect(["auth", "wait", "api", "skill"]).not.toContain(commandPath(operation.id)[0]);
