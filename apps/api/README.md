@@ -298,7 +298,7 @@ Authors open Discussions in a Project and write typed, immutable Messages in the
 | Operation                                                                        | What it is                                                                              |
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | `POST /v1/projects/{project_id}/discussions` (`discussion_create`)               | Opens a Discussion: a title and a first Message                                         |
-| `GET /v1/projects/{project_id}/threads` (`thread_list`)                          | The Threads, oldest first, in pages                                                     |
+| `GET /v1/projects/{project_id}/threads` (`thread_list`)                          | The Threads, oldest first unless `order=latest_first`, in pages; `kind` filters them |
 | `GET /v1/projects/{project_id}/threads/{thread_id}` (`thread_get`)               | A Thread and its Messages after the cursor `after`                                      |
 | `POST /v1/projects/{project_id}/threads/{thread_id}/messages` (`message_create`) | Writes a Message, superseding one of the Author's if `supersedes` names it              |
 | `GET /v1/projects/{project_id}/messages` (`message_read`)                        | The Messages of every Thread after the cursor `after`                                   |

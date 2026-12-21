@@ -287,7 +287,7 @@ export interface ProjectHandle {
   ): Promise<ActiveSessionPage>;
   /** The Thread `id`, if the Project has one. */
   thread(id: string): Promise<ThreadRecord | undefined>;
-  /** One page of the Threads of the Project, oldest first. */
+  /** One page of the Threads of the Project, oldest first unless `latestFirst`, of one `kind` if given. */
   threads(page: {
     after: string | undefined;
     limit: number;
