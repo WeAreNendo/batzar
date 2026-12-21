@@ -1,6 +1,6 @@
 ---
 import type { InboxRow } from "../auth/inbox.ts";
-import { awaitsAcknowledgement, mayReply } from "../auth/inbox.ts";
+import { awaitsAcknowledgement, mayReply, threadLink } from "../auth/inbox.ts";
 import type { ShownItem } from "../auth/inbox.ts";
 import type { Names } from "../auth/names.ts";
 import { newKey } from "../auth/writes.ts";
@@ -36,20 +36,6 @@ const { row, ownerId, names, reply } = Astro.props;
 const { first, items } = row;
 const { item, project, title } = first;
 const kinds = [...new Set(items.map((each) => each.item.kind))];
-
-function threadLink({ item: each, after }: ShownItem, replying = false): string {
-  const query = new URLSearchParams();
-  if (after !== undefined) {
-    query.set("after", after);
-  }
-  if (replying && each.message_id !== undefined) {
-    query.set("reply", each.message_id);
-  }
-  const anchor = replying ? "#write" : each.message_id === undefined ? "" : `#${each.message_id}`;
-  return `/projects/${each.project_id}/threads/${each.thread_id}${
-    query.size === 0 ? "" : `?${query}`
-  }${anchor}`;
-}
 
 const toAcknowledge = (each: ShownItem) =>
   each.message !== undefined && awaitsAcknowledgement(each.message, ownerId);

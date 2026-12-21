@@ -52,6 +52,12 @@ export interface AgentAtWork {
 export const rowsShown = 5;
 
 /**
+ * How many items of the Inbox the dashboard ranks by urgency, the oldest ones: as many as a page of
+ * the Inbox shows, since the Thread of each is read to tell what it asks.
+ */
+export const itemsRanked = 50;
+
+/**
  * The Owner's Projects, the most recently written to first, from the single `GET /auth/agents`
  * read (#298). Projects with no write yet follow in the API's order.
  */
