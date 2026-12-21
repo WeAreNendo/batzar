@@ -6,6 +6,7 @@ import { createConnection } from "node:net";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, inject, test } from "vite-plus/test";
 import { z } from "zod";
@@ -18,6 +19,7 @@ import { environmentFile as settingsFile } from "../../../scripts/environment-fi
 // cleanly on SIGTERM, and replacing its processes one at a time on SIGHUP, as a deploy reloads it.
 
 const main = join(import.meta.dirname, "../../../src/server/main.ts");
+const stopWithParent = pathToFileURL(join(import.meta.dirname, "stop-with-parent.ts")).href;
 
 let database: string;
 /** Where the tests write the files that ENVIRONMENT_FILE names. */
@@ -101,9 +103,10 @@ interface Started {
 }
 
 function start(environment: NodeJS.ProcessEnv, entry = main): Started {
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, ["--import", stopWithParent, entry], {
     env: { PATH: process.env.PATH ?? "", ...environment },
-    stdio: ["ignore", "pipe", "pipe"],
+    // Its input stays open as long as this process lives (./stop-with-parent.ts).
+    stdio: ["pipe", "pipe", "pipe"],
   });
   const lines: Array<LogLine> = [];
   const stderr: Array<string> = [];
@@ -312,6 +315,25 @@ function exchange(
 }
 
 describe("the server's entry point", () => {
+  test(
+    "stops, with its processes, once the process that started it for a test is gone",
+    async () => {
+      const server = start(configured());
+      const listening = () => server.lines.filter((line) => line.event === "server_listening");
+      await server.until(() => listening().length === 2);
+
+      // What the system does as that process ends, killed or not.
+      server.child.stdin?.destroy();
+
+      expect(await server.exited).toBe(0);
+      const stopped = server.lines.filter((line) => line.event === "server_stopped");
+      expect(stopped.map(({ pid }) => pid)).toEqual(
+        expect.arrayContaining(listening().map(({ pid }) => pid)),
+      );
+    },
+    processesTimeoutMs,
+  );
+
   test(
     "serves the API from its processes, and stops cleanly on SIGTERM",
     async () => {
