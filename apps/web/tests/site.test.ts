@@ -959,8 +959,28 @@ describe("the sign-in area", () => {
     expect(html).not.toContain("Activity not read");
     expect(html).toContain("8 items await you across your Projects.");
     expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
-    const inbox = html.slice(html.indexOf('<ul class="inbox'), html.indexOf('id="projects-title"'));
-    expect(inbox).toContain("To acknowledge");
+    const inboxFrom = html.slice(html.indexOf('<ul class="inbox'));
+    const inbox = inboxFrom.slice(0, inboxFrom.indexOf("</ul>"));
+    // One row for each Thread, led by what it asks, the most urgent first and then the oldest.
+    const rows = inbox.split("<li ").slice(1);
+    expect(rows.map((row) => linksOf(row).map(([, text]) => text))).toEqual([
+      ["Review the result", "Write the &lt;b&gt;docs&lt;/b&gt;"],
+      ["Answer the question", "Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?"],
+      ["Answer the question", "A long talk"],
+      ["Open the Thread", "Move to Astro"],
+      ["Read the Message", "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0"],
+    ]);
+    expect(linksOf(html)).toContainEqual(["/inbox", "1 more in the Inbox"]);
+    // The long talk leads with its question, though its note is older, and is handled as a whole.
+    const long = rows[2] ?? "";
+    expect(spacedTextOf(long)).toContain("3 items");
+    expect(linksOf(long)[0]?.[0]).toBe(
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI&amp;reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9#write`,
+    );
+    expect(long.match(/name="item_id"/g)).toHaveLength(3);
+    expect(spacedTextOf(long)).toContain("Mark handled");
+    // Handling a Message to acknowledge acknowledges it, so its button says so.
+    expect(spacedTextOf(rows[1] ?? "")).toContain("Acknowledge and mark handled");
     // Who each item comes from, an Owner by the name the reader sees in a Workspace they share.
     expect(spacedTextOf(inbox)).toContain("build-bot");
     expect(spacedTextOf(inbox)).toContain("Bob");

@@ -315,3 +315,82 @@ export function mayReply({ item, message }: ShownItem, ownerId: string): boolean
     message.superseded_by === undefined
   );
 }
+
+/** Where a Message is read in its Thread, or, when `replying`, where a reply to it is written. */
+export function threadLink({ item, after }: ShownItem, replying = false): string {
+  const query = new URLSearchParams();
+  if (after !== undefined) {
+    query.set("after", after);
+  }
+  if (replying && item.message_id !== undefined) {
+    query.set("reply", item.message_id);
+  }
+  const anchor = replying ? "#write" : item.message_id === undefined ? "" : `#${item.message_id}`;
+  return `/projects/${item.project_id}/threads/${item.thread_id}${
+    query.size === 0 ? "" : `?${query}`
+  }${anchor}`;
+}
+
+/** What an item asks the Owner to do, as Home says it. */
+export interface Ask {
+  /** The action, as a verb. */
+  readonly action: string;
+  /** Where to do it. */
+  readonly href: string;
+  /** 0 for a call for help or a Lease about to lapse, 1 for a review or a question, 2 for the rest. */
+  readonly urgency: 0 | 1 | 2;
+}
+
+// What the kinds that no Message's type tells apart ask, besides those `askOf` decides.
+const otherAsks = new Map<string, string>([
+  ["addressed", "Read the Message"],
+  ["ack_required", "Read the Message"],
+  ["lease_lapsed", "See the Task"],
+  ["task_ready", "See the Task"],
+  ["task_reviewed", "Read the verdict"],
+  ["task_landed", "See what landed"],
+]);
+
+/** The action that `shown` asks of the Owner `ownerId`. */
+export function askOf(shown: ShownItem, ownerId: string): Ask {
+  const { item, message } = shown;
+  const href = threadLink(shown);
+  if (item.kind === "lease_expiring") {
+    return { action: "Check the Lease", href, urgency: 0 };
+  }
+  if (item.kind === "review_requested") {
+    return { action: "Review the result", href, urgency: 1 };
+  }
+  if (item.kind === "review_unmet") {
+    // The policy is what keeps the result from being reviewed.
+    return {
+      action: "Change the review policy",
+      href: `/projects/${item.project_id}/settings#review`,
+      urgency: 1,
+    };
+  }
+  if (item.kind === "addressed" || item.kind === "ack_required") {
+    const replies = mayReply(shown, ownerId);
+    // A call for help a Maintainer got in someone's place is still theirs to answer.
+    if (message?.type === "blocker") {
+      return { action: "Unblock", href: threadLink(shown, replies), urgency: 0 };
+    }
+    // A reply acknowledges a question too.
+    if (message?.type === "question" && replies) {
+      return { action: "Answer the question", href: threadLink(shown, true), urgency: 1 };
+    }
+    if (message !== undefined && awaitsAcknowledgement(message, ownerId)) {
+      return { action: "Acknowledge", href, urgency: 2 };
+    }
+  }
+  return { action: otherAsks.get(item.kind) ?? "Open the Thread", href, urgency: 2 };
+}
+
+/** `shown` by urgency, then the oldest first, so that `rowsOf` puts first what is asked first. */
+export function byUrgency(shown: ReadonlyArray<ShownItem>, ownerId: string): Array<ShownItem> {
+  return shown.toSorted(
+    (a, b) =>
+      askOf(a, ownerId).urgency - askOf(b, ownerId).urgency ||
+      a.item.created_at.localeCompare(b.item.created_at),
+  );
+}

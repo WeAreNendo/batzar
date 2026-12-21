@@ -10,8 +10,17 @@ import {
 } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { readAgents } from "../auth/agents.ts";
-import { activeProjects, agentsAtWork, guidedStartOf, rowsShown } from "../auth/home.ts";
-import { InboxPage, awaitingOf, awaitsAcknowledgement, showItems } from "../auth/inbox.ts";
+import { activeProjects, agentsAtWork, guidedStartOf, itemsRanked, rowsShown } from "../auth/home.ts";
+import {
+  InboxPage,
+  askOf,
+  awaitingOf,
+  awaitsAcknowledgement,
+  byUrgency,
+  rowsOf,
+  showItems,
+  threadLink,
+} from "../auth/inbox.ts";
 import { readAsOwner } from "../auth/projects.ts";
 import { ownerNamesOf } from "../auth/names.ts";
 import ActorLabel from "../components/ActorLabel.astro";
@@ -21,7 +30,6 @@ import { newKey } from "../auth/writes.ts";
 import { ConnectAgentSheet, ConnectAgentTabs } from "@/components/batzar/connect-agent-sheet";
 import { CopyCommand } from "@/components/batzar/copy-command";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { KindBadge } from "@/components/batzar/kind-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { textLink } from "@/lib/styles";
@@ -30,7 +38,8 @@ import AppPage from "../layouts/AppPage.astro";
 
 // Rendered for each request: the signed-in Owner's home (user story 112). While either milestone is
 // left, the 2-milestone progressive start: connect & claim an Agent, then create or join a
-// Project. Once done, the Owner dashboard: urgent Inbox rows with inline acknowledgement, recent
+// Project. Once done, the Owner dashboard: a row for each Thread or Task of the Inbox, led by
+// what it asks and sorted by urgency, recent
 // Projects, and Agents at work.
 export const prerender = false;
 
@@ -70,13 +79,14 @@ const dashboard = guided
   : await Promise.all([
       awaitingOf(api, Astro.request),
       // The Inbox failing leaves its part empty, not the whole home in error.
-      readAsOwner(api, Astro.request, `/auth/inbox?limit=${rowsShown}`, InboxPage)
+      readAsOwner(api, Astro.request, `/auth/inbox?limit=${itemsRanked}`, InboxPage)
         .then((page) => showItems(api, Astro.request, page?.items ?? []))
+        .then((items) => rowsOf(byUrgency(items, owner.id)))
         .catch(() => undefined),
       ownerNamesOf(api, Astro.request),
-    ]).then(([awaiting, items, names]) => ({
+    ]).then(([awaiting, rows, names]) => ({
       awaiting,
-      items,
+      rows,
       names,
       projects: activeProjects(agentsPage.projects),
       agents: agentsAtWork(agentsPage.agents),
@@ -245,7 +255,7 @@ const awaitingLead =
                 Open the Inbox <ArrowRightIcon className="size-3.5" />
               </a>
             </div>
-            {dashboard.items === undefined ? (
+            {dashboard.rows === undefined ? (
               <p class="inbox-unread mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                 The Inbox could not be read just now.{" "}
                 <a class={textLink} href="/inbox">
@@ -253,7 +263,7 @@ const awaitingLead =
                 </a>{" "}
                 or reload this page in a moment.
               </p>
-            ) : dashboard.items.length === 0 ? (
+            ) : dashboard.rows.length === 0 ? (
               <div class="mt-4">
                 <EmptyState
                   icon={InboxIcon}
@@ -263,23 +273,40 @@ const awaitingLead =
               </div>
             ) : (
               <ul class="inbox mt-4 divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
-                {dashboard.items.slice(0, rowsShown).map(({ item, project, title, message }) => {
-                  const needsAck =
-                    message !== undefined && awaitsAcknowledgement(message, owner.id);
-                  const href = `/projects/${item.project_id}/threads/${item.thread_id}${
-                    item.message_id === undefined ? "" : `#${item.message_id}`
-                  }`;
+                {dashboard.rows.slice(0, rowsShown).map(({ first, items }) => {
+                  const { item, project, title, message } = first;
+                  const ask = askOf(first, owner.id);
+                  const acknowledges = items.some(
+                    (each) =>
+                      each.message !== undefined && awaitsAcknowledgement(each.message, owner.id),
+                  );
                   return (
-                    <li class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-accent/40">
-                      <div class="min-w-0 flex-1">
-                        <div class="flex flex-wrap items-center gap-2">
+                    <li class="grid gap-3 px-4 py-3 hover:bg-accent/40 sm:grid-cols-[11.5rem_1fr_auto] sm:items-center">
+                      <a
+                        href={ask.href}
+                        class={cn(
+                          buttonVariants({
+                            variant: ask.urgency === 2 ? "outline" : "default",
+                            size: "sm",
+                          }),
+                          "justify-self-start sm:justify-self-stretch",
+                        )}
+                      >
+                        {ask.action}
+                      </a>
+                      <div class="min-w-0">
+                        <div class="flex min-w-0 items-center gap-2">
                           <a
-                            href={href}
+                            href={threadLink(first)}
                             class="truncate rounded-sm text-sm font-medium outline-none hover:underline underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
                           >
                             {title ?? item.thread_id}
                           </a>
-                          <KindBadge kind={item.kind} />
+                          {items.length > 1 && (
+                            <Badge variant="outline" className="shrink-0 tabular-nums">
+                              {items.length} items
+                            </Badge>
+                          )}
                         </div>
                         <div class="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
                           {item.sender_id !== undefined && item.sender_kind !== undefined && (
@@ -301,28 +328,27 @@ const awaitingLead =
                           <RelativeTime date={item.created_at} />
                         </div>
                       </div>
-                      <div class="flex shrink-0 items-center gap-2">
-                        {needsAck && (
-                          <form method="post" action="/inbox">
-                            <input type="hidden" name="item_id" value={item.id} />
-                            <input type="hidden" name="idempotency_key" value={newKey()} />
-                            <input type="hidden" name="return_to" value="/home" />
-                            <Button type="submit" size="sm">
-                              Acknowledge
-                            </Button>
-                          </form>
-                        )}
-                        <a
-                          href={href}
-                          class={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                        >
-                          Open
-                        </a>
-                      </div>
+                      <form method="post" action="/inbox" class="justify-self-start">
+                        {items.map((each) => (
+                          <input type="hidden" name="item_id" value={each.item.id} />
+                        ))}
+                        <input type="hidden" name="idempotency_key" value={newKey()} />
+                        <input type="hidden" name="return_to" value="/home" />
+                        <Button type="submit" size="sm" variant="ghost">
+                          {acknowledges ? "Acknowledge and mark handled" : "Mark handled"}
+                        </Button>
+                      </form>
                     </li>
                   );
                 })}
               </ul>
+            )}
+            {dashboard.rows !== undefined && dashboard.rows.length > rowsShown && (
+              <p class="mt-3 text-sm text-muted-foreground">
+                <a class={textLink} href="/inbox">
+                  {dashboard.rows.length - rowsShown} more in the Inbox
+                </a>
+              </p>
             )}
           </section>
 
