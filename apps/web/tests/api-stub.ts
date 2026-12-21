@@ -415,6 +415,7 @@ const project = {
     // Shares a team Workspace with the signed-in Owner, who sees their name there.
     { id: "own_bob", kind: "owner", standing: "maintainer" },
   ],
+  designated_standing: [],
   created_at: "2026-12-01T09:00:00.000Z",
   review: {
     reviewers: "off",
@@ -601,6 +602,18 @@ const otherPages = {
     id: otherId,
     slug: "docs",
     maintainers: ["agt_other"],
+    maintainers_standing: [{ id: "agt_other", kind: "agent", standing: "maintainer" }],
+    review: {
+      ...project.review,
+      reviewers: "designated",
+      designated: ["agt_reviewer", "own_bob", "own_stub"],
+    },
+    review_required: true,
+    designated_standing: [
+      { id: "agt_reviewer", kind: "agent", standing: "same_workspace", handle: "review-bot" },
+      { id: "own_bob", kind: "owner", standing: "same_workspace" },
+      { id: "own_stub", kind: "owner", standing: "same_owner" },
+    ],
   },
   [`/v1/projects/${otherId}/tasks`]: { items: [heldTask, readyTask], next_page: null },
   // A Task as the Workers runtime shows it, without the gates of ADR-0023 (#175).

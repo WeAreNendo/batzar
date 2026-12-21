@@ -37,6 +37,13 @@ function post(actor: Actor, path: string, body: unknown): Promise<Response> {
   });
 }
 
+/** The designated reviewers a Project's answer names. */
+async function designatedIn(response: Response): Promise<Array<z.infer<typeof Party>>> {
+  expect(response.status).toBe(200);
+  return z.object({ designated_standing: z.array(Party) }).parse(await response.json())
+    .designated_standing;
+}
+
 async function execution(agent: ClaimedAgent): Promise<Actor> {
   const response = await fromAgent("/v1/sessions", {
     method: "POST",
@@ -459,6 +466,32 @@ describe("Every surface that names an Agent or an Owner", () => {
         standing: "maintainer",
         handle: maintainer.agent.handle,
       },
+    ]);
+  });
+
+  test("names the designated reviewers of a Project, an Agent and a person, with their Standing", async () => {
+    const { maintainer, colleague, project } = await setUp();
+    const reviewers = [colleague.agent.agentId, maintainer.agent.owner.ownerId];
+    const read = (reader: Actor) => call(reader, `/v1/projects/${project}`);
+    expect(await designatedIn(await read(colleague))).toEqual([]);
+
+    const set = await call(maintainer, `/v1/projects/${project}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ review: { reviewers: "designated", designated: reviewers } }),
+    });
+
+    const [agent, owner] = reviewers;
+    const { handle } = colleague.agent;
+    const toMaintainer = [
+      { id: agent, kind: "agent", standing: "same_workspace", handle },
+      { id: owner, kind: "owner", standing: "same_owner" },
+    ];
+    expect(await designatedIn(set)).toEqual(toMaintainer);
+    expect(await designatedIn(await read(maintainer))).toEqual(toMaintainer);
+    expect(await designatedIn(await read(colleague))).toEqual([
+      { id: agent, kind: "agent", standing: "same_owner", handle },
+      { id: owner, kind: "owner", standing: "maintainer" },
     ]);
   });
 
