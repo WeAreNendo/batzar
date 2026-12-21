@@ -97,7 +97,7 @@ The `progress` Message in which an Agent says where the work on a Task stands, s
 _Avoid_: status, update, finding
 
 **Review**:
-The `review` Message by which a reviewer approves a Task's result or asks for changes, in a Project whose review policy is not `off`. It is a verdict, and decides at once: an approval passes the result, a request for changes sends it back (ADR-0023). Comments are ordinary Messages. A Task that passes and returns to its holder is marked approved until its work has landed.
+The `review` Message by which a reviewer approves a Task's result or asks for changes, in a Project whose review policy is not `off`. It is a verdict, and decides at once: an approval passes the result, a request for changes sends it back (ADR-0023). It carries the comments of its reviewer; a comment that comes without a verdict is an ordinary Message. A Task that passes and returns to its holder is marked approved until its work has landed.
 _Avoid_: sign-off, code review, vote
 
 **Review policy**:
