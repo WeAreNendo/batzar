@@ -2,6 +2,7 @@
 import { env } from "cloudflare:workers";
 import { ArrowDownIcon, MessageSquareIcon } from "lucide-react";
 import { apiOf } from "../../../../api.ts";
+import { actorsOf } from "../../../../auth/actors.ts";
 import { InboxPage, awaitsAcknowledgement } from "../../../../auth/inbox.ts";
 import {
   Project,
@@ -365,6 +366,13 @@ const names = new Map([
     ]),
   ].flatMap(([id, handle]) => (handle === undefined ? [] : [[id, handle] as const])),
 ]);
+const actors =
+  project === undefined || thread === undefined
+    ? []
+    : await actorsOf(apiOf(env, Astro.request), Astro.request, project, ownerId, [
+        thread,
+        ...thread.items,
+      ]);
 const visibleArtifacts = (() => {
   const seen = new Set<string>();
   const collected: Array<{ readonly type: string; readonly url: string; readonly title?: string | undefined }> = [];
@@ -855,6 +863,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
               }
               submit={supersedes === undefined ? "Write it" : "Write the correction"}
               values={values}
+              actors={actors}
               idempotencyKey={idempotencyKey}
               supersedes={supersedes}
               repliesTo={repliesTo}

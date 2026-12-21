@@ -1253,6 +1253,7 @@ async function ownerWrite(request: Request, url: URL, cookie: string): Promise<R
     return Response.json({
       ...project,
       maintainers: project.maintainers.filter((each) => each !== removed),
+      maintainers_standing: project.maintainers_standing.filter(({ id }) => id !== removed),
     });
   }
   if (request.method === "DELETE") {

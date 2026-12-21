@@ -2,6 +2,7 @@
 import { env } from "cloudflare:workers";
 import { LightbulbIcon, PinIcon } from "lucide-react";
 import { apiOf } from "../../../api.ts";
+import { actorsOf } from "../../../auth/actors.ts";
 import {
   Brief,
   Project,
@@ -114,6 +115,10 @@ const [brief, proposals, names] =
 const entries = brief?.entries ?? [];
 const proposed = proposals?.items ?? [];
 const maintains = project?.maintainers.includes(ownerId) ?? false;
+const actors =
+  project === undefined
+    ? []
+    : await actorsOf(apiOf(env, Astro.request), Astro.request, project, ownerId, [...entries, ...proposed]);
 const full = entries.length >= maxBriefEntries;
 const staleCount = entries.filter((entry) => entry.superseded_by !== undefined).length;
 const capacityPct = Math.min(100, Math.round((entries.length / maxBriefEntries) * 100));
@@ -393,6 +398,7 @@ const threadLink = (threadId: string, messageId: string) =>
           withTitle
           types={["decision", "finding"]}
           values={values}
+          actors={actors}
           idempotencyKey={proposalKey}
           refused={refused}
         />

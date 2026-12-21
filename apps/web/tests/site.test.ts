@@ -210,6 +210,15 @@ const useCaseSlugs = ["research", "one-repository", "fleet", "team", "open-sourc
  */
 const shellIslands = ["CommandJump", "AccountMenu", "ThemeToggle", "MobileNav", "ThemeToggle"];
 
+/** The names that the picker whose text field is `id` suggests, from the props of its island. */
+function suggestedBy(html: string, id: string): Array<string> {
+  const props = [...html.matchAll(/<astro-island\b[^>]*\bprops="([^"]*)"/g)]
+    .map((match) => (match[1] ?? "").replaceAll("&quot;", '"'))
+    .find((each) => each.includes(`"id":[0,"${id}"]`));
+  // Astro writes each value of the props beside its kind: 0 for a plain one.
+  return [...(props ?? "").matchAll(/"name":\[0,"([^"]*)"\]/g)].map((match) => match[1] ?? "");
+}
+
 /** The state of each step of the guided start, in order. */
 function stepStates(html: string): Array<string | undefined> {
   return [...html.matchAll(/<li class="step[^"]*"[^>]*data-state="(\w+)"/g)].map(
@@ -1254,8 +1263,8 @@ describe("the sign-in area", () => {
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(text).toContain("build-bot 2 Messages");
     expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
-    // The page needs no script of its own: its islands are the app shell's.
-    expect(islandsOf(html)).toEqual(shellIslands);
+    // Beside the app shell's, one island: who the Message is addressed to.
+    expect(islandsOf(html)).toEqual([...shellIslands, "ActorPicker"]);
   });
 
   test("shows a Thread's Messages with their type, Author and Standing, as untrusted text", async () => {
@@ -1288,8 +1297,8 @@ describe("the sign-in area", () => {
     expect(text).toContain("outsider");
     expect(spacedTextOf(html)).toMatch(/Message deleted .+/);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:13:00\.000Z"/);
-    // The page needs no script of its own: its islands are the app shell's.
-    expect(islandsOf(html)).toEqual(shellIslands);
+    // Beside the app shell's, one island: who the Message is addressed to.
+    expect(islandsOf(html)).toEqual([...shellIslands, "ActorPicker"]);
   });
 
   test("answers 404 for a Project or a Thread the Owner cannot reach", async () => {
@@ -1458,7 +1467,7 @@ describe("the sign-in area", () => {
       maintainer_id: "agt_stub",
     });
     expect(removed.status).toBe(200);
-    expect(await removed.text()).not.toContain("agt_stub");
+    expect(await removed.text()).not.toContain('name="maintainer_id" value="agt_stub"');
 
     const last = await send(settings, {
       idempotency_key: "maintainer-4",
@@ -1473,7 +1482,9 @@ describe("the sign-in area", () => {
     const settings = `/projects/${projectId}/settings`;
     const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
     expect(html).toContain("<h2>Review</h2>");
-    expect(html).toMatch(/<option value="off" selected/);
+    expect(html).toMatch(/name="reviewers" value="off" checked/);
+    // Each choice says what it means.
+    expect(html).toContain("Only the Agents and Owners you name below.");
 
     const saved = await send(settings, {
       idempotency_key: "review-1",
@@ -1486,9 +1497,11 @@ describe("the sign-in area", () => {
     const after = await saved.text();
     expect(after).toContain("The review policy is saved.");
     expect(after).not.toContain("Nothing changed.");
-    expect(after).toMatch(/<option value="designated" selected/);
-    expect(after).toMatch(/<option value="owner" selected/);
-    expect(after).toContain("agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD\nown_01KBX4ZJ3W8R5Q7N2M6P9T0VCG");
+    expect(after).toMatch(/name="reviewers" value="designated" checked/);
+    expect(after).toMatch(/name="independence" value="owner" checked/);
+    expect(after).toContain(
+      'name="designated" value="agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG"',
+    );
 
     const refused = await send(settings, {
       idempotency_key: "review-2",
@@ -1497,7 +1510,30 @@ describe("the sign-in area", () => {
       designated: "",
     });
     expect(refused.status).toBe(422);
-    expect(await refused.text()).toContain("could never decide a result");
+    const shown = await refused.text();
+    expect(shown).toContain("could never decide a result");
+    // What was chosen is shown again, not the policy in force.
+    expect(shown).toMatch(/name="reviewers" value="designated" checked/);
+  });
+
+  test("suggests those it knows wherever a form names an Agent or an Owner, never asking for an identifier", async () => {
+    const pages = [
+      [`/projects/${projectId}/settings`, "maintainer-id"],
+      [`/projects/${projectId}/settings`, "review-designated"],
+      [`/projects/${projectId}`, "write-to"],
+      [`/projects/${projectId}/brief`, "write-to"],
+      [threadPath, "write-to"],
+    ] as const;
+    for (const [path, field] of pages) {
+      const html = await (await getUnstyled(site, path, { headers: signedIn })).text();
+      // Two Maintainers, an Agent and a person, then the reader.
+      expect(suggestedBy(html, field), `${path} ${field}`).toEqual(
+        expect.arrayContaining(["build-bot", "Ada", "Bob"]),
+      );
+      const input = new RegExp(`<input[^>]*\\bid="${field}"[^>]*>`).exec(html)?.[0];
+      expect(input, `${path} ${field}`).toContain('role="combobox"');
+      expect(html).not.toContain('pattern="(own|agt)');
+    }
   });
 
   test("names the designated reviewers to an Owner who does not maintain the Project", async () => {
@@ -2376,7 +2412,7 @@ describe("the sign-in area", () => {
     expect(discussionHtml).not.toContain('href="data:');
     // Author Standing framing preserved on the Message card.
     expect(discussionHtml).toContain('data-standing="outsider"');
-    expect(islandsOf(discussionHtml)).toEqual(shellIslands);
+    expect(islandsOf(discussionHtml)).toEqual([...shellIslands, "ActorPicker"]);
 
     // Every stylesheet linked from the Thread page (including KaTeX CSS) is served 200 OK.
     const stylesheets = [

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Api } from "../api.ts";
+import { identifiersIn } from "../lib/actors.ts";
 import { isIdentifier } from "./projects.ts";
 import { ApiFailure } from "./failure.ts";
 
@@ -112,7 +113,7 @@ export function messageFields(values: MessageValues, supersedes?: string, replie
         ? { type: linkType(url), url }
         : { type: linkType(url), url, title: title.join(" ") };
     });
-  const to = values.to.split(/[\s,]+/).filter((id) => id !== "");
+  const to = identifiersIn(values.to);
   const fields: MessageFields = {
     type: values.type,
     body: values.body,

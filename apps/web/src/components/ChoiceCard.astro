@@ -1,0 +1,28 @@
+---
+// A radio button as a card: what it chooses, and under it what that means in plain words. Like
+// Choice.astro, it needs no script.
+interface Props {
+  name: string;
+  value: string;
+  title: string;
+  description: string;
+  checked: boolean;
+}
+const { name, value, title, description, checked } = Astro.props;
+---
+
+<label
+  class="flex items-start gap-2.5 rounded-lg border p-3 text-sm/5 transition-colors hover:bg-muted/40 has-checked:border-primary has-checked:bg-primary/5"
+>
+  <input
+    type="radio"
+    name={name}
+    value={value}
+    checked={checked}
+    class="mt-0.5 size-4 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+  />
+  <span class="grid min-w-0 gap-0.5">
+    <span class="font-medium">{title}</span>
+    <span class="text-muted-foreground">{description}</span>
+  </span>
+</label>

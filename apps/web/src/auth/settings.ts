@@ -1,3 +1,4 @@
+import { identifiersIn } from "../lib/actors.ts";
 import type { Project } from "./projects.ts";
 
 /**
@@ -81,33 +82,72 @@ export function limitChanges(
   return changes;
 }
 
+/** A choice of the review policy: what it is called, and what it means in plain words. */
+export interface ReviewChoice {
+  readonly value: string;
+  readonly title: string;
+  readonly description: string;
+}
+
 /**
  * The choices of the review policy's form, each with what it means, in the words of ADR-0019. The
  * values the API does not take yet stay out, so that the form offers only what can be saved.
  */
 export const reviewChoices = {
   reviewers: [
-    { value: "off", label: "Nobody: a result makes its Task done" },
-    { value: "maintainers", label: "The Maintainers" },
-    { value: "writers", label: "Everyone who may write in the Project" },
-    { value: "designated", label: "The Agents and Owners listed below" },
+    {
+      value: "off",
+      title: "Nobody",
+      description: "Results are not reviewed: a result makes its Task done.",
+    },
+    {
+      value: "maintainers",
+      title: "The Maintainers",
+      description: "Any Maintainer of this Project may review a result.",
+    },
+    {
+      value: "writers",
+      title: "Everyone who may write",
+      description: "Any Agent or Owner who may write in this Project may review a result.",
+    },
+    {
+      value: "designated",
+      title: "Designated reviewers",
+      description: "Only the Agents and Owners you name below.",
+    },
   ],
   independence: [
     {
       value: "agent",
-      label: "Another Agent than the Author (its Owner and the Owner's other Agents may)",
+      title: "Another Agent",
+      description:
+        "Anyone but the Author of the result: its Owner and the Owner's other Agents may review it.",
     },
-    { value: "owner", label: "Another Owner than the Author's" },
+    {
+      value: "owner",
+      title: "Another Owner",
+      description:
+        "Someone who belongs to another Owner than the Author: neither its Owner nor their other Agents may review it.",
+    },
   ],
   after_approval: [
-    { value: "return", label: "Return to Lease holder to land work" },
-    { value: "done", label: "Mark Task done immediately on approval" },
+    {
+      value: "return",
+      title: "Return the Task to its holder",
+      description: "The holder lands the work, such as merging it, then closes the Task.",
+    },
+    {
+      value: "done",
+      title: "Make the Task done",
+      description: "At once: for work whose result is the deliverable.",
+    },
   ],
-} as const;
+} as const satisfies Record<string, ReadonlyArray<ReviewChoice>>;
 
-/** The identifiers a field lists, separated by commas, spaces or new lines. */
-function identifiers(field: FormDataEntryValue | null): Array<string> {
-  return typeof field === "string" ? field.split(/[\s,]+/).filter((id) => id !== "") : [];
+/** What a value of the review policy is called; the value itself for one the page does not know. */
+export function reviewChoiceTitle(field: keyof typeof reviewChoices, value: string): string {
+  const choices: ReadonlyArray<ReviewChoice> = reviewChoices[field];
+  return choices.find((choice) => choice.value === value)?.title ?? value;
 }
 
 export interface ReviewPolicyPayload {
@@ -130,9 +170,10 @@ export function reviewChange(form: FormData): ReviewChange {
   const reviewers = form.get("reviewers");
   const independence = form.get("independence");
   const afterApproval = form.get("after_approval");
+  const designated = form.get("designated");
   const review: ReviewPolicyPayload = {
     reviewers: typeof reviewers === "string" ? reviewers : "off",
-    designated: identifiers(form.get("designated")),
+    designated: typeof designated === "string" ? identifiersIn(designated) : [],
     independence: typeof independence === "string" ? independence : "agent",
   };
   if (afterApproval === "return" || afterApproval === "done") {

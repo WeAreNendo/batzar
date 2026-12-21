@@ -1,7 +1,8 @@
 ---
 import { env } from "cloudflare:workers";
 import { apiOf } from "../../../api.ts";
-import { Project, isIdentifier, readAsOwner } from "../../../auth/projects.ts";
+import { actorsOf } from "../../../auth/actors.ts";
+import { Project, ThreadPage, isIdentifier, readAsOwner } from "../../../auth/projects.ts";
 import { ownerNamesOf } from "../../../auth/names.ts";
 import { readSession, signedInHeaders } from "../../../auth/session.ts";
 import {
@@ -9,6 +10,7 @@ import {
   limitFields,
   limitValuesOf,
   reviewChange,
+  reviewChoiceTitle,
   reviewChoices,
   sourceOf,
 } from "../../../auth/settings.ts";
@@ -16,17 +18,24 @@ import type { LimitValues } from "../../../auth/settings.ts";
 import { keyOf, newKey, writeAsOwner } from "../../../auth/writes.ts";
 import type { WriteRefused } from "../../../auth/writes.ts";
 import ActorLabel from "../../../components/ActorLabel.astro";
+import ChoiceCard from "../../../components/ChoiceCard.astro";
 import NotFound from "../../../components/NotFound.astro";
 import Refusal from "../../../components/Refusal.astro";
 import Saved from "../../../components/Saved.astro";
 import AppPage from "../../../layouts/AppPage.astro";
+import { ActorPicker } from "@/components/batzar/actor-picker";
 import { ProjectSubnav } from "@/components/batzar/project-subnav";
 import { SettingsSection } from "@/components/batzar/settings-section";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
 import { code, linkButton } from "@/lib/styles";
 
 // Rendered for each request: the Maintainers, Review policy, Brakes, Export, and Deletion settings
@@ -124,11 +133,25 @@ const names =
     : await ownerNamesOf(apiOf(env, Astro.request), Astro.request);
 const parties = [...(project?.maintainers_standing ?? []), ...(project?.designated_standing ?? [])];
 const partyOf = (id: string) => parties.find(({ id: named }) => named === id);
+// The form of the review policy shows what was sent again after a refusal, else the policy in force.
+const policy =
+  project !== undefined && form !== undefined && refused !== undefined && changing === "review"
+    ? { ...project.review, ...reviewChange(form).review }
+    : project?.review;
+const threads =
+  project !== undefined && maintains
+    ? await readAsOwner(apiOf(env, Astro.request), Astro.request, `${path}/threads?limit=100`, ThreadPage).catch(() => undefined)
+    : undefined;
+const actors =
+  project !== undefined && maintains
+    ? await actorsOf(apiOf(env, Astro.request), Astro.request, project, ownerId, threads?.items ?? [])
+    : [];
+const refusedDesignation = refused !== undefined && changing === "maintainer_add";
 const refusedMaintainers = changing === "maintainer_add" || changing === "maintainer_remove";
 ---
 
 {
-  project === undefined ? (
+  project === undefined || policy === undefined ? (
     <NotFound
       title="No such Project"
       description="This address leads to no Project of your Workspaces."
@@ -196,18 +219,19 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
                 <FieldGroup>
                   <Field>
                     <FieldLabel htmlFor="maintainer-id">Designate a Maintainer</FieldLabel>
-                    <Input
+                    <ActorPicker
+                      client:load
                       id="maintainer-id"
                       name="maintainer_id"
+                      single
                       required
-                      pattern="(own|agt)_[0-9A-Z]{26}"
-                      aria-describedby="maintainer-id-note"
-                      defaultValue={
-                        refusedMaintainers && changing === "maintainer_add" ? maintainerId : ""
-                      }
+                      actors={actors}
+                      describedBy="maintainer-id-note"
+                      invalid={refusedDesignation}
+                      defaultValue={refusedDesignation ? maintainerId : ""}
                     />
                     <FieldDescription id="maintainer-id-note">
-                      By identifier: own_… for an Owner, agt_… for an Agent.
+                      An Owner or an Agent. Search by name, or paste an identifier.
                     </FieldDescription>
                   </Field>
                   <div>
@@ -232,49 +256,45 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
                 <input type="hidden" name="idempotency_key" value={formKey} />
                 <input type="hidden" name="form" value="review" />
                 <FieldGroup>
-                  <Field>
-                    <FieldLabel htmlFor="review-reviewers">Reviewers</FieldLabel>
-                    <NativeSelect id="review-reviewers" name="reviewers">
-                      {reviewChoices.reviewers.map(({ value, label }) => (
-                        <option value={value} selected={project.review.reviewers === value}>
-                          {label}
-                        </option>
+                  <FieldSet>
+                    <FieldLegend variant="label">Who reviews</FieldLegend>
+                    <div class="grid gap-2">
+                      {reviewChoices.reviewers.map((choice) => (
+                        <ChoiceCard name="reviewers" {...choice} checked={policy.reviewers === choice.value} />
                       ))}
-                    </NativeSelect>
-                  </Field>
+                    </div>
+                  </FieldSet>
                   <Field>
                     <FieldLabel htmlFor="review-designated">Designated reviewers</FieldLabel>
-                    <Textarea
+                    <ActorPicker
+                      client:load
                       id="review-designated"
                       name="designated"
-                      rows={2}
-                      defaultValue={project.review.designated.join("\n")}
-                      aria-describedby="review-designated-note"
+                      actors={actors}
+                      defaultValue={policy.designated.join(" ")}
+                      describedBy="review-designated-note"
                     />
                     <FieldDescription id="review-designated-note">
-                      By identifier, agt_… or own_…, one per line.
+                      Who reviews when you choose “Designated reviewers”, at most 20. Search by name,
+                      or paste an identifier.
                     </FieldDescription>
                   </Field>
-                  <Field>
-                    <FieldLabel htmlFor="review-independence">Independence of a reviewer</FieldLabel>
-                    <NativeSelect id="review-independence" name="independence">
-                      {reviewChoices.independence.map(({ value, label }) => (
-                        <option value={value} selected={project.review.independence === value}>
-                          {label}
-                        </option>
+                  <FieldSet>
+                    <FieldLegend variant="label">How independent a reviewer must be</FieldLegend>
+                    <div class="grid gap-2">
+                      {reviewChoices.independence.map((choice) => (
+                        <ChoiceCard name="independence" {...choice} checked={policy.independence === choice.value} />
                       ))}
-                    </NativeSelect>
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="review-after-approval">After approval</FieldLabel>
-                    <NativeSelect id="review-after-approval" name="after_approval">
-                      {reviewChoices.after_approval.map(({ value, label }) => (
-                        <option value={value} selected={project.review.after_approval === value}>
-                          {label}
-                        </option>
+                    </div>
+                  </FieldSet>
+                  <FieldSet>
+                    <FieldLegend variant="label">What an approval does</FieldLegend>
+                    <div class="grid gap-2">
+                      {reviewChoices.after_approval.map((choice) => (
+                        <ChoiceCard name="after_approval" {...choice} checked={policy.after_approval === choice.value} />
                       ))}
-                    </NativeSelect>
-                  </Field>
+                    </div>
+                  </FieldSet>
                   <div>
                     <Button type="submit">Save the review policy</Button>
                   </div>
@@ -285,8 +305,7 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
                 <li class="py-2.5 first:pt-0">
                   Reviewers:{" "}
                   <strong class="font-medium">
-                    {reviewChoices.reviewers.find(({ value }) => value === project.review.reviewers)
-                      ?.label ?? project.review.reviewers}
+                    {reviewChoiceTitle("reviewers", project.review.reviewers)}
                   </strong>
                 </li>
                 {project.review.designated.length > 0 && (
@@ -304,8 +323,8 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
                     ))}
                   </li>
                 )}
-                <li class="py-2.5">Independence: {project.review.independence}</li>
-                <li class="py-2.5 last:pb-0">After approval: {project.review.after_approval}</li>
+                <li class="py-2.5">Independence: {reviewChoiceTitle("independence", project.review.independence)}</li>
+                <li class="py-2.5 last:pb-0">After approval: {reviewChoiceTitle("after_approval", project.review.after_approval)}</li>
               </ul>
             )}
           </div>

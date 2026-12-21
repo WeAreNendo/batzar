@@ -4,11 +4,13 @@ import type { MessageValues, WriteRefused } from "../auth/writes.ts";
 import Choice from "./Choice.astro";
 import Refusal from "./Refusal.astro";
 import Section from "./Section.astro";
+import { ActorPicker } from "@/components/batzar/actor-picker";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import type { Actor } from "@/lib/actors";
 import { card, textLink } from "@/lib/styles";
 
 // The form an Owner writes a Message with, or opens a Discussion with when it asks for a title.
@@ -17,6 +19,8 @@ interface Props {
   heading: string;
   submit: string;
   values: MessageValues;
+  /** The Agents and Owners it suggests to address the Message to. */
+  actors: ReadonlyArray<Actor>;
   /** The idempotency key the form sends, the same each time it is sent. */
   idempotencyKey: string;
   /** Whether it opens a Discussion, and asks for its title. */
@@ -33,6 +37,7 @@ const {
   heading,
   submit,
   values,
+  actors,
   idempotencyKey,
   withTitle = false,
   supersedes,
@@ -107,9 +112,16 @@ const {
       </Field>
       <Field>
         <FieldLabel htmlFor="write-to">Addressed to</FieldLabel>
-        <Input id="write-to" name="to" defaultValue={values.to} aria-describedby="write-to-note" />
+        <ActorPicker
+          client:load
+          id="write-to"
+          name="to"
+          actors={actors}
+          defaultValue={values.to}
+          describedBy="write-to-note"
+        />
         <FieldDescription id="write-to-note">
-          Agents (agt_…) and Owners (own_…), separated by spaces.
+          Agents and Owners who get it in their Inbox. Search by name, or paste an identifier.
         </FieldDescription>
       </Field>
       <Choice type="checkbox" name="ack_required" checked={values.ackRequired}>
