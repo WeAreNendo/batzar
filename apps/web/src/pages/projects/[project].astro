@@ -5,9 +5,7 @@ import {
   ClipboardCheckIcon,
   TimerIcon,
   BotIcon,
-  CalendarClockIcon,
   ChevronRightIcon,
-  HelpCircleIcon,
   ListTodoIcon,
   MessagesSquareIcon,
   PinIcon,
@@ -34,6 +32,7 @@ import MessageBody from "../../components/MessageBody.astro";
 import NotFound from "../../components/NotFound.astro";
 import Section from "../../components/Section.astro";
 import TaskBadges from "../../components/TaskBadges.astro";
+import TaskGates from "../../components/TaskGates.astro";
 import TaskLease from "../../components/TaskLease.astro";
 import AppPage from "../../layouts/AppPage.astro";
 import { MessageTypeBadge, PriorityBadge } from "@/components/batzar/badges";
@@ -343,10 +342,7 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
               </EmptyState>
             ) : (
               <ul class={rows}>
-                {tasks.map((task) => {
-                  const hasQuestionGate = task.waiting_on?.some((gate) => gate.kind === "question");
-                  const dateGate = task.waiting_on?.find((gate) => gate.kind === "date")?.at;
-                  return (
+                {tasks.map((task) => (
                     <li class="relative grid gap-1.5 px-4 py-3 text-sm hover:bg-accent/40">
                       <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
                         <a href={threadLink(task.id)} class={`${rowLink} font-medium`}>
@@ -354,18 +350,7 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
                         </a>{" "}
                         <TaskBadges task={task} />
                         {task.priority !== undefined && <PriorityBadge priority={task.priority} />}
-                        {hasQuestionGate && (
-                          <Badge variant="outline">
-                            <HelpCircleIcon data-icon="inline-start" />
-                            Question gate
-                          </Badge>
-                        )}
-                        {dateGate !== undefined && (
-                          <Badge variant="outline">
-                            <CalendarClockIcon data-icon="inline-start" />
-                            Not before <RelativeTime date={dateGate} />
-                          </Badge>
-                        )}
+                        <TaskGates task={task} />
                       </div>
                       <p class="text-xs/relaxed text-muted-foreground">
                         <TaskLease task={task} />
@@ -377,8 +362,7 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
                         )}
                       </p>
                     </li>
-                  );
-                })}
+                ))}
               </ul>
             )}
             {taskView === null && activeTasks.length > tasks.length && (

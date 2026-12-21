@@ -1371,6 +1371,34 @@ describe("the sign-in area", () => {
     expect(spacedTextOf(quiet)).toContain("Needs attention Nothing now: no Agent calls for help");
   });
 
+  test("shows a Board of the Tasks by state, with those done in the last 7 days", async () => {
+    const response = await getUnstyled(site, `/projects/${projectId}/board`, { headers: signedIn });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(islandsOf(html)).toEqual(shellIslands);
+    const columns = html
+      .split(/(?=<section[^>]*data-column=)/)
+      .slice(1)
+      .map(spacedTextOf);
+    expect(columns).toEqual([
+      expect.stringMatching(/^Ready 1 Pick a &lt;i&gt;host&lt;\/i&gt; .*Approved/),
+      expect.stringMatching(/^Leased 1 Move to Astro .*build-bot .*Calls for help/),
+      expect.stringMatching(/^In review 1 Write the &lt;b&gt;docs&lt;\/b&gt;/),
+      "Waiting 1 Choose a font Urgent Question gate",
+      expect.stringMatching(/^Done, last 7 days 1 Write the plan .*Done 2 days ago/),
+    ]);
+    expect(linksOf(html)).toContainEqual([
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW1`,
+      "Choose a font",
+    ]);
+    const overview = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
+    expect(linksOf(overview)).toContainEqual([`/projects/${projectId}/board`, "Board"]);
+    const missing = await getUnstyled(site, "/projects/not-an-id/board", { headers: signedIn });
+    expect(missing.status).toBe(404);
+  });
+
   test("lists the Threads the latest first, of either kind or the Discussions only", async () => {
     expect(await recentThreadsOf(site, "")).toMatch(
       /Recent Threads .*Move to Astro Task .* Discussion /,
@@ -2016,6 +2044,7 @@ describe("the sign-in area", () => {
       "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC",
       "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM",
       readyId,
+      "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW1",
     ]);
     // A title an Author wrote is shown as text.
     expect(html).toContain("Pick a &lt;i&gt;host&lt;/i&gt;");
@@ -2145,7 +2174,7 @@ describe("the sign-in area", () => {
     const dependable = /<select [^>]*name="depends_on">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     expect(
       [...dependable.matchAll(/<option value="(thr_[^"]+)"/g)].map((match) => match[1]),
-    ).toEqual([readyId]);
+    ).toEqual([readyId, "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW1"]);
     expect(html).toContain("<h3>Cancel Task</h3>");
     // The Task's result is not in review: nothing to review.
     expect(html).not.toContain("Review its result");
@@ -2200,7 +2229,7 @@ describe("the sign-in area", () => {
     // Any other Task not closed may replace it.
     expect(
       [...replacing.matchAll(/<option value="(thr_[^"]+)"/g)].map((match) => match[1]).sort(),
-    ).toEqual(["thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM", readyId]);
+    ).toEqual(["thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM", readyId, "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW1"]);
 
     const task = `/v1/projects/${projectId}/tasks/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`;
     const writes: Array<[Record<string, string>, string, unknown]> = [
@@ -2840,6 +2869,7 @@ describe("the sign-in area", () => {
       `/projects/${projectId}`,
       `/projects/${projectId}/settings`,
       `/projects/${projectId}/brief`,
+      `/projects/${projectId}/board`,
       `/projects/${projectId}/new-task`,
       `/projects/${projectId}/new-discussion`,
       threadPath,

@@ -1,5 +1,6 @@
+import type { z } from "zod";
 import type { Api } from "../api.ts";
-import { TaskPage, readAsOwner } from "./projects.ts";
+import { TaskPage, priorities, readAsOwner } from "./projects.ts";
 import type { Task } from "./projects.ts";
 
 /**
@@ -11,31 +12,59 @@ import type { Task } from "./projects.ts";
 /** The states of a Task that is not closed, those under way first. */
 const activeStates = ["in_progress", "in_review", "open"] as const;
 
-/** The Tasks of a Project not closed yet, those under way first, and whether some were left out. */
-export interface ActiveTasks {
+/** Tasks of a Project, and whether some were left out. */
+export interface TasksRead {
   readonly tasks: ReadonlyArray<Task>;
   readonly more: boolean;
 }
 
-/** Reads the Tasks not closed yet of the Project `projectId`, 100 of each state at most. */
+/** Reads up to `pages` pages of 100 Tasks of the Project `projectId` that `filter` keeps. */
+async function readTasks(
+  api: Api,
+  request: Request,
+  projectId: string,
+  filter: Record<string, string>,
+  pages: number,
+): Promise<TasksRead> {
+  const tasks: Array<Task> = [];
+  let next: string | null = null;
+  for (let read = 0; read < pages; read += 1) {
+    const query: URLSearchParams = new URLSearchParams({ ...filter, limit: "100" });
+    if (next !== null) {
+      query.set("page_token", next);
+    }
+    // Each page follows from the one before.
+    const page: z.infer<typeof TaskPage> | undefined = await readAsOwner(
+      api,
+      request,
+      `/v1/projects/${projectId}/tasks?${query}`,
+      TaskPage,
+    );
+    tasks.push(...(page?.items ?? []));
+    next = page?.next_page ?? null;
+    if (next === null) {
+      break;
+    }
+  }
+  return { tasks, more: next !== null };
+}
+
+/**
+ * Reads the Tasks not closed yet of the Project `projectId`, those under way first: 100 of each state
+ * at most, or more with `pages`.
+ */
 export async function activeTasksOf(
   api: Api,
   request: Request,
   projectId: string,
-): Promise<ActiveTasks> {
-  const pages = await Promise.all(
-    activeStates.map((state) =>
-      readAsOwner(
-        api,
-        request,
-        `/v1/projects/${projectId}/tasks?state=${state}&limit=100`,
-        TaskPage,
-      ),
-    ),
+  pages = 1,
+): Promise<TasksRead> {
+  const read = await Promise.all(
+    activeStates.map((state) => readTasks(api, request, projectId, { state }, pages)),
   );
   return {
-    tasks: pages.flatMap((page) => page?.items ?? []),
-    more: pages.some((page) => page !== undefined && page.next_page !== null),
+    tasks: read.flatMap(({ tasks }) => tasks),
+    more: read.some(({ more }) => more),
   };
 }
 
@@ -61,5 +90,58 @@ export function attentionOf(tasks: ReadonlyArray<Task>, now: Date): Attention {
         task.lease !== undefined &&
         Date.parse(task.lease.expires_at) - now.getTime() <= lapsesSoonMs,
     ),
+  };
+}
+
+/** How far back the Board shows the Tasks done. */
+export const doneSinceDays = 7;
+
+/** The most pages of 100 Tasks the Board reads of each state. */
+const boardPages = 10;
+
+/** The columns of the Board of a Project, in the order work goes through them. */
+export interface Board {
+  readonly ready: ReadonlyArray<Task>;
+  readonly leased: ReadonlyArray<Task>;
+  readonly review: ReadonlyArray<Task>;
+  readonly waiting: ReadonlyArray<Task>;
+  readonly done: ReadonlyArray<Task>;
+  /** Whether a Project has more Tasks than the Board reads. */
+  readonly more: boolean;
+}
+
+/** How urgent a Task is, 0 for the most urgent. */
+function rankOf(task: Task): number {
+  return priorities.indexOf(task.priority ?? "normal");
+}
+
+/** The order Tasks are taken in: by priority, then the oldest first, as the API lists them. */
+function inOrderTaken(tasks: ReadonlyArray<Task>): Array<Task> {
+  return tasks.toSorted((a, b) => rankOf(a) - rankOf(b));
+}
+
+/** The Tasks not closed yet of the Project `projectId`, and those done in the last days, by column. */
+export async function boardOf(
+  api: Api,
+  request: Request,
+  projectId: string,
+  now: Date,
+): Promise<Board> {
+  const since = new Date(now.getTime() - doneSinceDays * 24 * 60 * 60 * 1000).toISOString();
+  const [active, done] = await Promise.all([
+    activeTasksOf(api, request, projectId, boardPages),
+    readTasks(api, request, projectId, { state: "done", changed_since: since }, boardPages),
+  ]);
+  const inState = (state: Task["state"]) => active.tasks.filter((task) => task.state === state);
+  return {
+    ready: inOrderTaken(inState("open").filter((task) => task.ready)),
+    leased: inOrderTaken(inState("in_progress")),
+    review: inOrderTaken(inState("in_review")),
+    waiting: inOrderTaken(inState("open").filter((task) => !task.ready)),
+    // An API that does not know `changed_since` yet lists every Task done.
+    done: done.tasks
+      .filter((task) => task.changed_at >= since)
+      .toSorted((a, b) => b.changed_at.localeCompare(a.changed_at)),
+    more: active.more || done.more,
   };
 }

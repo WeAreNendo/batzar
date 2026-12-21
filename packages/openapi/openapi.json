@@ -4520,6 +4520,18 @@
           {
             "schema": {
               "type": "string",
+              "format": "date-time",
+              "description": "Only the Tasks last changed at this time or later, such as, with `state=done`, those done this week.",
+              "example": "2026-12-14T00:00:00Z"
+            },
+            "required": false,
+            "description": "Only the Tasks last changed at this time or later, such as, with `state=done`, those done this week.",
+            "name": "changed_since",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "The next_page of the previous answer; left out for the first page."
             },
             "required": false,

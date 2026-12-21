@@ -1,0 +1,138 @@
+---
+import { env } from "cloudflare:workers";
+import { AlertTriangleIcon } from "lucide-react";
+import { apiOf } from "../../../api.ts";
+import { boardOf, doneSinceDays } from "../../../auth/overview.ts";
+import { Project, isIdentifier, readAsOwner } from "../../../auth/projects.ts";
+import { readSession, signedInHeaders } from "../../../auth/session.ts";
+import { openDependencies } from "../../../auth/tasks.ts";
+import NotFound from "../../../components/NotFound.astro";
+import RelativeTime from "../../../components/RelativeTime.astro";
+import TaskGates from "../../../components/TaskGates.astro";
+import AppPage from "../../../layouts/AppPage.astro";
+import {
+  DependencyBadge,
+  LeaseBadge,
+  PriorityBadge,
+  ReviewBadge,
+} from "@/components/batzar/badges";
+import { ProjectSubnav } from "@/components/batzar/project-subnav";
+import { rowLink } from "@/lib/styles";
+
+// Rendered for each request: the Tasks of one Project of the signed-in Owner, a column for each
+// state. It is read only: a card opens its Task.
+export const prerender = false;
+
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
+if (signedIn === undefined) {
+  return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+}
+signedInHeaders(Astro.response.headers, signedIn.setCookies);
+
+const id = Astro.params.project;
+const project = isIdentifier(id)
+  ? await readAsOwner(api, Astro.request, `/v1/projects/${id}`, Project)
+  : undefined;
+if (project === undefined) {
+  Astro.response.status = 404;
+}
+const now = new Date();
+const board = project === undefined ? undefined : await boardOf(api, Astro.request, project.id, now);
+const columns =
+  board === undefined
+    ? []
+    : [
+        { key: "ready", title: "Ready", tasks: board.ready },
+        { key: "leased", title: "Leased", tasks: board.leased },
+        { key: "review", title: "In review", tasks: board.review },
+        { key: "waiting", title: "Waiting", tasks: board.waiting },
+        { key: "done", title: `Done, last ${doneSinceDays} days`, tasks: board.done },
+      ];
+---
+
+{
+  project === undefined ? (
+    <NotFound
+      title="No such Project"
+      description="This address leads to no Project of your Workspaces."
+    />
+  ) : (
+    <AppPage
+      title={`Board of ${project.name}`}
+      heading="Board"
+      maxWidth="max-w-none"
+      trail={[
+        { name: "Projects", path: "/projects" },
+        { name: project.name, path: `/projects/${project.id}` },
+        { name: "Board", path: `/projects/${project.id}/board` },
+      ]}
+    >
+      <Fragment slot="lead">
+        <p>Every Task not closed yet, by state. The ready ones are in the order they are taken.</p>
+        {board?.more === true && <p>This Project has more Tasks than the Board shows.</p>}
+      </Fragment>
+      <Fragment slot="subnav">
+        <ProjectSubnav projectId={project.id} active="board" />
+      </Fragment>
+
+      <div class="mt-6 grid items-start gap-x-4 gap-y-8 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        {columns.map((column) => (
+          <section class="column min-w-0" data-column={column.key} aria-labelledby={`${column.key}-title`}>
+            <h2 id={`${column.key}-title`} class="flex items-center gap-2 text-sm font-semibold">
+              {column.title}
+              <span class="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                {column.tasks.length}
+              </span>
+            </h2>
+            {column.tasks.length === 0 ? (
+              <p class="mt-3 text-sm text-muted-foreground">None</p>
+            ) : (
+              <ul class="mt-3 grid gap-2">
+                {column.tasks.map((task) => {
+                  const waitsOn = openDependencies(task);
+                  return (
+                    <li class="relative grid gap-2 rounded-xl border bg-card p-3 text-sm text-card-foreground hover:bg-accent/40">
+                      <a href={`/projects/${project.id}/threads/${task.id}`} class={rowLink}>
+                        {task.title}
+                      </a>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        {task.priority !== undefined && <PriorityBadge priority={task.priority} />}
+                        {column.key !== "done" && (
+                          <>
+                            {task.lease !== undefined && (
+                              <LeaseBadge
+                                holder={task.lease.agent_handle}
+                                lapse={{ at: new Date(task.lease.expires_at), now }}
+                              />
+                            )}
+                            {task.approved !== undefined && <ReviewBadge state="approve" />}
+                            {waitsOn > 0 && <DependencyBadge waitsOn={waitsOn} />}
+                            <TaskGates task={task} />
+                          </>
+                        )}
+                      </div>
+                      {task.call_for_help !== undefined && (
+                        <p class="flex items-center gap-1.5 text-xs font-medium text-destructive">
+                          <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>
+                            Calls for help · <RelativeTime date={task.call_for_help.since} />
+                          </span>
+                        </p>
+                      )}
+                      {column.key === "done" && (
+                        <p class="text-xs text-muted-foreground">
+                          Done <RelativeTime date={task.changed_at} />
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        ))}
+      </div>
+    </AppPage>
+  )
+}
