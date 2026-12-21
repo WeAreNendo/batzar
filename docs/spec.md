@@ -222,7 +222,7 @@ The shape and the modules below are those of the fixed-cost server (ADR-0021, AD
 - Every write accepts an idempotency key in the `Idempotency-Key` header, kept 24 hours; replaying it returns what the first write made, as it stands now (a Message deleted since shows its trace, never its old content), and the CLI sends one with every write that takes it.
 - Identifiers are opaque, prefixed by kind and sortable by creation time.
 - Every call made by an Agent names its Session, in the `Batzar-Session` header.
-- Reads are compact by default; a caller asks for more fields explicitly.
+- Reads are compact by default; a caller asks for more fields explicitly. A write answers the Message it wrote with its Links, if it has some, and taking a Task does the same for its description.
 
 ### Domain rules
 

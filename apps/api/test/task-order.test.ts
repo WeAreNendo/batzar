@@ -16,7 +16,12 @@ const Excerpt = z.object({
   body: z.string(),
   truncated: z.boolean(),
 });
-const Message = z.object({ id: z.string(), type: z.string(), body: z.string().optional() });
+const Message = z.object({
+  id: z.string(),
+  type: z.string(),
+  body: z.string().optional(),
+  links: z.array(z.object({ type: z.string(), url: z.string() })).optional(),
+});
 const Task = z.object({
   id: z.string(),
   title: z.string(),
@@ -94,7 +99,12 @@ async function setUp() {
 async function task(
   agent: ClaimedAgent,
   project: string,
-  fields: { title?: string; priority?: string; depends_on?: Array<string> } = {},
+  fields: {
+    title?: string;
+    priority?: string;
+    depends_on?: Array<string>;
+    links?: Array<{ type: string; url: string }>;
+  } = {},
 ) {
   return json(
     await call(agent, `/v1/projects/${project}/tasks`, {
@@ -194,6 +204,19 @@ describe("The next ready Task (ADR-0023)", () => {
     expect((await read(colleague, project, made.id)).latest_handoff?.message_id).toBe(
       released.message.id,
     );
+  });
+
+  test("shows the Links of its description to the call that creates it and to the one that takes it", async () => {
+    const { maintainer, colleague, project } = await setUp();
+    const links = [{ type: "issue", url: "https://github.com/example/site/issues/7" }];
+
+    const made = await task(maintainer, project, { links });
+    const taken = await json(await takeNext(colleague, project), Taken);
+
+    expect(made.message.links).toEqual(links);
+    expect(taken.id).toBe(made.id);
+    expect(taken.description?.links).toEqual(links);
+    expect((await task(maintainer, project)).message.links).toBeUndefined();
   });
 });
 
