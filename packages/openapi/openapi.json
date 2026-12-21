@@ -3864,7 +3864,7 @@
       "get": {
         "operationId": "thread_list",
         "summary": "List the Threads of a Project",
-        "description": "Lists the Threads of a Project you may reach, oldest first.",
+        "description": "Lists the Threads of a Project you may reach, oldest first unless `order` says otherwise.",
         "tags": [
           "thread"
         ],
@@ -3905,6 +3905,35 @@
             "required": false,
             "description": "How many Threads a page holds, 20 if left out, 100 at most.",
             "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "discussion",
+                "task"
+              ],
+              "description": "Only the Threads of this kind."
+            },
+            "required": false,
+            "description": "Only the Threads of this kind.",
+            "name": "kind",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "oldest_first",
+                "latest_first"
+              ],
+              "default": "oldest_first",
+              "description": "`oldest_first`, the default, or `latest_first`, by when each Thread was opened. Keep the same `order` and `kind` from one page to the next."
+            },
+            "required": false,
+            "description": "`oldest_first`, the default, or `latest_first`, by when each Thread was opened. Keep the same `order` and `kind` from one page to the next.",
+            "name": "order",
             "in": "query"
           }
         ],

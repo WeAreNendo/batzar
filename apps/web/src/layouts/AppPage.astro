@@ -21,7 +21,8 @@ const { title, description, heading = title, trail, maxWidth = "max-w-5xl" } = A
   <div class:list={["mx-auto w-full px-4 py-8 sm:px-6 md:px-10 md:py-10", maxWidth]}>
     {trail !== undefined && <div class="mb-3"><Breadcrumbs trail={trail} /></div>}
     <div class="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-      <div class="min-w-0 flex-1">
+      {/* Rather than narrow below this, on a phone, it leaves the actions the next line. */}
+      <div class="min-w-48 flex-1">
         <h1 class="min-w-0 text-2xl font-semibold tracking-tight text-balance wrap-anywhere">{heading}</h1>
         {
           Astro.slots.has("lead") && (

@@ -248,6 +248,15 @@ function stepsText(html: string): Array<string> {
   return [...html.matchAll(/<li class="step.*?<\/li>/gs)].map(([step]) => spacedTextOf(step));
 }
 
+/** What the overview of the Project says of its Threads, with `query` in its address. */
+async function recentThreadsOf(site: Site, query: string): Promise<string> {
+  const response = await getUnstyled(site, `/projects/${projectId}${query}`, {
+    headers: signedIn,
+  });
+  const html = await response.text();
+  return spacedTextOf(html.slice(html.indexOf('id="threads"'), html.indexOf("<h2>Brief</h2>")));
+}
+
 /** The links of a page marked as the current page. */
 function currentLinks(html: string): Array<string | undefined> {
   return [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)].map((match) => match[1]);
@@ -974,7 +983,7 @@ describe("the sign-in area", () => {
     expect(html).toContain("2 of 3 done");
     expect(stepStates(html)).toEqual(["done", "done", "current"]);
     const [link] = linksOf(html).filter(([, text]) => text === "Create a Task");
-    expect(link?.[0]).toMatch(/^\/projects\/prj_\w+#new-task$/);
+    expect(link?.[0]).toMatch(/^\/projects\/prj_\w+\/new-task$/);
     expect(html.indexOf("Open the Inbox")).toBeGreaterThan(html.indexOf("Create a Task"));
   });
 
@@ -1339,8 +1348,36 @@ describe("the sign-in area", () => {
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(text).toContain("build-bot 2 Messages");
     expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
-    // Beside the app shell's, one island: the form that writes a Message.
-    expect(islandsOf(html)).toEqual([...shellIslands, "DiscussionForm"]);
+    // Beside the app shell's, one island: the dialogs that create a Task and open a Discussion.
+    expect(islandsOf(html)).toEqual([...shellIslands, "ProjectDialogs"]);
+  });
+
+  test("puts first what needs someone in a Project: calls for help, results to review, Leases about to lapse", async () => {
+    const html = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
+    const from = html.indexOf("<h2>Needs attention</h2>");
+    expect(from).toBeGreaterThan(-1);
+    const attention = html.slice(from, html.indexOf('id="tasks-title"'));
+    const text = spacedTextOf(attention);
+    expect(text).toMatch(/1 Call for help .*1 Result to review .*2 Leases about to lapse/);
+    expect(linksOf(attention)).toContainEqual([
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD#write`,
+      expect.stringContaining("Answer"),
+    ]);
+    const quiet = await (
+      await getUnstyled(site, `/projects/${emptyProjectId}`, { headers: signedIn })
+    ).text();
+    expect(spacedTextOf(quiet)).toContain("Needs attention Nothing now: no Agent calls for help");
+  });
+
+  test("lists the Threads the latest first, of either kind or the Discussions only", async () => {
+    expect(await recentThreadsOf(site, "")).toMatch(
+      /Recent Threads .*Move to Astro Task .* Discussion /,
+    );
+    const discussions = await recentThreadsOf(site, "?threads=discussion");
+    expect(discussions).toContain("bundler? Discussion");
+    expect(discussions).not.toContain("Move to Astro");
   });
 
   test("shows a Thread's Messages with their type, Author and Standing, as untrusted text", async () => {
@@ -1411,11 +1448,11 @@ describe("the sign-in area", () => {
 
   test("offers the Owner a form to open a Discussion, which leads to it once opened", async () => {
     const html = await (
-      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+      await getUnstyled(site, `/projects/${projectId}/new-discussion`, { headers: signedIn })
     ).text();
     expect(html).toContain("<h2>Open a Discussion</h2>");
     expect(html).toMatch(/<form method="post">/);
-    expect(html).toMatch(/<input type="hidden" name="idempotency_key" value="[0-9a-f-]{36}">/);
+    expect(html).toMatch(/<input type="hidden" name="idempotency_key" value="[0-9a-f-]{36}"/);
     expect(html).toContain('name="title"');
     // What to do comes first, with none chosen, then the title and the body.
     expect(typesOf(html)).toEqual({
@@ -1425,7 +1462,7 @@ describe("the sign-in area", () => {
     const opening = html.slice(html.indexOf("Open a Discussion</h2>"));
     expect(opening).toMatch(/name="type".*name="title".*name="body"/s);
 
-    const response = await send(`/projects/${projectId}`, {
+    const response = await send(`/projects/${projectId}/new-discussion`, {
       intent: "write",
       idempotency_key: "form-1",
       title: "Which host?",
@@ -1605,7 +1642,7 @@ describe("the sign-in area", () => {
     const pages = [
       [`/projects/${projectId}/settings`, "maintainer-id"],
       [`/projects/${projectId}/settings`, "review-designated"],
-      [`/projects/${projectId}`, "write-to"],
+      [`/projects/${projectId}/new-discussion`, "write-to"],
       [`/projects/${projectId}/brief`, "write-to"],
       [threadPath, "write-to"],
     ] as const;
@@ -1640,7 +1677,7 @@ describe("the sign-in area", () => {
     const project = await (
       await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
     ).text();
-    expect(project).toContain(`<a href="${briefPage}">Keep the Brief</a>`);
+    expect(linksOf(project)).toContainEqual([briefPage, expect.stringContaining("Edit")]);
     const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
     expect(html).toContain("<h1>Brief</h1>");
     expect(html).toMatch(/<h2>\s*Pinned, 2 of 50\s*<\/h2>/);
@@ -1719,7 +1756,10 @@ describe("the sign-in area", () => {
     const project = await (
       await getUnstyled(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE", { headers: signedIn })
     ).text();
-    expect(project).toContain(`<a href="${briefPage}">Proposals for the Brief</a>`);
+    expect(linksOf(project)).toContainEqual([
+      `${briefPage}#write`,
+      expect.stringContaining("Propose"),
+    ]);
     const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
     expect(html).toContain("Rspack builds in half the time.");
     expect(html).toContain("you propose.");
@@ -1933,7 +1973,7 @@ describe("the sign-in area", () => {
   });
 
   test("says when to write again past the write quota", async () => {
-    const response = await send(`/projects/${projectId}`, {
+    const response = await send(`/projects/${projectId}/new-discussion`, {
       intent: "write",
       idempotency_key: "form-7",
       title: "Again",
@@ -1965,7 +2005,7 @@ describe("the sign-in area", () => {
 
   test("offers the Owner a form to create a Task that waits on Tasks not closed, which leads to it once created", async () => {
     const html = await (
-      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+      await getUnstyled(site, `/projects/${projectId}/new-task`, { headers: signedIn })
     ).text();
     expect(html).toContain("<h2>Create a Task</h2>");
     expect(html).toContain('<input type="hidden" name="intent" value="create_task">');
@@ -1980,7 +2020,7 @@ describe("the sign-in area", () => {
     // A title an Author wrote is shown as text.
     expect(html).toContain("Pick a &lt;i&gt;host&lt;/i&gt;");
 
-    const refused = await getUnstyled(site, `/projects/${projectId}`, {
+    const refused = await getUnstyled(site, `/projects/${projectId}/new-task`, {
       method: "POST",
       headers: {
         ...signedIn,
@@ -2009,9 +2049,9 @@ describe("the sign-in area", () => {
     });
     // The form is shown again with what was typed and ticked, and the same idempotency key.
     expect(shown).toContain('value="task-1"');
-    expect(shown).toMatch(new RegExp(`value="${readyId}" checked`));
+    expect(shown).toMatch(new RegExp(`<input[^>]*checked=""[^>]*value="${readyId}"`));
 
-    const created = await send(`/projects/${projectId}`, {
+    const created = await send(`/projects/${projectId}/new-task`, {
       intent: "create_task",
       idempotency_key: "task-2",
       title: "Ship it",
@@ -2021,6 +2061,50 @@ describe("the sign-in area", () => {
     expect(created.headers.get("Location")).toBe(
       `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VNT`,
     );
+  });
+
+  test("answers a dialog that sent one of these forms with the address of what it wrote, or the refusal", async () => {
+    const sent = async (page: string, fields: Record<string, string>) => {
+      const response = await get(site, `/projects/${projectId}/${page}`, {
+        method: "POST",
+        headers: {
+          ...signedIn,
+          accept: "application/json",
+          origin: new URL(await site.url).origin,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams(fields).toString(),
+      });
+      return [response.status, await response.json()];
+    };
+    expect(
+      await sent("new-task", {
+        idempotency_key: "dialog-1",
+        title: "Ship it",
+        description: "Once the host is picked.",
+      }),
+    ).toEqual([201, { address: `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VNT` }]);
+    expect(
+      await sent("new-discussion", {
+        idempotency_key: "dialog-2",
+        title: "Which host?",
+        type: "question",
+        body: "Workers or Pages?",
+      }),
+    ).toEqual([201, { address: `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VNW` }]);
+    expect(
+      await sent("new-discussion", {
+        idempotency_key: "dialog-3",
+        title: "Again",
+        type: "note",
+        body: "Once more, over quota.",
+      }),
+    ).toEqual([
+      429,
+      expect.objectContaining({
+        message: expect.stringContaining("You and your Agents have made 600 writes."),
+      }),
+    ]);
   });
 
   test("marks a Task approved, returned to its holder to land the work", async () => {
@@ -2335,19 +2419,23 @@ describe("the sign-in area", () => {
     expect(mine).not.toContain("Add the gate");
   });
 
-  test("offers a Maintainer Owner to delete the Project by typing its slug, and says what follows", async () => {
+  test("offers a Maintainer Owner to delete the Project in Settings alone, by typing its slug, and says what follows", async () => {
     const html = await (
-      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+      await getUnstyled(site, `/projects/${projectId}/settings`, { headers: signedIn })
     ).text();
     expect(html).toContain("<h2>Delete this Project</h2>");
     expect(html).toContain('<input type="hidden" name="intent" value="delete_project">');
     expect(html).toContain("Type <code>website</code> to confirm");
     expect(html).toContain("for 30 days");
     expect(html).toMatch(/erased, and that cannot be undone/);
+    const overview = await (
+      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    ).text();
+    expect(overview).not.toContain("delete_project");
   });
 
   test("deletes the Project once its slug is typed, then lists it among the deleted ones", async () => {
-    const mistyped = await send(`/projects/${projectId}`, {
+    const mistyped = await send(`/projects/${projectId}/settings`, {
       intent: "delete_project",
       idempotency_key: "form-del-1",
       slug: "web",
@@ -2355,7 +2443,7 @@ describe("the sign-in area", () => {
     expect(mistyped.status).toBe(400);
     expect(await mistyped.text()).toContain("The slug typed is not the Project&#39;s.");
 
-    const stale = await send(`/projects/${projectId}`, {
+    const stale = await send(`/projects/${projectId}/settings`, {
       intent: "delete_project",
       idempotency_key: "form-del-2",
       slug: "stale",
@@ -2363,7 +2451,7 @@ describe("the sign-in area", () => {
     expect(stale.status).toBe(403);
     expect(await stale.text()).toContain("needs a sign-in of the last 10 minutes");
 
-    const deleted = await send(`/projects/${projectId}`, {
+    const deleted = await send(`/projects/${projectId}/settings`, {
       intent: "delete_project",
       idempotency_key: "form-del-3",
       slug: " website ",
@@ -2407,8 +2495,8 @@ describe("the sign-in area", () => {
       await getUnstyled(site, `/projects/${emptyProjectId}`, { headers: signedIn })
     ).text();
     for (const [title, href] of [
-      ["No Task yet", "#new-task"],
-      ["No Discussion yet", "#write"],
+      ["No active Task", `/projects/${emptyProjectId}/new-task`],
+      ["No Thread yet", `/projects/${emptyProjectId}/new-discussion`],
       ["Nothing is pinned yet", `/projects/${emptyProjectId}/brief#write`],
       ["No Agent is working here now", "/agents"],
     ] as const) {
@@ -2417,8 +2505,6 @@ describe("the sign-in area", () => {
       // The first link after it is the step that fills it.
       expect(/<a href="([^"]+)"/.exec(shown)?.[1], title).toBe(href);
     }
-    expect(html).toContain('id="new-task"');
-    expect(html).toContain('id="write"');
   });
 
   test("tells an empty page of a list from an empty Project or Thread", async () => {
@@ -2427,7 +2513,7 @@ describe("the sign-in area", () => {
         headers: signedIn,
       })
     ).text();
-    expect(project).toContain("No Discussion on this page");
+    expect(project).toContain("No Thread on this page");
     const thread = await (
       await getUnstyled(
         site,
@@ -2754,6 +2840,8 @@ describe("the sign-in area", () => {
       `/projects/${projectId}`,
       `/projects/${projectId}/settings`,
       `/projects/${projectId}/brief`,
+      `/projects/${projectId}/new-task`,
+      `/projects/${projectId}/new-discussion`,
       threadPath,
       "/claim?attempt=clk_pending",
     ]) {

@@ -2,19 +2,14 @@
 import type { Task } from "../auth/projects.ts";
 import type { TaskValues } from "../auth/tasks.ts";
 import type { WriteRefused } from "../auth/writes.ts";
-import Choice from "./Choice.astro";
 import Refusal from "./Refusal.astro";
 import Section from "./Section.astro";
-import { TaskStateBadge } from "@/components/batzar/badges";
+import { TaskFields } from "@/components/batzar/task-fields";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { card } from "@/lib/styles";
 
-// The form an Owner creates a Task with, on a Project's page: a title, a description that becomes
-// its first Message, and the Tasks of the Project it waits on. It posts to the page that shows
-// it, which sends `task_create` to the API with the Owner's cookie.
+// The form an Owner creates a Task with, on a page of its own. It posts to that page, which sends
+// `task_create` to the API with the Owner's cookie.
 interface Props {
   values: TaskValues;
   /** The idempotency key the form sends, the same each time it is sent. */
@@ -35,44 +30,7 @@ const { values, idempotencyKey, candidates, refused } = Astro.props;
   <form method="post" class={card}>
     <input type="hidden" name="intent" value="create_task" />
     <input type="hidden" name="idempotency_key" value={idempotencyKey} />
-    <FieldGroup>
-      <Field>
-        <FieldLabel htmlFor="task-title">Title</FieldLabel>
-        <Input id="task-title" name="title" required maxLength={200} defaultValue={values.title} />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="task-description">
-          What done means, and what to know before starting
-        </FieldLabel>
-        <Textarea
-          id="task-description"
-          name="description"
-          required
-          rows={6}
-          className="min-h-36"
-          defaultValue={values.description}
-        />
-      </Field>
-      {
-        candidates.length > 0 && (
-          <FieldSet>
-            <FieldLegend variant="label">It waits on</FieldLegend>
-            <div class="grid max-h-64 gap-2.5 overflow-y-auto p-1">
-              {candidates.map((task) => (
-                <Choice
-                  type="checkbox"
-                  name="depends_on"
-                  value={task.id}
-                  checked={values.dependsOn.includes(task.id)}
-                >
-                  {task.title}{" "}<TaskStateBadge state={task.state} />
-                </Choice>
-              ))}
-            </div>
-          </FieldSet>
-        )
-      }
-      <div><Button type="submit">Create the Task</Button></div>
-    </FieldGroup>
+    <TaskFields values={values} candidates={candidates} />
+    <Button type="submit" className="mt-5">Create the Task</Button>
   </form>
 </Section>

@@ -420,7 +420,7 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
             id="delete-project"
             variant="destructive"
             title="Delete this Project"
-            description="Deleting hides this Project immediately from all lists and Agents, ends its Leases, and clears its Inbox items. Restorable for 30 days before permanent erasure."
+            description="Deleting hides this Project at once from every list and every Agent, ends its Leases and clears the Inbox items about it. You, or another Maintainer who is an Owner, can restore it for 30 days; then it is erased, and that cannot be undone: download its export first to keep a copy."
           >
             <div class="grid gap-4">
               {refused !== undefined && changing === "delete_project" && <Refusal refused={refused} />}

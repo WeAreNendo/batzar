@@ -43,23 +43,53 @@ function messageOf(status: number, body: unknown): string {
 }
 
 /** Sends a request to a sign-in operation; a body makes it a POST of JSON, unless `method` says otherwise. */
-export async function call(
+export function call(
   path: string,
   body?: unknown,
   method: "GET" | "POST" | "DELETE" = body === undefined ? "GET" : "POST",
 ): Promise<Answer> {
+  return ask(
+    path,
+    body === undefined
+      ? { method, headers: { accept: "application/json" } }
+      : {
+          method,
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+}
+
+/**
+ * Sends a form to the page that holds it, as a dialog does in its place: the page answers JSON, with
+ * the address of what it wrote.
+ */
+export async function sendForm(
+  path: string,
+  form: FormData,
+): Promise<{ ok: true; address: string } | Refused> {
+  const answer = await ask(path, {
+    method: "POST",
+    headers: { accept: "application/json" },
+    body: form,
+  });
+  if (!answer.ok) {
+    return answer;
+  }
+  const { body } = answer;
+  return typeof body === "object" &&
+    body !== null &&
+    "address" in body &&
+    typeof body.address === "string"
+    ? { ok: true, address: body.address }
+    : // Signed out meanwhile: the page sent the browser to sign in.
+      { ok: false, status: 401, code: undefined, message: "Sign in again, then send it again." };
+}
+
+async function ask(path: string, init: RequestInit): Promise<Answer> {
   let response: Response;
   try {
-    response = await fetch(
-      path,
-      body === undefined
-        ? { method, headers: { accept: "application/json" } }
-        : {
-            method,
-            headers: { accept: "application/json", "content-type": "application/json" },
-            body: JSON.stringify(body),
-          },
-    );
+    response = await fetch(path, init);
   } catch {
     return {
       ok: false,

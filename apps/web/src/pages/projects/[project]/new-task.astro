@@ -1,0 +1,89 @@
+---
+import { env } from "cloudflare:workers";
+import { apiOf } from "../../../api.ts";
+import { refusedTo, sentByDialog, writtenAt } from "../../../auth/dialogs.ts";
+import { activeTasksOf } from "../../../auth/overview.ts";
+import { Project, isIdentifier, readAsOwner } from "../../../auth/projects.ts";
+import { readSession, signedInHeaders } from "../../../auth/session.ts";
+import { emptyTask, newTask, taskValuesOf } from "../../../auth/tasks.ts";
+import type { TaskValues } from "../../../auth/tasks.ts";
+import { keyOf, madeId, newKey, writeAsOwner } from "../../../auth/writes.ts";
+import type { WriteRefused } from "../../../auth/writes.ts";
+import NotFound from "../../../components/NotFound.astro";
+import TaskForm from "../../../components/TaskForm.astro";
+import AppPage from "../../../layouts/AppPage.astro";
+
+// Rendered for each request: the form that creates a Task, for a browser without script. The dialog
+// of the Project's page sends its form here too, and is answered in JSON.
+export const prerender = false;
+
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
+if (signedIn === undefined) {
+  return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+}
+signedInHeaders(Astro.response.headers, signedIn.setCookies);
+
+const id = Astro.params.project;
+const form =
+  Astro.request.method === "POST" && isIdentifier(id) ? await Astro.request.formData() : undefined;
+const idempotencyKey = form === undefined ? newKey() : keyOf(form);
+let values: TaskValues = emptyTask;
+let refused: WriteRefused | undefined;
+if (form !== undefined) {
+  const typed = taskValuesOf(form);
+  const created = await writeAsOwner(api, Astro.request, {
+    method: "POST",
+    path: `/v1/projects/${id ?? ""}/tasks`,
+    key: idempotencyKey,
+    body: newTask(typed),
+  });
+  const dialog = sentByDialog(Astro.request);
+  if (created.ok) {
+    const address = `/projects/${id ?? ""}/threads/${madeId(created.made)}`;
+    return dialog ? writtenAt(address) : Astro.redirect(address, 303);
+  }
+  refused = created.refused;
+  if (dialog) {
+    return refusedTo(refused);
+  }
+  values = refused.code === "secret_detected" ? emptyTask : typed;
+  Astro.response.status = refused.status;
+}
+
+const project = isIdentifier(id)
+  ? await readAsOwner(api, Astro.request, `/v1/projects/${id}`, Project)
+  : undefined;
+if (project === undefined) {
+  Astro.response.status = 404;
+}
+const active =
+  project === undefined ? undefined : await activeTasksOf(api, Astro.request, project.id);
+---
+
+{
+  project === undefined ? (
+    <NotFound
+      title="No such Project"
+      description="This address leads to no Project of your Workspaces."
+    />
+  ) : (
+    <AppPage
+      title="New Task"
+      trail={[
+        { name: "Projects", path: "/projects" },
+        { name: project.name, path: `/projects/${project.id}` },
+        { name: "New Task", path: `/projects/${project.id}/new-task` },
+      ]}
+    >
+      <div class="mt-6 max-w-2xl">
+        <TaskForm
+          values={values}
+          idempotencyKey={idempotencyKey}
+          candidates={active?.tasks ?? []}
+          refused={refused}
+        />
+      </div>
+    </AppPage>
+  )
+}
