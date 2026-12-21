@@ -5,10 +5,10 @@ import { forbiddenOrigin } from "../errors.ts";
 import { siteOrigin } from "../owners/auth.ts";
 import { currentOwner } from "../owners/routes.ts";
 import type { SessionRecord } from "../sessions/store.ts";
-import { withSession } from "../sessions/sessions.ts";
+import { withSession, withSessionIfNamed } from "../sessions/sessions.ts";
 import type { SessionVariables } from "../sessions/sessions.ts";
 import { authenticate } from "./authenticate.ts";
-import type { Caller } from "./authenticate.ts";
+import type { Caller, CallerVariables } from "./authenticate.ts";
 import type { Env } from "../env.ts";
 
 /**
@@ -20,7 +20,12 @@ export type Reader =
   | { readonly kind: "agent"; readonly caller: Caller; readonly session: SessionRecord }
   | { readonly kind: "owner"; readonly ownerId: string };
 
+/** Who lists the Projects they may reach: a `Reader`, whose Agent need not name a Session (#349). */
+export type Lister = Reader | { readonly kind: "agent"; readonly caller: Caller };
+
 export type ReaderVariables = ApiEnv["Variables"] & { reader: Reader };
+
+export type ListerVariables = ApiEnv["Variables"] & { lister: Lister };
 
 // An Agent's read: `authenticate` sets the caller, `withSession` its Session, then the reader.
 const agentReader = every(
@@ -29,6 +34,18 @@ const agentReader = every(
   createMiddleware<{ Bindings: Env; Variables: ReaderVariables & SessionVariables }>(
     async (c, next) => {
       c.set("reader", { kind: "agent", caller: c.get("caller"), session: c.get("session") });
+      await next();
+    },
+  ),
+);
+
+// An Agent's list of its Projects, which acts in none: a Session is checked only if named.
+const agentLister = every(
+  authenticate,
+  withSessionIfNamed,
+  createMiddleware<{ Bindings: Env; Variables: ListerVariables & CallerVariables }>(
+    async (c, next) => {
+      c.set("lister", { kind: "agent", caller: c.get("caller") });
       await next();
     },
   ),
@@ -52,6 +69,26 @@ export const asReader = byOwnerOrAgent(false);
  * Owner writes as themself, in no Session.
  */
 export const asWriter = byOwnerOrAgent(true);
+
+/**
+ * Lets the list of the Projects a caller may reach through as `asReader` lets a read, except that an
+ * Agent need not name a Session: the list acts in no Project (#349).
+ */
+export const asLister = createMiddleware<{
+  Bindings: Env;
+  Variables: ListerVariables;
+}>(async (c, next) => {
+  const owner = c.req.header("authorization") === undefined ? await currentOwner(c) : undefined;
+  if (owner === undefined) {
+    return agentLister(c, next);
+  }
+  for (const header of owner.setCookies) {
+    c.header("Set-Cookie", header, { append: true });
+  }
+  c.set("lister", { kind: "owner", ownerId: owner.ownerId });
+  await next();
+  return undefined;
+});
 
 function byOwnerOrAgent(write: boolean) {
   return createMiddleware<{

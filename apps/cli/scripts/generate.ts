@@ -48,6 +48,7 @@ interface OperationObject {
   readonly operationId?: string;
   readonly summary?: string;
   readonly description?: string;
+  readonly security?: ReadonlyArray<Record<string, ReadonlyArray<string>>>;
   readonly parameters?: ReadonlyArray<Parameter>;
   readonly requestBody?: { readonly content?: Record<string, { readonly schema?: Schema }> };
   readonly responses?: Record<
@@ -188,8 +189,21 @@ function operationOf(
   const about = [operation.summary, operation.description]
     .filter((part) => part !== undefined)
     .join("\n\n");
-  // The generated JSON leaves out `body` and `response` when they are undefined.
-  return { id, method: METHOD_NAMES[method], path, about, flags, query, body, response };
+  const security = operation.security ?? [];
+  const needsSession =
+    security.length > 0 && security.every((alternative) => "session" in alternative);
+  // The generated JSON leaves out `sessionless`, `body` and `response` when they are undefined.
+  return {
+    id,
+    method: METHOD_NAMES[method],
+    path,
+    about,
+    flags,
+    query,
+    sessionless: needsSession ? undefined : true,
+    body,
+    response,
+  };
 }
 
 /** The components a request body reaches, at any depth. */

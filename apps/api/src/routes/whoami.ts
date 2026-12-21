@@ -4,7 +4,7 @@ import { errorResponses } from "../errors.ts";
 import { findAgent } from "../identity/agents.ts";
 import { authenticate } from "../identity/authenticate.ts";
 import type { Caller } from "../identity/authenticate.ts";
-import { withSession } from "../sessions/sessions.ts";
+import { sessionIfNamed, withSessionIfNamed } from "../sessions/sessions.ts";
 import { preClaimScopeDescription } from "../identity/policy.ts";
 import { Access, describeScope } from "../identity/scope.ts";
 import { standings } from "../project/standing-names.ts";
@@ -97,8 +97,8 @@ export const whoamiGet = createRoute({
   description:
     "Returns who the access token belongs to: its registration and Agent, its handle, whether it is claimed and by which Owner, its scope with the Workspaces and Projects its Owner let it reach, and when its identity expires. Without a valid access token it answers 401, with a `WWW-Authenticate` header that leads to how to register.",
   tags: ["whoami"],
-  security: [{ bearer: [], session: [] }],
-  middleware: [authenticate, withSession] as const,
+  security: sessionIfNamed,
+  middleware: [authenticate, withSessionIfNamed] as const,
   responses: {
     200: {
       description: "Who the caller is.",

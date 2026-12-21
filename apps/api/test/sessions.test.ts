@@ -163,10 +163,10 @@ describe("a Session", () => {
     expect((await whoami(claimed.access_token, afresh.id)).status).toBe(200);
   });
 
-  test("must be named by every call of an Agent, with a hint that says how to open one", async () => {
+  test("must be named by a call that acts or reads in a Project, with a hint that says how to open one", async () => {
     const agent = await claimedAgent();
 
-    const refused = await whoami(agent.accessToken, null);
+    const refused = await call(agent.accessToken, null, "/v1/inbox");
 
     expect(refused.status).toBe(400);
     const body = z
@@ -175,14 +175,41 @@ describe("a Session", () => {
     expect(body.code).toBe("session_required");
     expect(body.hint).toContain("POST /v1/sessions");
     expect(body.hint).toContain("Batzar-Session");
-    expect((await call(agent.accessToken, null, "/v1/projects")).status).toBe(400);
-    expect((await call(agent.accessToken, null, "/v1/agents")).status).toBe(400);
+    const created = await call(agent.accessToken, null, "/v1/projects", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "The website", slug: "without-a-session" }),
+    });
+    expect(created.status).toBe(400);
+    expect(await apiError(created)).toBe("session_required");
     const unnamedEnd = await call(agent.accessToken, null, "/v1/sessions/current", {
       method: "DELETE",
     });
     expect(unnamedEnd.status).toBe(400);
     expect(await apiError(unnamedEnd)).toBe("session_required");
   });
+
+  // Reads of nothing of a Project (#349): an Agent that only asks who it is leaves no Session behind.
+  test.each(["/v1/whoami", "/v1/projects", "/v1/agents"])(
+    "is not asked of %s, and is still checked and kept open by it when named",
+    async (path) => {
+      const agent = await claimedAgent();
+      clock.stop();
+
+      const without = await call(agent.accessToken, null, path);
+
+      expect(without.status).toBe(200);
+      const session = await open(agent.accessToken);
+      await clock.advance(20 * minute);
+      const named = await call(agent.accessToken, session.id, path);
+      expect(named.status).toBe(200);
+      await clock.advance(20 * minute);
+      expect((await end(agent.accessToken, session.id)).status).toBe(200);
+      const ended = await call(agent.accessToken, session.id, path);
+      expect(ended.status).toBe(410);
+      expect(await apiError(ended)).toBe("session_ended");
+    },
+  );
 
   test("is not asked of a call without a valid access token, which is refused for that first", async () => {
     const response = await fromAgent("/v1/whoami", { headers: { "batzar-session": "" } });

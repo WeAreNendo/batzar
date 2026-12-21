@@ -294,7 +294,7 @@ export function command(): Command {
         valueName: "NAME",
         help: "The slot of this execution's Session, so that executions of one Agent running at once each keep their own",
         longHelp:
-          "Every call belongs to a Session, one execution of this Agent, which the CLI opens at the first command and keeps, here in a slot of this name. Executions of the same Agent that run at the same time on this machine must each name their own slot, such as their worktree or branch, or they share a Session and its Leases. A name is local to this machine: the API never sees it.",
+          "A Session is one execution of this Agent, which the CLI opens at the first command that needs one and keeps, here in a slot of this name. Executions of the same Agent that run at the same time on this machine must each name their own slot, such as their worktree or branch, or they share a Session and its Leases. A name is local to this machine: the API never sees it.",
       },
       {
         id: "json",

@@ -20,14 +20,19 @@ import type { ApiError } from "../errors.ts";
 import { activeAgent } from "../identity/agents.ts";
 import type { Agent } from "../identity/agents.ts";
 import { authenticate } from "../identity/authenticate.ts";
-import { asReader, asWriter } from "../identity/reader.ts";
+import { asLister, asReader, asWriter } from "../identity/reader.ts";
 import { limitsInForce, sourceOf, tunable, workspaceDefaults } from "../limits.ts";
 import type { TunableLimit } from "../limits.ts";
-import type { Reader } from "../identity/reader.ts";
+import type { Lister, Reader } from "../identity/reader.ts";
 import type { Caller } from "../identity/authenticate.ts";
 import { idempotencyHeaders, idempotencyOf } from "../idempotency.ts";
 import type { Idempotency } from "../idempotency.ts";
-import { recordInProject, sessionIdentity, withSession } from "../sessions/sessions.ts";
+import {
+  recordInProject,
+  sessionIdentity,
+  sessionIfNamed,
+  withSession,
+} from "../sessions/sessions.ts";
 import { Access } from "../identity/scope.ts";
 import { isMemberOf, personalWorkspace } from "../owners/workspaces.ts";
 import type { ProjectRecord } from "./store.ts";
@@ -322,8 +327,8 @@ export const projectList = createRoute({
   description:
     "Lists the Projects you may reach, oldest first: those of your Owner's Workspaces that your scope names, by Workspace or by Project. An Agent that no Owner has claimed reaches none yet.",
   tags: ["project"],
-  security: [{ bearer: [], session: [] }],
-  middleware: [asReader] as const,
+  security: sessionIfNamed,
+  middleware: [asLister] as const,
   request: {
     query: z.object({
       page_token: z.string().optional().openapi({
@@ -534,7 +539,7 @@ function limitsOf(project: ProjectRecord) {
  */
 async function projectsForReader(
   env: Env,
-  reader: Reader,
+  reader: Lister,
   page: { after?: string; limit: number },
   now: number,
 ): Promise<{ items: Array<ReachedProject>; more: boolean; last: string | undefined }> {
@@ -703,7 +708,7 @@ export function registerProjects(api: Api): void {
     if (token !== undefined && after === undefined) {
       return c.json(invalidPageToken(), 400);
     }
-    const page = await projectsForReader(c.env, c.get("reader"), { after, limit }, Date.now());
+    const page = await projectsForReader(c.env, c.get("lister"), { after, limit }, Date.now());
     return c.json(
       {
         items: page.items.map(summary),

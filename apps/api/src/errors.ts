@@ -159,7 +159,7 @@ export function sessionRequired(): ApiError {
   return {
     code: "session_required",
     message:
-      "Every call of an Agent names its Session, the execution it belongs to, and this one names none.",
+      "This call belongs to a Session, the execution of the Agent that makes it, and it names none.",
     hint: 'Open a Session with "POST /v1/sessions" and send its id in the "Batzar-Session" header of every later call. The CLI does it for you.',
   };
 }

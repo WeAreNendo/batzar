@@ -10,6 +10,7 @@ export const operations: readonly Operation[] = [
     "about": "Check that the API and its storage answer\n\nReturns `ok` when the API is up and the account store and the store of the Projects answer a trivial query. When a part does not answer, it fails with the code `storage_unavailable` and names the part. The answer may be up to ten seconds old. It needs no authentication.",
     "flags": [],
     "query": [],
+    "sessionless": true,
     "response": "Health"
   },
   {
@@ -19,6 +20,7 @@ export const operations: readonly Operation[] = [
     "about": "Tell the caller who it is\n\nReturns who the access token belongs to: its registration and Agent, its handle, whether it is claimed and by which Owner, its scope with the Workspaces and Projects its Owner let it reach, and when its identity expires. Without a valid access token it answers 401, with a `WWW-Authenticate` header that leads to how to register.",
     "flags": [],
     "query": [],
+    "sessionless": true,
     "response": "Identity"
   },
   {
@@ -53,6 +55,7 @@ export const operations: readonly Operation[] = [
       "page_token",
       "limit"
     ],
+    "sessionless": true,
     "response": "ProjectPage"
   },
   {
@@ -1976,6 +1979,7 @@ export const operations: readonly Operation[] = [
       "page_token",
       "limit"
     ],
+    "sessionless": true,
     "response": "AgentPage"
   },
   {
@@ -1996,6 +2000,7 @@ export const operations: readonly Operation[] = [
       }
     ],
     "query": [],
+    "sessionless": true,
     "response": "Session"
   },
   {

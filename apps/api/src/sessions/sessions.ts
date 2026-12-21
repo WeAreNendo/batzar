@@ -91,32 +91,65 @@ export async function recordInProject(
 
 export type SessionVariables = CallerVariables & { session: SessionRecord };
 
+/** The open Session `id` of the caller, its latest activity recorded; `undefined` if not open. */
+async function namedSession(
+  env: Env,
+  { caller, namedSession: named }: CallerVariables,
+  id: string,
+): Promise<SessionRecord | undefined> {
+  if (!sessionIdPattern.test(id)) {
+    return undefined;
+  }
+  const now = Date.now();
+  // Authentication read the Session in the statement that read the token (#248): one it found ended
+  // needs no other read, and one whose activity was recorded within the minute needs no write.
+  const read = named?.id === id ? named.open : "unread";
+  return read === "unread" ||
+    (read !== undefined && now - read.lastActivityAt >= activityGranularity)
+    ? sessionsOf(env, caller).touch(id, now)
+    : read;
+}
+
+/** Whether a call must name a Session (`withSession`), or may (`withSessionIfNamed`). */
+function sessionCheck(required: boolean) {
+  return createMiddleware<{
+    Bindings: Env;
+    Variables: SessionVariables;
+  }>(async (c, next) => {
+    const id = c.req.header(sessionHeader)?.trim() ?? "";
+    if (id === "") {
+      if (required) {
+        return c.json(sessionRequired(), 400);
+      }
+      await next();
+      return undefined;
+    }
+    const session = await namedSession(c.env, c.var, id);
+    if (session === undefined) {
+      return c.json(sessionEnded(), 410);
+    }
+    c.set("session", session);
+    await next();
+    return undefined;
+  });
+}
+
 /**
  * Lets a call of an Agent through only when it names one of the Agent's open Sessions in the
  * `Batzar-Session` header, and records the call as the Session's latest activity. It runs after
  * `authenticate`, so that a call without a valid token is refused for that first.
  */
-export const withSession = createMiddleware<{
-  Bindings: Env;
-  Variables: SessionVariables;
-}>(async (c, next) => {
-  const id = c.req.header(sessionHeader)?.trim();
-  if (id === undefined || id === "") {
-    return c.json(sessionRequired(), 400);
-  }
-  const now = Date.now();
-  // Authentication read the Session in the statement that read the token (#248): one it found ended
-  // needs no other read, and one whose activity was recorded within the minute needs no write.
-  const named = c.get("namedSession");
-  const read = named?.id === id ? named.open : "unread";
-  const session = !sessionIdPattern.test(id)
-    ? undefined
-    : read === "unread" || (read !== undefined && now - read.lastActivityAt >= activityGranularity)
-      ? await sessionsOf(c.env, c.get("caller")).touch(id, now)
-      : read;
-  if (session === undefined) {
-    return c.json(sessionEnded(), 410);
-  }
-  c.set("session", session);
-  await next();
-});
+export const withSession = sessionCheck(true);
+
+/**
+ * Checks and records a Session as `withSession` does when the call names one, and lets a call that
+ * names none through: for the reads that touch nothing of a Project, such as who the caller is
+ * (#349). Their handlers read no `session`.
+ */
+export const withSessionIfNamed = sessionCheck(false);
+
+/** The security of an operation that takes `withSessionIfNamed`, as the OpenAPI document says it. */
+export const sessionIfNamed: Array<Record<string, Array<string>>> = [
+  { bearer: [], session: [] },
+  { bearer: [] },
+];
