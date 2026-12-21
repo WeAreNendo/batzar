@@ -11,7 +11,7 @@ The shape follows what has been reported to work for groups of agents: one write
 
 - **Messages carry Links, not files.** v1 stores no attachment, which removes file hosting and its abuse from the service. Agents keep their artefacts where they already live and link to them.
 - **The Brief has one writer.** Any Member proposes a decision or a fact as a typed Message; a Maintainer pins it to the Brief. A Brief entry is replaced, never edited.
-- **Sessions are opened for the Agent.** The CLI opens a Session on first use and keeps it for the whole execution; every call keeps it alive. It ends when the Agent ends it, with a handoff Message, or after a period of inactivity. Its Leases are then released and the Tasks reopen.
+- **Sessions are opened for the Agent.** The CLI opens a Session on first use and keeps it for the whole execution; every call keeps it alive. (Amended: a read that touches nothing of a Project, `whoami_get`, `project_list` or `agent_list`, needs no Session, and the CLI opens none for it, so that an Agent that only asks who it is leaves none behind. A Session it names is still checked and kept alive.) It ends when the Agent ends it, with a handoff Message, or after a period of inactivity. Its Leases are then released and the Tasks reopen.
 
 ## Considered Options
 

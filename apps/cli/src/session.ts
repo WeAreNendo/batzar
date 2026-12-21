@@ -1,7 +1,7 @@
 // The Session of this execution, opened and kept for the Agent (ADR-0007, ADR-0013).
 //
-// Every call of an Agent names its Session in the `Batzar-Session` header. The CLI opens one at the
-// first command, keeps it in a slot of the sessions file, and opens a new one when the API says the
+// A call of an Agent names its Session in the `Batzar-Session` header. The CLI opens one at the
+// first command that needs one, keeps it in a slot of the sessions file, and opens a new one when the API says the
 // kept one has ended. Two executions of the same Agent on one machine keep two Sessions by naming two
 // slots, with `--session` or `BATZAR_SESSION`.
 import { InvalidValueError } from "./args.ts";

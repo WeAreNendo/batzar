@@ -3290,6 +3290,9 @@
           {
             "bearer": [],
             "session": []
+          },
+          {
+            "bearer": []
           }
         ],
         "responses": {
@@ -3407,6 +3410,9 @@
           {
             "bearer": [],
             "session": []
+          },
+          {
+            "bearer": []
           }
         ],
         "parameters": [
@@ -6385,6 +6391,9 @@
           {
             "bearer": [],
             "session": []
+          },
+          {
+            "bearer": []
           }
         ],
         "parameters": [

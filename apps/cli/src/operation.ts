@@ -39,6 +39,8 @@ export interface Operation {
   readonly flags: ReadonlyArray<GeneratedFlag>;
   /** The names of the query parameters, in the order the query sends them. */
   readonly query: ReadonlyArray<string>;
+  /** `true` when the API asks for no Session, so that the command opens none (#349). */
+  readonly sessionless?: true;
   /** The component that describes the request body, if the operation takes one. */
   readonly body?: string;
   /** The component that describes the success response, if any. */

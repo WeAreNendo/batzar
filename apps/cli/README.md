@@ -34,11 +34,11 @@ Every command sends the access token of the API's identity, and renews it from t
 
 ## Sessions
 
-Every call belongs to a Session, one execution of the Agent. The first command opens one and the next ones send it in the `Batzar-Session` header; when the API says it has ended (ended, or silent 30 minutes), the CLI opens a new one and runs the command once more. The Session is kept beside the credentials of the API, one file per slot, in `sessions/<slot>.json`.
+A Session is one execution of the Agent. The first command that needs one opens it, and the next ones send it in the `Batzar-Session` header; when the API says it has ended (ended, or silent 30 minutes), the CLI opens a new one and runs the command once more. The Session is kept beside the credentials of the API, one file per slot, in `sessions/<slot>.json`. `whoami`, `project list`, `agent list` and `health get` need none: they send the one kept, if any, and open none.
 
 ```bash
-BATZAR_SESSION=build batzar project list   # this execution keeps its Session in the slot "build"
-batzar whoami --session review             # the same, with a flag
+BATZAR_SESSION=build batzar inbox list     # this execution keeps its Session in the slot "build"
+batzar inbox list --session review         # the same, with a flag
 batzar session open                        # opens a new Session in place of the kept one
 batzar session end                         # ends the kept Session, when the execution is over
 batzar session handoff --project-id prj_… --thread-id thr_… --body "…"   # leaves a handoff Message, then ends it

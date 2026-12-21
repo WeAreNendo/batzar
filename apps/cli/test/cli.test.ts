@@ -171,6 +171,9 @@ function token(accessToken: string, expiresIn: number): string {
 const IDENTITY =
   '{"registration_id":"reg_01KBX4ZJ3W8R5Q7N2M6P9T0VCA","agent_id":null,"handle":null,"claimed":false,"owner_id":null,"owner_name":null,"scope":["public:read"],"scope_description":"Until an Owner claims this Agent it may read Public Projects and nothing else.","grants":null,"identity_expires_at":"2026-12-07T08:00:00.000Z"}';
 
+/** What `inbox list`, a command that needs a Session, is answered when nothing awaits. */
+const EMPTY_INBOX = '{"items":[],"next_page":null}';
+
 /** What `POST /v1/sessions` answers, for a Session `id`. */
 function sessionOpened(id: string): string {
   return `{"id":"${id}","opened_at":"2026-12-07T08:00:00.000Z","last_activity_at":"2026-12-07T08:00:00.000Z","expires_at":"2026-12-07T08:30:00.000Z"}`;
@@ -238,7 +241,6 @@ test("whoami sends the kept access token while it is valid", async () => {
   const { url, requests } = await apiServing([
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
-    ["201 Created", sessionOpened(SESSION_A)],
     ["200 OK", IDENTITY],
   ]);
   expectCode(await batzar(["auth", "register", "--api-url", url], { configDir: config }), 0);
@@ -251,10 +253,8 @@ test("whoami sends the kept access token while it is valid", async () => {
   expect(output.stdout).not.toContain("owner_name");
 
   const received = await requests;
-  expect(at(received, 2).line).toBe("POST /v1/sessions HTTP/1.1");
-  expect(at(received, 3).line).toBe("GET /v1/whoami HTTP/1.1");
-  expect(at(received, 3).authorization).toBe("Bearer first-token");
-  expect(at(received, 3).session).toBe(SESSION_A);
+  expect(at(received, 2).line).toBe("GET /v1/whoami HTTP/1.1");
+  expect(at(received, 2).authorization).toBe("Bearer first-token");
 });
 
 test("every command renews an expired access token by itself", async () => {
@@ -265,11 +265,11 @@ test("every command renews an expired access token by itself", async () => {
     ["200 OK", token("short-token", 10)],
     ["200 OK", token("renewed-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
   ]);
   expectCode(await batzar(["auth", "register", "--api-url", url], { configDir: config }), 0);
 
-  expectCode(await batzar(["whoami", "get", "--api-url", url], { configDir: config }), 0);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
   const received = await requests;
   expect(at(received, 2).line).toBe("POST /oauth2/token HTTP/1.1");
@@ -288,13 +288,13 @@ test("a refused access token is renewed and the command runs once more", async (
     ["401 Unauthorized", refused],
     ["200 OK", token("renewed-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
   ]);
   expectCode(await batzar(["auth", "register", "--api-url", url], { configDir: config }), 0);
 
-  const output = await batzar(["whoami", "--api-url", url], { configDir: config });
+  const output = await batzar(["inbox", "list", "--api-url", url], { configDir: config });
   expectCode(output, 0);
-  expect(output.stdout).toContain("claimed: false\n");
+  expect(output.stdout).toContain("next_page: null\n");
   expect(output.stderr).toBe("");
 
   const received = await requests;
@@ -397,7 +397,6 @@ test("agent list sends the page token and prints each agent", async () => {
   const { url, requests } = await apiServing([
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
-    ["201 Created", sessionOpened(SESSION_A)],
     ["200 OK", page],
   ]);
   await registered(config, url);
@@ -410,9 +409,9 @@ test("agent list sends the page token and prints each agent", async () => {
   expect(output.stdout).toContain("build-bot");
 
   const received = await requests;
-  const line = at(received, 3).line;
+  const line = at(received, 2).line;
   expectStart(line, "GET /v1/agents?");
-  expect(at(received, 3).session).toBe(SESSION_A);
+  expect(at(received, 2).session).toBeUndefined();
   expect(line).toContain("page_token=YWd0XzAx");
   expect(line).toContain("limit=5");
 });
@@ -651,7 +650,6 @@ test("auth claim shows the code and link, waits and keeps the new identity", asy
     ["200 OK", CLAIM_STARTED],
     ["400 Bad Request", PENDING],
     ["200 OK", CLAIMED],
-    ["201 Created", sessionOpened(SESSION_A)],
     ["200 OK", CLAIMED_IDENTITY],
   ]);
   await registered(config, url);
@@ -769,7 +767,6 @@ test("auth register --owner-email registers on behalf and waits for the claim", 
     ["200 OK", REGISTERED_ON_BEHALF],
     ["400 Bad Request", PENDING],
     ["200 OK", CLAIMED],
-    ["201 Created", sessionOpened(SESSION_A)],
     ["200 OK", CLAIMED_IDENTITY],
   ]);
 
@@ -933,7 +930,6 @@ test("project list sends the page token and prints each project", async () => {
   const { url, requests } = await apiServing([
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
-    ["201 Created", sessionOpened(SESSION_A)],
     ["200 OK", page],
   ]);
   await registered(config, url);
@@ -946,7 +942,7 @@ test("project list sends the page token and prints each project", async () => {
   expect(output.stdout).toContain("prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCF");
 
   const received = await requests;
-  const line = at(received, 3).line;
+  const line = at(received, 2).line;
   expectStart(line, "GET /v1/projects?");
   expect(line).toContain("page_token=cHJqXzAx");
   expect(line).toContain("limit=5");
@@ -965,26 +961,102 @@ function keptSession(config: string, url: string, slot: string): string | undefi
 const SESSION_ENDED =
   '{"code":"session_ended","message":"The Session this call names is not open.","hint":"Open a new Session."}';
 
-test("the first command opens a session and the next ones keep it", async () => {
+test("a command that reads nothing of a project opens no session", async () => {
+  const config = await temporaryDirectory();
+  const { url, requests } = await apiServing([
+    ["200 OK", REGISTERED],
+    ["200 OK", token("first-token", 3600)],
+    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
+    ["200 OK", EMPTY_INBOX],
+    ["200 OK", '{"status":"ok"}'],
+  ]);
+  await registered(config, url);
+
+  for (const command of [["whoami"], ["project", "list"], ["agent", "list"], ["health", "get"]]) {
+    expectCode(await batzar([...command, "--api-url", url], { configDir: config }), 0);
+  }
+
+  const received = await requests;
+  expect(received.slice(2).map(({ line }) => line.split(/[ ?]/)[1])).toEqual([
+    "/v1/whoami",
+    "/v1/projects",
+    "/v1/agents",
+    "/v1/health",
+  ]);
+  for (const { session } of received) {
+    expect(session).toBeUndefined();
+  }
+  expect(keptSession(config, url, "default")).toBeUndefined();
+});
+
+test("a command that needs no session names the kept one, and does without it once it has ended", async () => {
   const config = await temporaryDirectory();
   const { url, requests } = await apiServing([
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
+    ["200 OK", EMPTY_INBOX],
     ["200 OK", IDENTITY],
+    ["410 Gone", SESSION_ENDED],
     ["200 OK", IDENTITY],
   ]);
   await registered(config, url);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
   for (let i = 0; i < 2; i++) {
     expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
   }
 
   const received = await requests;
+  expect(at(received, 4).session).toBe(SESSION_A);
+  expect(at(received, 5).session).toBe(SESSION_A);
+  expect(at(received, 6).line).toBe("GET /v1/whoami HTTP/1.1");
+  expect(at(received, 6).session).toBeUndefined();
+  expect(keptSession(config, url, "default")).toBeUndefined();
+});
+
+test("a session is opened for an api that still asks every command for one", async () => {
+  const config = await temporaryDirectory();
+  const { url, requests } = await apiServing([
+    ["200 OK", REGISTERED],
+    ["200 OK", token("first-token", 3600)],
+    [
+      "400 Bad Request",
+      '{"code":"session_required","message":"This call names no Session.","hint":"Open a Session."}',
+    ],
+    ["201 Created", sessionOpened(SESSION_A)],
+    ["200 OK", IDENTITY],
+  ]);
+  await registered(config, url);
+
+  expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
+
+  const received = await requests;
+  expect(at(received, 3).line).toBe("POST /v1/sessions HTTP/1.1");
+  expect(at(received, 4).session).toBe(SESSION_A);
+});
+
+test("the first command that needs a session opens one and the next ones keep it", async () => {
+  const config = await temporaryDirectory();
+  const { url, requests } = await apiServing([
+    ["200 OK", REGISTERED],
+    ["200 OK", token("first-token", 3600)],
+    ["201 Created", sessionOpened(SESSION_A)],
+    ["200 OK", EMPTY_INBOX],
+    ["200 OK", EMPTY_INBOX],
+  ]);
+  await registered(config, url);
+
+  for (let i = 0; i < 2; i++) {
+    expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
+  }
+
+  const received = await requests;
   expect(at(received, 2).line).toBe("POST /v1/sessions HTTP/1.1");
   expect(at(received, 2).session).toBeUndefined();
   expect(at(received, 3).session).toBe(SESSION_A);
-  expect(at(received, 4).line).toBe("GET /v1/whoami HTTP/1.1");
+  expect(at(received, 4).line).toBe("GET /v1/inbox HTTP/1.1");
   expect(at(received, 4).session).toBe(SESSION_A);
   expect(keptSession(config, url, "default")).toBe(SESSION_A);
 });
@@ -995,18 +1067,18 @@ test("a session the api says has ended is replaced and the command runs once mor
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
     // Silent 30 minutes since: the API ended it.
     ["410 Gone", SESSION_ENDED],
     ["201 Created", sessionOpened(SESSION_B)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
   ]);
   await registered(config, url);
-  expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
-  const output = await batzar(["whoami", "--api-url", url], { configDir: config });
+  const output = await batzar(["inbox", "list", "--api-url", url], { configDir: config });
   expectCode(output, 0);
-  expect(output.stdout).toContain("claimed: false\n");
+  expect(output.stdout).toContain("next_page: null\n");
   expect(output.stderr).toBe("");
 
   const received = await requests;
@@ -1028,7 +1100,7 @@ test("a session refused twice is reported rather than replaced again", async () 
   ]);
   await registered(config, url);
 
-  const output = await batzar(["whoami", "--api-url", url], { configDir: config });
+  const output = await batzar(["inbox", "list", "--api-url", url], { configDir: config });
   expectCode(output, 1);
   expectStart(output.stderr, "error [session_ended]");
 
@@ -1041,26 +1113,26 @@ test("executions naming their own slot keep their own sessions", async () => {
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
     ["201 Created", sessionOpened(SESSION_B)],
-    ["200 OK", IDENTITY],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
+    ["200 OK", EMPTY_INBOX],
   ]);
   await registered(config, url);
 
   expectCode(
-    await batzar(["whoami", "--api-url", url], {
+    await batzar(["inbox", "list", "--api-url", url], {
       configDir: config,
       env: { BATZAR_SESSION: "build" },
     }),
     0,
   );
   expectCode(
-    await batzar(["whoami", "--session", "review", "--api-url", url], { configDir: config }),
+    await batzar(["inbox", "list", "--session", "review", "--api-url", url], { configDir: config }),
     0,
   );
   expectCode(
-    await batzar(["whoami", "--api-url", url], {
+    await batzar(["inbox", "list", "--api-url", url], {
       configDir: config,
       env: { BATZAR_SESSION: "build" },
     }),
@@ -1090,11 +1162,11 @@ test("session open opens a new session in place of the kept one", async () => {
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
     ["201 Created", sessionOpened(SESSION_B)],
   ]);
   await registered(config, url);
-  expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
   const output = await batzar(["session", "open", "--api-url", url], { configDir: config });
   expectCode(output, 0);
@@ -1116,11 +1188,11 @@ test("session end ends the kept session and forgets it", async () => {
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
     ["200 OK", ended],
   ]);
   await registered(config, url);
-  expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
   const output = await batzar(["session", "end", "--api-url", url], { configDir: config });
   expectCode(output, 0);
@@ -1144,23 +1216,22 @@ test("a claim drops the sessions of the identity before it", async () => {
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
     ["200 OK", CLAIM_STARTED],
     ["200 OK", CLAIMED],
-    ["201 Created", sessionOpened(SESSION_B)],
     ["200 OK", CLAIMED_IDENTITY],
   ]);
   await registered(config, url);
-  expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
   const output = await batzar(["auth", "claim", "--api-url", url], { configDir: config });
   expectCode(output, 0);
   expect(output.stdout).toContain("handle: build-bot\n");
 
   const received = await requests;
-  expect(at(received, 6).line).toBe("POST /v1/sessions HTTP/1.1");
-  expect(at(received, 7).session).toBe(SESSION_B);
-  expect(keptSession(config, url, "default")).toBe(SESSION_B);
+  expect(at(received, 6).line).toBe("GET /v1/whoami HTTP/1.1");
+  expect(at(received, 6).session).toBeUndefined();
+  expect(keptSession(config, url, "default")).toBeUndefined();
 });
 
 test("session end keeps the session when the api did not end it", async () => {
@@ -1171,12 +1242,12 @@ test("session end keeps the session when the api did not end it", async () => {
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
     ["500 Internal Server Error", failed],
     ["410 Gone", SESSION_ENDED],
   ]);
   await registered(config, url);
-  expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
   const output = await batzar(["session", "end", "--api-url", url], { configDir: config });
   expectCode(output, 1);
@@ -1270,11 +1341,11 @@ test("session handoff writes the handoff and forgets the session", async () => {
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
     ["201 Created", sessionOpened(SESSION_A)],
-    ["200 OK", IDENTITY],
+    ["200 OK", EMPTY_INBOX],
     ["200 OK", handedOff],
   ]);
   await registered(config, url);
-  expectCode(await batzar(["whoami", "--api-url", url], { configDir: config }), 0);
+  expectCode(await batzar(["inbox", "list", "--api-url", url], { configDir: config }), 0);
 
   const output = await batzar(
     [
@@ -1678,12 +1749,13 @@ test("usage and hints name batzar whatever the file of the binary is called", as
 async function readTwice(
   args: Array<string>,
   body: string,
+  { opensSession = true } = {},
 ): Promise<{ readable: string; json: any }> {
   const config = await temporaryDirectory();
   const { url } = await apiServing([
     ["200 OK", REGISTERED],
     ["200 OK", token("first-token", 3600)],
-    ["201 Created", sessionOpened(SESSION_A)],
+    ...(opensSession ? [["201 Created", sessionOpened(SESSION_A)] as [string, string]] : []),
     ["200 OK", body],
     ["200 OK", body],
   ]);
@@ -1798,13 +1870,13 @@ test("a search hit matched this cli does not know is shown as sent", async () =>
 test("a grant access this cli does not know is shown as sent", async () => {
   const identity =
     '{"registration_id":"reg_01KBX4ZJ3W8R5Q7N2M6P9T0VCA","agent_id":"agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCC","handle":"build-bot","claimed":true,"owner_id":"own_01KBX4ZJ3W8R5Q7N2M6P9T0VCB","owner_name":"Ada","scope":["projects:write"],"scope_description":"It may write in one Project.","grants":{"workspaces":[{"id":"ws_01KBX4ZJ3W8R5Q7N2M6P9T0VCE","name":"Acme","slug":"acme","access":"admin"}],"projects":[{"id":"prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCF","name":"The website","access":"review"}],"public_write":false},"identity_expires_at":"2027-12-07T08:00:00.000Z"}';
-  const whoami = await readTwice(["whoami"], identity);
+  const whoami = await readTwice(["whoami"], identity, { opensSession: false });
   expect(whoami.readable).toContain('"access":"admin"');
   expect(whoami.json.grants.projects[0].access).toBe("review");
 
   const agents =
     '{"items":[{"id":"agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCC","handle":"build-bot","scope":{"workspaces":[{"id":"ws_01KBX4ZJ3W8R5Q7N2M6P9T0VCE","access":"admin"}],"projects":[],"public_write":false},"scope_description":"It may reach one Workspace.","created_at":"2026-12-06T20:05:00.000Z","last_active_at":null,"identity_expires_at":"2027-12-06T20:05:00.000Z","revoked_at":null}],"next_page":null}';
-  const list = await readTwice(["agent", "list"], agents);
+  const list = await readTwice(["agent", "list"], agents, { opensSession: false });
   expect(list.readable).toContain('"access":"admin"');
   expect(list.json.items[0].scope.workspaces[0].access).toBe("admin");
 });

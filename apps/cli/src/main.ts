@@ -446,7 +446,6 @@ async function waitAndShow(
   run: Run,
   store: Store,
   api: string,
-  slot: string,
   interval: number,
   patienceMs: number,
 ): Promise<number> {
@@ -457,13 +456,7 @@ async function waitAndShow(
   let whoami: Json | undefined;
   if (token !== undefined) {
     try {
-      const sessionId = await currentSession(store, api, token, slot);
-      const answer = await send({
-        method: "GET",
-        url: `${api}/v1/whoami`,
-        token,
-        session: sessionId,
-      });
+      const answer = await send({ method: "GET", url: `${api}/v1/whoami`, token });
       if (answer.status >= 200 && answer.status < 300) {
         whoami = answer.body;
       }
@@ -475,13 +468,7 @@ async function waitAndShow(
   return 0;
 }
 
-async function runAuth(
-  run: Run,
-  store: Store,
-  api: string,
-  slot: string,
-  matches: Matches,
-): Promise<number> {
+async function runAuth(run: Run, store: Store, api: string, matches: Matches): Promise<number> {
   const { output } = run;
   const sub = subcommandOf(matches);
   if (sub.name === "register") {
@@ -495,7 +482,7 @@ async function runAuth(
         err("Waiting for the Claim…");
       }
       const [interval, patience] = patienceOf(objectOf(started.claim));
-      return waitAndShow(run, store, api, slot, interval, patience);
+      return waitAndShow(run, store, api, interval, patience);
     }
     const registered = await register(store, api);
     // A new identity: the Sessions kept for the old one are no longer accepted.
@@ -533,7 +520,7 @@ async function runAuth(
     }
     [interval, patience] = patienceOf(ceremony);
   }
-  return waitAndShow(run, store, api, slot, interval, patience);
+  return waitAndShow(run, store, api, interval, patience);
 }
 
 /** Waits on the Inbox as the Session of `slot`, replacing it once if the API says it ended, and prints
@@ -720,7 +707,8 @@ async function runApi(
 /** Runs a generated command: with the access token of this API's identity, renewed when it expired, and
  * the Session of the slot. A refused token (revoked, or its key rotated) is renewed once, and a refused
  * Session (ended, or expired after 30 minutes of silence) is replaced once; a refused call did nothing,
- * so it runs again. `session end` never replaces the Session it was asked to end. */
+ * so it runs again. A command that needs no Session sends the one kept, if any, and opens none (#349).
+ * `session end` never replaces the Session it was asked to end. */
 async function runOperation(
   run: Run,
   store: Store,
@@ -772,13 +760,15 @@ async function runOperation(
         ),
       );
     }
-    const current = await renewing(store, api, state, (each) =>
-      currentSession(store, api, each, slot),
-    );
-    if (current === undefined) {
-      return anonymous();
+    if (operation.sessionless !== true) {
+      const current = await renewing(store, api, state, (each) =>
+        currentSession(store, api, each, slot),
+      );
+      if (current === undefined) {
+        return anonymous();
+      }
+      sessionId = current;
     }
-    sessionId = current;
   }
 
   // One key for every attempt of this command, so that a retry replays the first write.
@@ -806,6 +796,13 @@ async function runOperation(
       continue;
     }
     if ("failure" in executed && isSessionRefusal(executed.failure.code) && !replaced) {
+      if (operation.sessionless === true && sessionId !== undefined) {
+        // The Session kept is over: the command runs again without one.
+        store.forgetSession(api, slot, sessionId);
+        sessionId = undefined;
+        continue;
+      }
+      // Also for an API older than this CLI, which asks every command for a Session.
       replaced = true;
       const opened = await openSession(store, api, state.token, slot);
       sessionId = typeof opened.id === "string" ? opened.id : "";
@@ -814,7 +811,7 @@ async function runOperation(
     // Ended now, or over already: either way the slot keeps it no longer. Any other failure, such as
     // an unreachable API, leaves it kept, to end later.
     const over = "done" in executed || executed.failure.code === "session_ended";
-    if (ending && over) {
+    if (ending && over && sessionId !== undefined) {
       store.forgetSession(api, slot, sessionId);
     }
     return finish(executed);
@@ -888,7 +885,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     }
     const store = Store.locate();
     if (sub.name === "auth") {
-      return await runAuth(run, store, api, slot, sub.matches);
+      return await runAuth(run, store, api, sub.matches);
     }
     if (sub.name === "wait") {
       return await runWait(run, store, api, slot, sub.matches);
