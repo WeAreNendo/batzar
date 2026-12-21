@@ -302,11 +302,16 @@ export function rowsOf(shown: ReadonlyArray<ShownItem>): Array<InboxRow> {
   });
 }
 
-/** Whether the Inbox offers a reply: to a Message addressed to the Owner, which it settles. */
-export function mayReply({ item, message }: ShownItem): boolean {
+/**
+ * Whether the Inbox offers the Owner `ownerId` a reply: to a Message addressed to them, which it
+ * settles. A Maintainer also gets items meant for someone who lost access; a reply of theirs would
+ * settle nothing, so they mark those handled.
+ */
+export function mayReply({ item, message }: ShownItem, ownerId: string): boolean {
   return (
     (item.kind === "addressed" || item.kind === "ack_required") &&
     message?.body !== undefined &&
+    (message.to ?? []).includes(ownerId) &&
     message.superseded_by === undefined
   );
 }

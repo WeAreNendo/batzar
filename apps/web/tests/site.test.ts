@@ -957,7 +957,7 @@ describe("the sign-in area", () => {
     const html = await response.text();
     expect(html).not.toContain("Welcome");
     expect(html).not.toContain("Activity not read");
-    expect(html).toContain("7 items await you across your Projects.");
+    expect(html).toContain("8 items await you across your Projects.");
     expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
     const inbox = html.slice(html.indexOf('<ul class="inbox'), html.indexOf('id="projects-title"'));
     expect(inbox).toContain("To acknowledge");
@@ -2591,10 +2591,10 @@ describe("the sign-in area", () => {
     const long = rows.filter((row) => row.includes("A long talk"));
     expect(long).toHaveLength(1);
     const [row = ""] = long;
-    expect(spacedTextOf(row)).toContain("2 items");
+    expect(spacedTextOf(row)).toContain("3 items");
     expect(spacedTextOf(rows[0] ?? "")).toContain("1 item ");
 
-    // Both Messages, rendered as in their Thread, each with a reply to its Author.
+    // Each Message, rendered as in the Thread; those addressed to the Owner with a reply.
     expect(row).toContain("Late in the Thread.");
     expect(row).toContain("Do we <strong>close</strong> it?");
     expect(spacedTextOf(row).match(/Reply to build-bot/g)).toHaveLength(2);
@@ -2606,9 +2606,14 @@ describe("the sign-in area", () => {
       "reply in the Thread",
     ]);
 
-    // One button marks both handled; no row starts expanded.
-    expect(spacedTextOf(row)).toContain("Mark 2 handled");
-    expect(row.match(/name="item_id"/g)).toHaveLength(2);
+    // A Message meant for an Agent that lost access is shown without a reply, which would settle
+    // nothing: the Owner got it as a Maintainer.
+    expect(row).toContain("For an Agent since revoked.");
+    expect(row).not.toContain('name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VDB"');
+
+    // One button marks them all handled; no row starts expanded.
+    expect(spacedTextOf(row)).toContain("Mark 3 handled");
+    expect(row.match(/name="item_id"/g)).toHaveLength(3);
     expect(html).not.toMatch(/<li[^>]*\bdata-open/);
   });
 
@@ -2669,7 +2674,7 @@ describe("the sign-in area", () => {
         expect(html, `${page} ${href}`).toMatch(new RegExp(`<a href="${href}"`));
       }
       expect(html, page).toMatch(
-        /<span[^>]*class="[^"]*\bawaiting\b[^"]*"[^>]*>7<span class="sr-only"> waiting<\/span>/,
+        /<span[^>]*class="[^"]*\bawaiting\b[^"]*"[^>]*>8<span class="sr-only"> waiting<\/span>/,
       );
       expect(html, page).toContain("ada@example.test");
       // The theme menu in the sidebar and in the top bar of a phone, and the phone's menu.

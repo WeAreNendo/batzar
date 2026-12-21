@@ -104,7 +104,7 @@ const [page, digest, names] = await Promise.all([
 const resolvedPage = page ?? { items: [], next_page: null };
 const shown = await showItems(api, Astro.request, resolvedPage.items);
 // A refused reply is explained in its row, unless its Message left the Inbox meanwhile.
-const replyShown = shown.some((each) => mayReply(each) && each.message?.id === reply?.to);
+const replyShown = shown.some((each) => mayReply(each, ownerId) && each.message?.id === reply?.to);
 
 const urgentKinds = new Set(["ack_required", "review_unmet"]);
 const decisionKinds = new Set([

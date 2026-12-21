@@ -166,7 +166,7 @@ const review = items.find((each) => each.item.kind === "review_requested");
             {message.acknowledged_by?.some((mark) => mark.id === ownerId) && (
               <p class="text-xs text-success">Acknowledged — clearing shortly</p>
             )}
-            {mayReply(each) && (
+            {mayReply(each, ownerId) && (
               <form method="post" class="grid gap-3">
                 {refusal !== undefined && <Refusal refused={refusal.refused} />}
                 <input type="hidden" name="intent" value="reply" />
