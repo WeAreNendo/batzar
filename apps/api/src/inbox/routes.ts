@@ -88,7 +88,7 @@ export const inboxHandle = createRoute({
   operationId: "inbox_handle",
   summary: "Mark an item of your Inbox handled",
   description:
-    "Marks an item of your Inbox handled, so that it no longer comes back. Marking it again changes nothing. Acknowledging a Message, reviewing a result or renewing a Lease marks its item handled for you.",
+    "Marks an item of your Inbox handled, so that it no longer comes back. Marking it again changes nothing. Replying to a Message, reviewing a result or renewing a Lease marks its item handled for you.",
   tags: ["inbox"],
   security: [{ bearer: [], session: [] }],
   middleware: [authenticate, withSession] as const,

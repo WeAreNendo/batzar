@@ -132,6 +132,22 @@ async function toHolder(
   });
 }
 
+/** `actor` replies to `message` in the Thread of `task`; returns the reply. */
+async function reply(
+  actor: Actor,
+  project: string,
+  task: string,
+  message: string,
+): Promise<string> {
+  return noted(
+    await post(actor, `/v1/projects/${project}/threads/${task}/messages`, {
+      type: "note",
+      body: "Noted, the new key is in use.",
+      replies_to: message,
+    }),
+  );
+}
+
 async function noted(response: Response): Promise<string> {
   expect(response.status).toBe(201);
   return z.object({ id: z.string() }).parse(await response.json()).id;
@@ -355,6 +371,80 @@ describe("A Message addressed to the holder of a Task", () => {
       expect(found).toHaveLength(2);
       expect(new Set(found)).toEqual(new Set([toAcknowledge, question]));
     }
+  });
+
+  test("is settled by the reply of the holder, and follows the Lease no more", async () => {
+    const { sessions, writer, project, task } = await setUp();
+    const [holder, sibling] = sessions;
+    await take(holder, project, task);
+    const message = await noted(await toHolder(writer, project, task));
+    const kept = await noted(await toHolder(writer, project, task));
+
+    // Another Session of the holder's Agent does not answer for the holder.
+    await reply(sibling, project, task, message);
+    expect(await listed([holder, sibling])).toEqual([[message, kept], []]);
+
+    await reply(holder, project, task, message);
+    expect(await listed([holder, sibling])).toEqual([[kept], []]);
+    const handled = (await inbox(holder, "?handled=true")).items;
+    expect(handled.map((item) => item.message_id)).toEqual([message]);
+
+    await release(holder, project, task);
+    expect(await listed([holder, sibling])).toEqual([[kept], [kept]]);
+    // Nobody holds the Task: any Session of the last holder's Agent answers.
+    await reply(sibling, project, task, kept);
+    expect(await listed([holder, sibling])).toEqual([[], []]);
+    await take(sibling, project, task);
+    expect(await listed([holder, sibling])).toEqual([[], []]);
+  });
+
+  test("is acknowledged and answered by the reply of the holder, when it asks for it", async () => {
+    const { agent, sessions, writer, project, task } = await setUp();
+    const [holder] = sessions;
+    await take(holder, project, task);
+    const question = await noted(
+      await toHolder(writer, project, task, {
+        type: "question",
+        body: "Which key did you use?",
+        ack_required: true,
+      }),
+    );
+
+    const answer = await reply(holder, project, task, question);
+
+    expect(await listed(sessions)).toEqual([[], [], []]);
+    const read = await call(
+      writer,
+      `/v1/projects/${project}/messages?thread_id=${task}&fields=acknowledged_by`,
+    );
+    const { items } = z
+      .object({
+        items: z.array(
+          z.object({
+            id: z.string(),
+            answered_by: z.string().optional(),
+            acknowledged_by: z.array(z.object({ id: z.string() })).optional(),
+          }),
+        ),
+      })
+      .parse(await read.json());
+    expect(items.find((entry) => entry.id === question)).toMatchObject({
+      answered_by: answer,
+      acknowledged_by: [{ id: agent.agentId }],
+    });
+  });
+
+  test("written by its holder for the next one, is not settled by its own Author's reply", async () => {
+    const { sessions, project, task } = await setUp();
+    const [holder, next] = sessions;
+    await take(holder, project, task);
+    const message = await noted(await toHolder(holder, project, task));
+    await reply(holder, project, task, message);
+
+    await release(holder, project, task);
+    await take(next, project, task);
+
+    expect(await listed([holder, next])).toEqual([[], [message]]);
   });
 
   test("falls back to the Agent of the last holder when its Session ends", async () => {

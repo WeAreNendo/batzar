@@ -259,6 +259,47 @@ export async function settleHolders(
 }
 
 /**
+ * Whether `author` answers the Message `messageId`, addressed to `to`, as the holder of a Task it
+ * names: the Session that holds the Lease, or any of the Agent of the last holder when nobody holds
+ * it. Its item is then settled, and follows no Lease any more (#364). One that still waits for the
+ * next holder, since its Author held the Task, is not answered by that Author.
+ */
+export async function answeredByHolder(
+  transaction: ProjectTransaction,
+  messageId: string,
+  to: ReadonlyArray<string>,
+  author: { readonly id: string; readonly sessionId?: string | undefined },
+  now: number,
+): Promise<boolean> {
+  const { client, project } = transaction;
+  let answered = false;
+  for (const addressee of to) {
+    const taskId = holderTask(addressee);
+    const holder = taskId === undefined ? undefined : await holderOf(transaction, taskId);
+    if (
+      taskId === undefined ||
+      holder?.agentId !== author.id ||
+      (holder.sessionId !== undefined && holder.sessionId !== author.sessionId)
+    ) {
+      continue;
+    }
+    const { rows } = await client.query<{ delivered: boolean }>(
+      `SELECT delivered FROM holder_items
+       WHERE project_id = $1 AND message_id = $2 AND task_id = $3`,
+      [project.id, messageId, taskId],
+    );
+    if (rows[0]?.delivered === false) {
+      continue;
+    }
+    const key = holderKey(messageId, taskId);
+    await holderHandled(client, project.id, key, author.id);
+    await settle(client, author.id, key, now);
+    answered = true;
+  }
+  return answered;
+}
+
+/**
  * Settles the items for the holder of the Task `taskId` that ask for no answer, as the holder's
  * `result` makes the Task done: the result is what they come to (#362). An acknowledgement asked
  * for, or a `question` not answered yet, is still owed: its item stays, for `followLease` to move.
