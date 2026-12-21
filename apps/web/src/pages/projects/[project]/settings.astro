@@ -122,8 +122,8 @@ const names =
   project === undefined
     ? undefined
     : await ownerNamesOf(apiOf(env, Astro.request), Astro.request);
-const partyOf = (maintainer: string) =>
-  project?.maintainers_standing?.find(({ id: named }) => named === maintainer);
+const parties = [...(project?.maintainers_standing ?? []), ...(project?.designated_standing ?? [])];
+const partyOf = (id: string) => parties.find(({ id: named }) => named === id);
 const refusedMaintainers = changing === "maintainer_add" || changing === "maintainer_remove";
 ---
 
@@ -290,8 +290,18 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
                   </strong>
                 </li>
                 {project.review.designated.length > 0 && (
-                  <li class="py-2.5 wrap-anywhere">
-                    Designated: {project.review.designated.join(", ")}
+                  <li class="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5">
+                    <span>Designated:</span>
+                    {project.review.designated.map((reviewer) => (
+                      <ActorLabel
+                        name={partyOf(reviewer)?.handle ?? names?.get(reviewer)}
+                        id={reviewer}
+                        kind={reviewer.startsWith("own_") ? "owner" : "agent"}
+                        standing={partyOf(reviewer)?.standing}
+                        isSelf={reviewer === ownerId}
+                        showAvatar
+                      />
+                    ))}
                   </li>
                 )}
                 <li class="py-2.5">Independence: {project.review.independence}</li>

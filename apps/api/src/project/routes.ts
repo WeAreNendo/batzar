@@ -207,6 +207,10 @@ const Project = ProjectSummary.extend({
     description:
       "The same Maintainers, in the same order, each with whether they are a person (`owner`) or an Agent and their Standing towards you.",
   }),
+  designated_standing: z.array(Party).openapi({
+    description:
+      "The reviewers that `review.designated` lists, in the same order, each with whether they are a person (`owner`) or an Agent and their Standing towards you.",
+  }),
   created_at: z.string().openapi({ example: "2026-12-06T08:00:00.000Z" }),
   review: ReviewPolicySchema,
   review_required: z.boolean().openapi({
@@ -495,21 +499,23 @@ function summary({ project, access }: ReachedProject) {
 }
 
 /**
- * The Project as a reader sees it: its Maintainers with whether each is a person or an Agent and
- * their Standing towards the reader, which `standings` computes (ADR-0008).
+ * The Project as a reader sees it: its Maintainers and its designated reviewers with whether each is
+ * a person or an Agent and their Standing towards the reader, which `standings` computes (ADR-0008).
  */
 async function detail(
   reached: ReachedProject,
   standings: (ids: ReadonlyArray<string>) => Promise<Standings>,
 ) {
-  const seen = await standings(reached.project.maintainers);
+  const { maintainers, review } = reached.project;
+  const seen = await standings([...maintainers, ...review.designated]);
   return {
     ...summary(reached),
-    maintainers: [...reached.project.maintainers],
-    maintainers_standing: reached.project.maintainers.map((id) => partyOf(id, seen)),
+    maintainers: [...maintainers],
+    maintainers_standing: maintainers.map((id) => partyOf(id, seen)),
+    designated_standing: review.designated.map((id) => partyOf(id, seen)),
     created_at: new Date(reached.project.createdAt).toISOString(),
-    review: shownPolicy(reached.project.review),
-    review_required: reached.project.review.reviewers !== "off",
+    review: shownPolicy(review),
+    review_required: review.reviewers !== "off",
     limits: limitsOf(reached.project),
   };
 }

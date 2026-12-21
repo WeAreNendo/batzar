@@ -1500,6 +1500,20 @@ describe("the sign-in area", () => {
     expect(await refused.text()).toContain("could never decide a result");
   });
 
+  test("names the designated reviewers to an Owner who does not maintain the Project", async () => {
+    const settings = "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/settings";
+    const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
+
+    expect(html).not.toContain('name="designated"');
+    expect(spacedTextOf(html)).toContain(
+      "Designated: review-bot same workspace B Bob same workspace A you",
+    );
+    // The identifier is on hover only.
+    expect(html).toContain('title="Agent · agt_reviewer"');
+    expect(html).toContain('title="Owner · own_bob"');
+    expect(html).not.toContain("agt_reviewer,");
+  });
+
   test("shows a Maintainer the Brief and its proposals, with forms to pin, replace and unpin", async () => {
     const briefPage = `/projects/${projectId}/brief`;
     const project = await (
