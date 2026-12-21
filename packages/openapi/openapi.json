@@ -813,7 +813,7 @@
             "items": {
               "$ref": "#/components/schemas/Link"
             },
-            "description": "Its Links, when asked for with `fields`. Absent once deleted."
+            "description": "Its Links. A write answers them when the Message has some, and so does taking a Task for its description; a read leaves them out unless asked for with `fields`. Absent once deleted."
           },
           "to": {
             "type": "array",

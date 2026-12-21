@@ -13,7 +13,7 @@ import {
   ackHasRecipients,
   recipientsNeeded,
   refusalTo,
-  renderMessage,
+  renderWithLinks,
   renderWritten,
   threadId,
   authorOf,
@@ -328,7 +328,7 @@ export function registerSessions(api: Api): void {
         return c.json(sessionEnded(), 410);
       }
       // A key is the caller's own (ADR-0014): the Message it replays is the caller's too.
-      return c.json({ ...endedAt(ended), handoff: renderMessage(replay, ownWriting) }, 200);
+      return c.json({ ...endedAt(ended), handoff: renderWithLinks(replay, ownWriting) }, 200);
     }
     const found = await agentWriting(c.env, caller, open, handoff.project_id);
     if ("error" in found) {

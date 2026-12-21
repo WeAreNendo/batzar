@@ -53,7 +53,7 @@ import {
   recipientsNeeded,
   agentWriting,
   refusalTo,
-  renderMessage,
+  renderWithLinks,
   readingProject,
   standingsIn,
   writingProject,
@@ -885,7 +885,7 @@ async function renderTaken(
   );
   const shown: z.infer<typeof TakenTask> = renderTask(taken, standings);
   if (description !== undefined) {
-    shown.description = renderMessage(description, standings);
+    shown.description = renderWithLinks(description, standings);
   }
   return shown;
 }
@@ -893,7 +893,7 @@ async function renderTaken(
 /** A Task a call changed, with the Message it wrote, as the caller sees them. */
 async function renderChanged(found: ProjectCall, task: TaskRecord, message: MessageRecord) {
   const standings = await standingsIn(found, [task, message]);
-  return { ...renderTask(task, standings), message: renderMessage(message, standings) };
+  return { ...renderTask(task, standings), message: renderWithLinks(message, standings) };
 }
 
 /**
@@ -1174,7 +1174,7 @@ export function registerTasks(api: Api): void {
         tasks: written.ok.map(({ task, message }, index) => ({
           ref: body.tasks[index]?.ref ?? "",
           ...renderTask(task, standings),
-          message: renderMessage(message, standings),
+          message: renderWithLinks(message, standings),
         })),
       },
       201,
