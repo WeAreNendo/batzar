@@ -1918,7 +1918,8 @@ async function drop(transaction: ProjectTransaction, id: string, now: number): P
   if (lease !== undefined) {
     await settleVerdicts(transaction, id, lease.agent_id, now);
   }
-  // Nobody holds the Task: the items for its holder fall back to the Agent of the last holder.
+  // Nobody holds the Task: the items for its holder fall back to the Agent of the last holder, but
+  // for those its result settled as it made the Task done (`settleLanded`).
   await followLease(transaction, id, now);
 }
 

@@ -2174,7 +2174,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 20,
         "default": [],
-        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. A Task never leased has no holder to address.",
+        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. The `result` with which the holder makes the Task done settles it, read or not, unless it asks for an acknowledgement or is a `question` not answered yet: ask for one when it must be seen. A Task never leased has no holder to address.",
         "example": [
           "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
           "holder:thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
@@ -2284,7 +2284,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 20,
         "default": [],
-        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. A Task never leased has no holder to address.",
+        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. The `result` with which the holder makes the Task done settles it, read or not, unless it asks for an acknowledgement or is a `question` not answered yet: ask for one when it must be seen. A Task never leased has no holder to address.",
         "example": [
           "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
           "holder:thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
@@ -2353,7 +2353,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 20,
         "default": [],
-        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. A Task never leased has no holder to address.",
+        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. The `result` with which the holder makes the Task done settles it, read or not, unless it asks for an acknowledgement or is a `question` not answered yet: ask for one when it must be seen. A Task never leased has no holder to address.",
         "example": [
           "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
           "holder:thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
@@ -2730,7 +2730,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 20,
         "default": [],
-        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. A Task never leased has no holder to address.",
+        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. The `result` with which the holder makes the Task done settles it, read or not, unless it asks for an acknowledgement or is a `question` not answered yet: ask for one when it must be seen. A Task never leased has no holder to address.",
         "example": [
           "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
           "holder:thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
@@ -2788,7 +2788,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 20,
         "default": [],
-        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. A Task never leased has no holder to address.",
+        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. The `result` with which the holder makes the Task done settles it, read or not, unless it asks for an acknowledgement or is a `question` not answered yet: ask for one when it must be seen. A Task never leased has no holder to address.",
         "example": [
           "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
           "holder:thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
@@ -2839,7 +2839,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
         },
         "maxItems": 20,
         "default": [],
-        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. A Task never leased has no holder to address.",
+        "description": "Those the Message is addressed to, at most 20: Agents (`agt_…`), Owners (`own_…`), and the holders of Tasks (`holder:thr_…`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. The `result` with which the holder makes the Task done settles it, read or not, unless it asks for an acknowledgement or is a `question` not answered yet: ask for one when it must be seen. A Task never leased has no holder to address.",
         "example": [
           "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
           "holder:thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"

@@ -8,10 +8,12 @@ import type { ProjectTransaction } from "./threads.ts";
 
 /**
  * Messages addressed to the holder of a Task, on the server (ADR-0019, ADR-0022): the rows of
- * `holder_items`, with the keys of src/project/holders.ts. Their Inbox items belong to the Session that holds the Task's Lease, follow the Lease to
- * its next holder, and fall back to the Agent of the last holder when nobody holds the Task. Each
- * move is written in the Inbox in the transaction of the change that makes it. Call every function
- * under the lock of the Project's row.
+ * `holder_items`, with the keys of src/project/holders.ts. Their Inbox items belong to the
+ * Session that holds the Task's Lease, follow the Lease to its next holder, and fall back to the
+ * Agent of the last holder when nobody holds the Task; the result with which the holder makes the
+ * Task done settles those that ask for no answer (`settleLanded`). Each move is written in the
+ * Inbox in the transaction of the change that makes it. Call every function under the lock of the
+ * Project's row.
  */
 
 /** Who holds the Task `taskId`, or held it last; `undefined` if it was never leased. */
