@@ -108,12 +108,21 @@ async function release(
   expect(response.status).toBe(200);
 }
 
+/** `actor`, who holds `task`, makes it done: the Project asks for no review. */
+async function close(actor: Actor, project: string, task: string): Promise<void> {
+  const response = await post(actor, `/v1/projects/${project}/tasks/${task}/close`, {
+    body: "Deployed.",
+    verified: "The site answers 200.",
+  });
+  expect(response.status).toBe(200);
+}
+
 /** `author` writes a note on `task` addressed to its holder. */
 async function toHolder(
   author: Actor,
   project: string,
   task: string,
-  fields: { ack_required?: boolean } = {},
+  fields: { type?: string; body?: string; ack_required?: boolean } = {},
 ): Promise<Response> {
   return post(author, `/v1/projects/${project}/threads/${task}/messages`, {
     type: "note",
@@ -305,6 +314,47 @@ describe("A Message addressed to the holder of a Task", () => {
       message,
       later,
     ]);
+  });
+
+  test("is settled by the result that makes the Task done, and wakes no other Session of the Agent", async () => {
+    const { sessions, writer, project, task } = await setUp();
+    const [holder, , sibling] = sessions;
+    await take(holder, project, task);
+    const message = await noted(await toHolder(writer, project, task));
+    await deliver();
+    const waiting = await wait(sibling);
+
+    await close(holder, project, task);
+    await deliver();
+
+    expect(await waiting.next()).toBeUndefined();
+    waiting.close();
+    expect(await listed(sessions)).toEqual([[], [], []]);
+    const handled = (await inbox(holder, "?handled=true")).items;
+    expect(handled.map((item) => item.message_id)).toEqual([message]);
+  });
+
+  test("falls back when the Task is done, if its Author still waits for an acknowledgement or an answer", async () => {
+    const { sessions, writer, project, task } = await setUp();
+    const [holder] = sessions;
+    await take(holder, project, task);
+    await noted(await toHolder(writer, project, task));
+    const toAcknowledge = await noted(
+      await toHolder(writer, project, task, { ack_required: true }),
+    );
+    const question = await noted(
+      await toHolder(writer, project, task, { type: "question", body: "Which key did you use?" }),
+    );
+    await deliver();
+
+    await close(holder, project, task);
+    await deliver();
+
+    // Both move as the Lease ends, in no set order.
+    for (const found of await listed(sessions)) {
+      expect(found).toHaveLength(2);
+      expect(new Set(found)).toEqual(new Set([toAcknowledge, question]));
+    }
   });
 
   test("falls back to the Agent of the last holder when its Session ends", async () => {

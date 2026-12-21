@@ -247,10 +247,10 @@ describe("A Message", () => {
       (await write(agent, projectId, id, { links: [{ type: "url", url: "javascript:alert(1)" }] }))
         .status,
     ).toBe(400);
-    const linked = await written(agent, projectId, id, {
-      links: Array.from({ length: 20 }, () => ({ ...link })),
-    });
-    expect(linked.links).toBeUndefined();
+    const links = Array.from({ length: 20 }, () => ({ ...link }));
+    const linked = await written(agent, projectId, id, { links });
+    expect(linked.links).toEqual(links);
+    expect((await written(agent, projectId, id)).links).toBeUndefined();
   });
 
   test("is addressed to Agents or Owners and can require an acknowledgement", async () => {

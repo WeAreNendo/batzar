@@ -182,7 +182,7 @@ export const messageFields = {
     .max(maxRecipients, `A Message is addressed to at most ${maxRecipients} addressees.`)
     .default([])
     .openapi({
-      description: `Those the Message is addressed to, at most ${maxRecipients}: Agents (\`agt_…\`), Owners (\`own_…\`), and the holders of Tasks (\`holder:thr_…\`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. A Task never leased has no holder to address.`,
+      description: `Those the Message is addressed to, at most ${maxRecipients}: Agents (\`agt_…\`), Owners (\`own_…\`), and the holders of Tasks (\`holder:thr_…\`). The holder of a Task is the Session that holds its Lease: only that Session is told, and the item follows the Lease to its next holder, or falls back to the Agent of the last holder once nobody holds the Task. The \`result\` with which the holder makes the Task done settles it, read or not, unless it asks for an acknowledgement or is a \`question\` not answered yet: ask for one when it must be seen. A Task never leased has no holder to address.`,
       example: ["agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", "holder:thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"],
     }),
   ack_required: z.boolean().default(false).openapi({
@@ -292,7 +292,8 @@ export const Message = z
         "What a `review` of a Task decided: `approve` or `request_changes`. It stays once the Message is deleted.",
     }),
     links: z.array(Link).optional().openapi({
-      description: "Its Links, when asked for with `fields`. Absent once deleted.",
+      description:
+        "Its Links. A write answers them when the Message has some, and so does taking a Task for its description; a read leaves them out unless asked for with `fields`. Absent once deleted.",
     }),
     to: z.array(z.string()).optional().openapi({
       description: "Those it is addressed to, when asked for with `fields`.",
@@ -667,6 +668,18 @@ export function renderMessage(
   return shown;
 }
 
+/**
+ * A Message as the answer of a write gives it, or a take its description: with its Links when it
+ * has some, so that nobody reads it again to see them. The other fields stay left out, as in a read.
+ */
+export function renderWithLinks(
+  record: MessageRecord,
+  standings: Standings,
+): z.infer<typeof Message> {
+  const linked = record.links !== undefined && record.links.length > 0;
+  return renderMessage(record, standings, new Set(linked ? ["links"] : []));
+}
+
 /** A Thread as a reader sees it, with what its Author is to the reader. */
 export function renderThread(record: ThreadRecord, standings: Standings): z.infer<typeof Thread> {
   const author = standings(record.authorId);
@@ -1036,7 +1049,7 @@ export async function renderWritten(
   found: ProjectCall,
   record: MessageRecord,
 ): Promise<z.infer<typeof Message>> {
-  return renderMessage(record, await standingsIn(found, [record]));
+  return renderWithLinks(record, await standingsIn(found, [record]));
 }
 
 /**
@@ -1126,7 +1139,7 @@ export function registerThreads(api: Api): void {
     return c.json(
       {
         ...renderThread(written.ok.thread, standings),
-        message: renderMessage(written.ok.message, standings),
+        message: renderWithLinks(written.ok.message, standings),
       },
       201,
     );
