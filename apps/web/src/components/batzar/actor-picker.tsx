@@ -99,10 +99,15 @@ export function ActorPicker({
           return;
         }
         choose(next);
+        if (details.reason === "item-press") {
+          setTyped("");
+        }
       }}
       inputValue={typed}
-      onInputValueChange={(text) => {
-        if (!chooseIn(text)) {
+      onInputValueChange={(text, details) => {
+        // The list also empties the field as it closes: what was typed stays until someone is chosen,
+        // so that the form does not go without them.
+        if (details.reason === "input-change" && !chooseIn(text)) {
           setTyped(text);
         }
       }}

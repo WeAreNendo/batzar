@@ -877,10 +877,18 @@ describe("the picker of Agents and Owners", () => {
   ];
 
   function show(props: Partial<Parameters<typeof ActorPicker>[0]> = {}) {
+    const submitted = vi.fn<(to: FormDataEntryValue | null) => void>();
     const { container } = render(
-      <form aria-label="form">
+      <form
+        aria-label="form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitted(new FormData(event.currentTarget).get("to"));
+        }}
+      >
         <label htmlFor="to">Addressed to</label>
         <ActorPicker id="to" name="to" actors={actors} {...props} />
+        <button type="submit">Send</button>
       </form>,
     );
     const form = container.querySelector("form");
@@ -888,6 +896,7 @@ describe("the picker of Agents and Owners", () => {
       user: userEvent.setup(),
       input: screen.getByRole<HTMLInputElement>("combobox", { name: "Addressed to" }),
       sent: () => (form === null ? undefined : new FormData(form).get("to")),
+      submitted,
     };
   }
 
@@ -953,6 +962,36 @@ describe("the picker of Agents and Owners", () => {
     await user.click(input);
     await user.paste(bob);
     await waitFor(() => expect(sent()).toBe(bob));
+  });
+
+  test.each([
+    ["a click on the button", ""],
+    ["Tab, then a click", "{Tab}"],
+    ["Escape, then a click", "{Escape}"],
+    ["Escape twice, then a click", "{Escape}{Escape}"],
+  ])("keeps a name typed but not chosen, and stops the form, on %s", async (_which, keys) => {
+    const { user, input, submitted } = show({ defaultValue: bot });
+    const send = screen.getByRole("button", { name: "Send" });
+    await user.click(input);
+    await user.type(input, "Bob");
+    await screen.findByRole("option", { name: /Bob/ });
+    if (keys !== "") {
+      await user.keyboard(keys);
+    }
+
+    await user.click(send);
+    await waitFor(() => expect(input.getAttribute("aria-expanded")).toBe("false"));
+
+    expect(input.value).toBe("Bob");
+    expect(input.validationMessage).toContain("Choose someone from the list");
+    expect(submitted).not.toHaveBeenCalled();
+
+    // Once chosen, the field is empty and the form goes.
+    await user.click(input);
+    await user.click(await screen.findByRole("option", { name: /Bob/ }));
+    await waitFor(() => expect(input.value).toBe(""));
+    await user.click(send);
+    await waitFor(() => expect(submitted).toHaveBeenCalledExactlyOnceWith(`${bot} ${bob}`));
   });
 
   test("lets no form go with a name typed but not chosen, or with nobody where one is required", async () => {
