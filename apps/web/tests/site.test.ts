@@ -2131,6 +2131,48 @@ describe("the sign-in area", () => {
     expect(html).toContain("Read half of them.");
   });
 
+  test("replies to the result under review where it is on another page", async () => {
+    const longPath = `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR`;
+    const result = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VMT";
+    const page = await (await getUnstyled(site, longPath, { headers: signedIn })).text();
+    expect(page).toContain(`<a href="?reply=${result}#write">Reply</a>`);
+
+    const form = await (
+      await getUnstyled(site, `${longPath}?reply=${result}`, { headers: signedIn })
+    ).text();
+
+    expect(form).toContain("<h2>Reply</h2>");
+    expect(form).toContain(`<input type="hidden" name="replies_to" value="${result}">`);
+    expect(form).not.toContain("The Message to reply to is not on this page of the Thread");
+  });
+
+  test.each([
+    [
+      "on this page, with a link to it",
+      "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VME",
+      "a Message on this page",
+      true,
+    ],
+    [
+      "on another page",
+      "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMF",
+      "a Message on another page of this Thread",
+      false,
+    ],
+  ])(
+    "says that the correction of a result on another page is %s",
+    async (_which, task, where, linked) => {
+      const html = await (
+        await getUnstyled(site, `/projects/${projectId}/threads/${task}`, { headers: signedIn })
+      ).text();
+      expect(reviewedOn(html)).toBe("msg_01KBX4ZJ3W8R5Q7N2M6P9T0VE1");
+      expect(spacedTextOf(html)).toMatch(
+        new RegExp(`Its Author corrected this result since, in ${where} ?\\.`),
+      );
+      expect(html.includes('<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VE2">')).toBe(linked);
+    },
+  );
+
   test("offers to steer a Task only where the Owner wrote it, one of their Agents did, or they are a Maintainer", async () => {
     // A Project of which the signed-in Owner is no Maintainer.
     const other = "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/threads";

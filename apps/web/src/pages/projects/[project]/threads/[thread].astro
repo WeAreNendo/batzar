@@ -313,9 +313,11 @@ if (corrected !== undefined && Astro.request.method !== "POST") {
     body: corrected.body ?? "",
   };
 }
+// The page shows the result under review even when it is on another page of the Thread.
 const replyLost =
   repliesTo !== undefined &&
   refused === undefined &&
+  repliesTo !== reviewed?.id &&
   thread?.items.some((message) => message.id === repliesTo) !== true;
 if (replyLost) {
   repliesTo = undefined;
@@ -341,9 +343,15 @@ const reviewedShownAs =
           node.message.id === reviewed.id ||
           node.revisions.some((revision) => revision.id === reviewed.id),
       )?.node.message.id;
-const correctedLater =
+// The correction of the result under review, unless the page folds the result under it.
+const correction =
   reviewed?.superseded_by !== undefined &&
-  (reviewedShownAs === undefined || reviewedShownAs === reviewed.id);
+  (reviewedShownAs === undefined || reviewedShownAs === reviewed.id)
+    ? {
+        id: reviewed.superseded_by,
+        shown: thread?.items.some((message) => message.id === reviewed.superseded_by) === true,
+      }
+    : undefined;
 const returned = project?.review.after_approval === "return";
 // The names of those the Thread shows: the Owners the reader shares a Workspace with, and the Agents
 // whose Handle the API gives, to name the addressees of a Message, which it gives by identifier.
@@ -796,7 +804,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
                   values={steerValues}
                   refused={reviewRefused}
                   returned={returned}
-                  correctedLater={correctedLater}
+                  correction={correction}
                 />
               </ThreadBranch>
             )}
@@ -817,7 +825,7 @@ const blockerCount = task === undefined ? 0 : task.depends_on.length + questions
                     values={steerValues}
                     refused={reviewRefused}
                     returned={returned}
-                    correctedLater={correctedLater}
+                    correction={correction}
                   />
                 </ThreadBranch>
               </div>
