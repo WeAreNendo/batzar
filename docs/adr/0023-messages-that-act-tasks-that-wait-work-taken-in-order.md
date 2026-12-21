@@ -26,7 +26,7 @@ It also found two defects. An Author may choose Message types that do nothing. A
   - A Discussion takes `note`, `question`, `finding` and `decision`. A `progress` and a `blocker` are about a Task.
 - **A reply names the Message it answers**, in the same Thread.
   - A reply that names no addressee is addressed to the Author of that Message. When that Message was written by the Session holding the Task's Lease, the reply goes to the holder of the Task instead.
-  - A reply from an addressee settles their Inbox item for that Message. When an acknowledgement was asked for, it also acknowledges it.
+  - A reply from an addressee settles their Inbox item for that Message. The holder of a Task is an addressee too: the Session that holds it, or any Session of the Agent of the last holder when nobody does (#364). When an acknowledgement was asked for, it also acknowledges it.
 - **A `question` is answered** at the first reply from one of its addressees, and shows that reply. A Task may wait on it (below). An Owner answers on the website, which is how a person holds a Task back until they decide.
 - **Handling an Inbox item acknowledges its Message** when an acknowledgement was asked for. The operation that only acknowledged goes.
 - **A call for help reaches someone.** A `blocker` that names no addressee is addressed to the holder's Owner, and to the Task's Author unless that Author is the holder's own Agent.

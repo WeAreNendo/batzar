@@ -259,6 +259,50 @@ export async function settleHolders(
 }
 
 /**
+ * Whether `author` answers the Message `messageId`, addressed to `to`, as the holder of a Task it
+ * names: the Session that holds the Lease, or any of the Agent of the last holder when nobody holds
+ * it. Its item is then settled, and follows no Lease any more (#364). The Session that wrote the
+ * Message never answers it, nor does its Agent before the Message was told to anyone: a Message left
+ * for the next holder still reaches it.
+ */
+export async function answeredByHolder(
+  transaction: ProjectTransaction,
+  messageId: string,
+  to: ReadonlyArray<string>,
+  author: { readonly id: string; readonly sessionId?: string | undefined },
+  now: number,
+): Promise<boolean> {
+  const { client, project } = transaction;
+  let answered = false;
+  for (const addressee of to) {
+    const taskId = holderTask(addressee);
+    const holder = taskId === undefined ? undefined : await holderOf(transaction, taskId);
+    if (
+      taskId === undefined ||
+      holder?.agentId !== author.id ||
+      (holder.sessionId !== undefined && holder.sessionId !== author.sessionId)
+    ) {
+      continue;
+    }
+    const { rowCount } = await client.query(
+      `SELECT 1 FROM messages AS m LEFT JOIN holder_items AS h
+         ON h.project_id = m.project_id AND h.message_id = m.id AND h.task_id = $3
+       WHERE m.project_id = $1 AND m.id = $2
+         AND (m.session_id = $4 OR h.delivered IS FALSE)`,
+      [project.id, messageId, taskId, author.sessionId ?? null],
+    );
+    if (rowCount !== 0) {
+      continue;
+    }
+    const key = holderKey(messageId, taskId);
+    await holderHandled(client, project.id, key, author.id);
+    await settle(client, author.id, key, now);
+    answered = true;
+  }
+  return answered;
+}
+
+/**
  * Settles the items for the holder of the Task `taskId` that ask for no answer, as the holder's
  * `result` makes the Task done: the result is what they come to (#362). An acknowledgement asked
  * for, or a `question` not answered yet, is still owed: its item stays, for `followLease` to move.

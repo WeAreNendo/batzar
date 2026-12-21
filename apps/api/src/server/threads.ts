@@ -7,7 +7,13 @@ import { inboxRecipients } from "../project/holders.ts";
 import type { ProjectRecord } from "../project/store.ts";
 import { byOperationOnly, linkTypes, messageKey } from "../project/threads.ts";
 import { questionEnded, questionPassed } from "./gates.ts";
-import { addressHolders, holderless, holdsItemOf, settleHolders } from "./holders.ts";
+import {
+  addressHolders,
+  answeredByHolder,
+  holderless,
+  holdsItemOf,
+  settleHolders,
+} from "./holders.ts";
 import { deliver, settle } from "./inbox-items.ts";
 import type {
   Author,
@@ -735,8 +741,8 @@ async function holdsLease(
 
 /**
  * What a reply from `author` does to the Message `replied` it answers (ADR-0023): from one of its
- * addressees, it settles their item for it, acknowledges it when that was asked, and answers it
- * when it is a `question` nobody of them answered yet.
+ * addressees, the holder of a Task included, it settles their item for it, acknowledges it when
+ * that was asked, and answers it when it is a `question` nobody of them answered yet.
  */
 async function answer(
   transaction: ProjectTransaction,
@@ -746,10 +752,12 @@ async function answer(
   now: number,
 ): Promise<void> {
   const { client, project } = transaction;
-  if (!replied.to.includes(author.id)) {
+  const asHolder = await answeredByHolder(transaction, replied.id, replied.to, author, now);
+  if (replied.to.includes(author.id)) {
+    await settle(client, author.id, messageKey(replied.id), now);
+  } else if (!asHolder) {
     return;
   }
-  await settle(client, author.id, messageKey(replied.id), now);
   // A Message corrected or deleted takes no acknowledgement, and is not answered: its correction is.
   if (replied.supersededBy !== undefined || replied.deleted !== undefined) {
     return;
