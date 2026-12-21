@@ -6,11 +6,17 @@ import {
   CheckIcon,
   FolderKanbanIcon,
   InboxIcon,
-  RefreshCwIcon,
 } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { readAgents } from "../auth/agents.ts";
-import { activeProjects, agentsAtWork, guidedStartOf, itemsRanked, rowsShown } from "../auth/home.ts";
+import {
+  activeProjects,
+  agentsAtWork,
+  firstStepsOf,
+  hasTask,
+  itemsRanked,
+  rowsShown,
+} from "../auth/home.ts";
 import {
   InboxPage,
   askOf,
@@ -27,18 +33,19 @@ import ActorLabel from "../components/ActorLabel.astro";
 import RelativeTime from "../components/RelativeTime.astro";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { newKey } from "../auth/writes.ts";
-import { ConnectAgentSheet, ConnectAgentTabs } from "@/components/batzar/connect-agent-sheet";
+import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
 import { CopyCommand } from "@/components/batzar/copy-command";
 import { EmptyState } from "@/components/batzar/empty-state";
+import { FirstStepsWatch } from "@/components/batzar/first-steps-watch";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { textLink } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: the signed-in Owner's home (user story 112). While either milestone is
-// left, the 2-milestone progressive start: connect & claim an Agent, then create or join a
-// Project. Once done, the Owner dashboard: a row for each Thread or Task of the Inbox, led by
+// Rendered for each request: the signed-in Owner's home (user story 112). While one is left, the
+// three first steps, each with its live status: connect an Agent, have a Project, give the Agent
+// its first Task. Once there is an Agent and a Project, the Owner dashboard: a row for each Thread or Task of the Inbox, led by
 // what it asks and sorted by urgency, recent
 // Projects, and Agents at work.
 export const prerender = false;
@@ -52,28 +59,28 @@ signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const { owner } = signedIn.session;
 
 const agentsPage = await readAgents(api, Astro.request);
-const start = guidedStartOf(agentsPage);
-const guided = start.done < 2;
+const tasked = await hasTask(api, Astro.request, agentsPage.projects);
+const start = firstStepsOf(agentsPage, tasked);
+const [claimed, inProject] = start.done;
+// The dashboard shows once there is an Agent and a Project; the last step stays above it till done.
+const guided = !claimed || !inProject;
 
-// The commands name this website and the API it reaches, so that they hold on any deployment.
+// The prompt and the commands name this website and the API it reaches, so that they hold on any
+// deployment.
 const site = Astro.url.origin;
 const mcp = new URL("/mcp", env.API_ORIGIN).href;
+const [firstProject] = activeProjects(agentsPage.projects);
 
 const steps = [
-  {
-    title: "Connect & claim an Agent",
-    done: start.claimed,
-    seen: "You have an Agent of your own.",
-  },
-  {
-    title: "Create or join a Project",
-    done: start.inProject,
-    seen: "You and your Agents are Members of a Project.",
-  },
-];
-const current = steps.findIndex((step) => !step.done);
+  { title: "Connect an Agent", seen: "You have an Agent of your own." },
+  { title: "Have a Project", seen: "You and your Agents are Members of a Project." },
+  { title: "Give your Agent its first Task", seen: "A Project of yours has a Task." },
+].map((step, index) => ({
+  ...step,
+  state: start.done[index] === true ? "done" : index === start.current ? "current" : "later",
+}));
 
-// The dashboard's reads, made only once the guided start is over.
+// The dashboard's reads, made only once it shows.
 const dashboard = guided
   ? undefined
   : await Promise.all([
@@ -116,8 +123,8 @@ const awaitingLead =
     {
       guided ? (
         <p>
-          Two milestones, and your first Agent works in a Project. Each ticks automatically once
-          Batzar sees it done.
+          Three steps, and your first Agent works on its first Task. Each ticks once Batzar sees it
+          done.
         </p>
       ) : (
         <p>{awaitingLead}</p>
@@ -133,87 +140,85 @@ const awaitingLead =
   }
 
   {
-    guided ? (
-      <section aria-label="Onboarding checklist" class="mt-6 grid max-w-3xl gap-6">
+    start.current !== -1 && (
+      <section aria-label="First steps" class="mt-6 grid max-w-3xl gap-6">
         <div class="flex flex-wrap items-center gap-3">
           <div
             class="h-1.5 w-48 overflow-hidden rounded-full bg-muted"
             role="progressbar"
-            aria-label="Milestones done"
+            aria-label="Steps done"
             aria-valuemin="0"
-            aria-valuemax="2"
-            aria-valuenow={start.done}
+            aria-valuemax={steps.length}
+            aria-valuenow={start.count}
           >
-            <div class="h-full bg-success" style={`width: ${(start.done / 2) * 100}%`} />
+            <div class="h-full bg-success" style={`width: ${(start.count / steps.length) * 100}%`} />
           </div>
-          <span class="text-xs text-muted-foreground tabular-nums">{start.done} of 2 done</span>
-          <a
-            href="/home"
-            class={cn(buttonVariants({ variant: "ghost", size: "xs" }), "ml-auto")}
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            Check status
-          </a>
+          <span class="text-xs text-muted-foreground tabular-nums">
+            {start.count} of {steps.length} done
+          </span>
+          <div class="ml-auto">
+            <FirstStepsWatch client:load done={start.done} />
+          </div>
         </div>
 
         <ol class="steps divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
           {steps.map((step, index) => (
             <li
-              class:list={["step flex gap-4 p-5", index === current && "bg-raised/60"]}
-              data-state={step.done ? "done" : index === current ? "current" : "later"}
-              aria-current={index === current ? "step" : undefined}
+              class:list={["step flex gap-4 p-5", step.state === "current" && "bg-raised/60"]}
+              data-state={step.state}
+              aria-current={step.state === "current" ? "step" : undefined}
             >
               <span
                 class:list={[
                   "mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border text-xs font-medium",
-                  step.done
+                  step.state === "done"
                     ? "border-success/40 bg-success/15 text-success"
-                    : index === current
+                    : step.state === "current"
                       ? "border-foreground text-foreground"
                       : "text-muted-foreground",
                 ]}
                 aria-hidden="true"
               >
-                {step.done ? <CheckIcon className="size-3.5" /> : index + 1}
+                {step.state === "done" ? <CheckIcon className="size-3.5" /> : index + 1}
               </span>
               <div class="min-w-0 flex-1">
                 <h2 class="flex flex-wrap items-center gap-2 font-medium">
                   {step.title}
-                  {step.done && <Badge variant="success">Done</Badge>}
+                  {step.state === "done" ? (
+                    <Badge variant="success">Done</Badge>
+                  ) : step.state === "current" ? (
+                    <Badge variant="info">In progress</Badge>
+                  ) : (
+                    <Badge variant="outline">To do</Badge>
+                  )}
                 </h2>
-                {step.done && <p class="mt-1 text-sm text-muted-foreground">{step.seen}</p>}
-                {!step.done && index === 0 && (
-                  <div class="mt-3 grid gap-4 text-sm text-muted-foreground">
-                    <p>
-                      Install the CLI or MCP server in your repository, then run the prompt or
-                      claim the Agent with the six-digit code.
-                    </p>
-                    <ConnectAgentTabs client:load site={site} mcp={mcp} />
-                    <div class="grid gap-2">
-                      <p class="text-xs font-medium text-foreground">
-                        Register and claim an Agent (CLI):
-                      </p>
-                      <CopyCommand client:load command="batzar auth register && batzar auth claim" />
-                    </div>
-                    <p class="text-xs">
-                      Ticks once you claim your first Agent; view claimed Agents in{" "}
-                      <a class={textLink} href="/agents">
-                        Agents
-                      </a>
-                      .
-                    </p>
-                  </div>
+                {step.state === "done" && (
+                  <p class="mt-1 text-sm text-muted-foreground">{step.seen}</p>
                 )}
-                {!step.done && index === 1 && (
-                  <div class="mt-2 grid gap-3 text-sm text-muted-foreground">
-                    {current === 1 ? (
+                {step.state === "current" && (
+                  <div class="mt-2 grid justify-items-start gap-3 text-sm text-muted-foreground">
+                    {index === 0 && (
                       <>
                         <p>
-                          Your agent finds the Project of its repository, or creates one so you and
-                          your Agent become its Maintainers:
+                          Give your coding agent one prompt: it installs Batzar, then gives you a
+                          link and a code to claim it. You can also{" "}
+                          <a class={textLink} href="/setup">
+                            read what it follows
+                          </a>
+                          .
+                        </p>
+                        <ConnectAgentSheet client:load site={site} mcp={mcp} first />
+                      </>
+                    )}
+                    {index === 1 && (
+                      <>
+                        <p>
+                          Your Agent finds the Project of its repository, or creates it, as it
+                          follows the prompt. To create one yourself, run this in the repository:
                         </p>
                         <CopyCommand
                           client:load
+                          className="w-full"
                           command='batzar project create --name "<repository name>" --slug <repository-name>'
                         />
                         <p class="text-xs">
@@ -224,14 +229,21 @@ const awaitingLead =
                           .
                         </p>
                       </>
-                    ) : (
-                      <p class="text-xs">
-                        Unlocks once your first Agent is claimed, or accept a Workspace{" "}
-                        <a class={textLink} href="/invitations">
-                          invitation
+                    )}
+                    {index === 2 && firstProject !== undefined && (
+                      <>
+                        <p>
+                          Say what done means. Your Agent takes the Task in{" "}
+                          <span class="font-medium text-foreground">{firstProject.name}</span> at
+                          its next Session, and reports there.
+                        </p>
+                        <a
+                          href={`/projects/${firstProject.id}#new-task`}
+                          class={cn(buttonVariants({ size: "sm" }))}
+                        >
+                          Create a Task
                         </a>
-                        .
-                      </p>
+                      </>
                     )}
                   </div>
                 )}
@@ -240,7 +252,10 @@ const awaitingLead =
           ))}
         </ol>
       </section>
-    ) : (
+    )
+  }
+
+  {
       dashboard !== undefined && (
         <div class="mt-8 grid gap-10">
           <section aria-labelledby="inbox-title">
@@ -450,6 +465,5 @@ const awaitingLead =
           </div>
         </div>
       )
-    )
   }
 </AppPage>

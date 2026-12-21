@@ -11,11 +11,14 @@ export function CopyCommand({
   command,
   label = "Copy the command",
   className,
+  wrap = false,
 }: {
   command: string;
   /** What the button does, for a screen reader. */
   label?: string;
   className?: string;
+  /** Shows a sentence over several lines, rather than scroll it. */
+  wrap?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -32,7 +35,14 @@ export function CopyCommand({
         className,
       )}
     >
-      <code className="min-w-0 flex-1 overflow-x-auto py-1 whitespace-pre">{command}</code>
+      <code
+        className={cn(
+          "min-w-0 flex-1 py-1",
+          wrap ? "wrap-anywhere whitespace-pre-wrap" : "overflow-x-auto whitespace-pre",
+        )}
+      >
+        {command}
+      </code>
       <Button
         variant="ghost"
         size="icon-sm"

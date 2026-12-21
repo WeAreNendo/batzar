@@ -243,6 +243,11 @@ function stepStates(html: string): Array<string | undefined> {
   );
 }
 
+/** What each step of the guided start says, in order. */
+function stepsText(html: string): Array<string> {
+  return [...html.matchAll(/<li class="step.*?<\/li>/gs)].map(([step]) => spacedTextOf(step));
+}
+
 /** The links of a page marked as the current page. */
 function currentLinks(html: string): Array<string | undefined> {
   return [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)].map((match) => match[1]);
@@ -928,7 +933,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fhome");
   });
 
-  test("shows a new Owner the guided start, each milestone with what to do and commands to copy", async () => {
+  test("shows a new Owner the three first steps, the first with one button to connect an Agent", async () => {
     const response = await get(site, "/home", {
       headers: { cookie: "batzar.session_token=new-owner" },
     });
@@ -936,34 +941,68 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const html = await response.text();
     expect(html).toContain("Welcome, Grace");
-    expect(html).toContain("0 of 2 done");
-    expect(stepStates(html)).toEqual(["current", "later"]);
-    for (const title of ["Connect &amp; claim an Agent", "Create or join a Project"]) {
-      expect(html).toContain(title);
-    }
-    const origin = (await site.url).origin;
-    expect(html).toContain(`curl -fsSL ${origin}/install.sh | sh`);
-    expect(html).toContain(`irm ${origin}/install.ps1 | iex`);
-    expect(html).toMatch(/claude mcp add --transport http batzar http:\/\/[^ ]+\/mcp/);
-    expect(html).toContain(`Follow ${origin}/setup to set up Batzar for this repository.`);
-    expect(html).toContain("batzar auth register &amp;&amp; batzar auth claim");
-    expect(islandsOf(html)).toContain("ConnectAgentTabs");
-    expect(islandsOf(html).filter((island) => island === "CopyCommand").length).toBe(1);
+    expect(html).toContain("0 of 3 done");
+    expect(stepStates(html)).toEqual(["current", "later", "later"]);
+    expect(stepsText(html)).toEqual([
+      expect.stringMatching(/^1 Connect an Agent In progress .*Connect an Agent$/),
+      "2 Have a Project To do",
+      "3 Give your Agent its first Task To do",
+    ]);
+    expect(islandsOf(html)).toEqual([...shellIslands, "FirstStepsWatch", "ConnectAgentSheet"]);
+    // Without a script, the guide the prompt names is still one link away.
+    expect(linksOf(html)).toContainEqual(["/setup", "read what it follows"]);
     expect(html).not.toContain("Open the Inbox");
   });
 
-  test("ticks the first milestone once the Owner claimed an Agent, and leaves the Project", async () => {
+  test("ticks the first step once the Owner claimed an Agent, and asks for a Project", async () => {
     const html = await (
       await get(site, "/home", { headers: { cookie: "batzar.session_token=claimed-owner" } })
     ).text();
-    expect(html).toContain("1 of 2 done");
-    expect(stepStates(html)).toEqual(["done", "current"]);
-    // A milestone done says what Batzar saw, in place of what to do.
+    expect(html).toContain("1 of 3 done");
+    expect(stepStates(html)).toEqual(["done", "current", "later"]);
+    // A step done says what Batzar saw, in place of what to do.
     expect(html).toContain("You have an Agent of your own.");
-    expect(html).not.toContain("install.sh");
+    expect(islandsOf(html)).not.toContain("ConnectAgentSheet");
     expect(html).toContain("batzar project create");
-    expect(islandsOf(html).filter((island) => island === "CopyCommand").length).toBe(1);
     expect(html).toMatch(/<li class="step[^"]*"[^>]*data-state="current"[^>]*aria-current="step"/);
+    expect(html).not.toContain("Open the Inbox");
+  });
+
+  test("asks for a first Task above the dashboard, once there is an Agent and a Project", async () => {
+    const fresh = { headers: { cookie: "batzar.session_token=signed-in; projects=fresh" } };
+    const html = await (await get(site, "/home", fresh)).text();
+    expect(html).toContain("2 of 3 done");
+    expect(stepStates(html)).toEqual(["done", "done", "current"]);
+    const [link] = linksOf(html).filter(([, text]) => text === "Create a Task");
+    expect(link?.[0]).toMatch(/^\/projects\/prj_\w+#new-task$/);
+    expect(html.indexOf("Open the Inbox")).toBeGreaterThan(html.indexOf("Create a Task"));
+  });
+
+  test("answers which first steps are done, for Home to follow them", async () => {
+    const steps = async (cookie: string) => {
+      const response = await get(site, "/home/steps", { headers: { cookie } });
+      return [response.status, await response.json()];
+    };
+    expect(await steps("batzar.session_token=new-owner")).toEqual([
+      200,
+      { done: [false, false, false] },
+    ]);
+    expect(await steps("batzar.session_token=claimed-owner")).toEqual([
+      200,
+      { done: [true, false, false] },
+    ]);
+    expect(await steps("batzar.session_token=signed-in; projects=fresh")).toEqual([
+      200,
+      { done: [true, true, false] },
+    ]);
+    expect(await steps("batzar.session_token=signed-in")).toEqual([
+      200,
+      { done: [true, true, true] },
+    ]);
+    expect((await steps(""))[0]).toBe(401);
+    const response = await get(site, "/home/steps", { headers: signedIn });
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
   });
 
   test("shows an Owner with an Agent and a Project the dashboard: the Inbox, the Projects most recently active and the Agents", async () => {

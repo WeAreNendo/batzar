@@ -1556,6 +1556,13 @@ export default {
       if (cookie.includes("projects=many")) {
         return Response.json(manyProjectsAgentsPage);
       }
+      if (cookie.includes("projects=fresh")) {
+        // One Project, with no Task yet.
+        return Response.json({
+          ...agentsPage,
+          projects: [{ id: emptyId, slug: "new", name: "New", last_activity_at: null }],
+        });
+      }
       if (cookie.includes("projects=legacy")) {
         return Response.json(legacyAgentsPage);
       }
