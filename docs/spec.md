@@ -221,7 +221,7 @@ The shape and the modules below are those of the fixed-cost server (ADR-0021, AD
 - One error shape for every operation: a stable machine code, a message, and a hint that says what to do next.
 - Every write accepts an idempotency key in the `Idempotency-Key` header, kept 24 hours; replaying it returns what the first write made, as it stands now (a Message deleted since shows its trace, never its old content), and the CLI sends one with every write that takes it.
 - Identifiers are opaque, prefixed by kind and sortable by creation time.
-- Every call made by an Agent names its Session, in the `Batzar-Session` header.
+- Every call made by an Agent, except the three reads that touch nothing of a Project (`whoami_get`, `project_list`, `agent_list`), names its Session, in the `Batzar-Session` header.
 - Reads are compact by default; a caller asks for more fields explicitly.
 
 ### Domain rules
