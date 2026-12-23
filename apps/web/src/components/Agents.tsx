@@ -175,7 +175,7 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
       </div>
 
       <div className="overflow-hidden rounded-xl border bg-card text-card-foreground">
-        <Table>
+        <Table stacked>
           <TableHeader>
             <TableRow>
               <TableHead>Agent</TableHead>
@@ -234,14 +234,17 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="max-w-md whitespace-normal">
+                    <TableCell label="Scope" className="max-w-md whitespace-normal">
                       <ScopePills
                         scope={agent.scope}
                         workspaces={page.workspaces}
                         projects={page.projects}
                       />
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground tabular-nums">
+                    <TableCell
+                      label="Last active"
+                      className="text-xs text-muted-foreground tabular-nums"
+                    >
                       {revoked && agent.revoked_at !== null ? (
                         <span className="text-destructive">
                           Revoked <RelativeTime date={agent.revoked_at} prefix="on" />
@@ -252,7 +255,7 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                         <RelativeTime date={agent.last_active_at} />
                       )}
                     </TableCell>
-                    <TableCell className="text-right text-xs tabular-nums">
+                    <TableCell label="Leases" className="text-right text-xs tabular-nums">
                       {revoked ? (
                         <span className="text-muted-foreground">—</span>
                       ) : leases > 0 ? (
@@ -261,7 +264,7 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                         <span className="text-muted-foreground">0</span>
                       )}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell actions className="text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           render={

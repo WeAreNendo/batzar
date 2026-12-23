@@ -203,6 +203,57 @@
  * around their content.
  */
 @layer components {
+  /* A stacked table (src/components/ui/table.tsx) below 640 px: each row a card. */
+  @media (width < 40rem) {
+    [data-stacked] {
+      overflow-x: visible;
+    }
+    .stacked-table,
+    .stacked-table tbody,
+    .stacked-table tr,
+    .stacked-table td {
+      display: block;
+    }
+    .stacked-table thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .stacked-table tr {
+      padding: 0.75rem;
+    }
+    .stacked-table td {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.25rem 0;
+      text-align: start;
+      white-space: normal;
+    }
+    .stacked-table td > * {
+      min-width: 0;
+    }
+    .stacked-table td[data-label]::before {
+      content: attr(data-label);
+      flex: none;
+      font-size: 0.75rem;
+      color: var(--muted-foreground);
+    }
+    .stacked-table td:first-child {
+      display: block;
+      padding-bottom: 0.5rem;
+    }
+    .stacked-table td[data-actions] {
+      justify-content: flex-end;
+      margin-top: 0.5rem;
+      border-top: 1px solid var(--border);
+      padding-top: 0.5rem;
+    }
+  }
   .prose-base {
     @apply leading-relaxed;
   }

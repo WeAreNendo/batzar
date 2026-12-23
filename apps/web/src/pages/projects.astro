@@ -137,7 +137,7 @@ const deletedProjects = deleted?.items ?? [];
         </EmptyState>
       ) : (
         <div class="overflow-hidden rounded-xl border bg-card text-card-foreground">
-          <Table>
+          <Table stacked>
             <TableHeader>
               <TableRow>
                 <TableHead>Project</TableHead>
@@ -165,8 +165,10 @@ const deletedProjects = deleted?.items ?? [];
                       </div>
                       <div class="font-mono text-xs text-muted-foreground">{project.slug}</div>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{workspaceLabel}</TableCell>
-                    <TableCell>
+                    <TableCell label="Workspace" className="text-xs text-muted-foreground">
+                      {workspaceLabel}
+                    </TableCell>
+                    <TableCell label="Activity">
                       <div class="flex flex-wrap items-center gap-2">
                         {leases > 0 && (
                           <Badge variant="lease" className="tabular-nums">
@@ -182,12 +184,12 @@ const deletedProjects = deleted?.items ?? [];
                         </span>
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell label="Visibility">
                       <Badge variant="outline" className="capitalize">
                         {visibilityLabel}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell actions className="text-right">
                       <a
                         href={`/projects/${project.id}`}
                         class={cn(buttonVariants({ variant: "ghost", size: "xs" }))}
