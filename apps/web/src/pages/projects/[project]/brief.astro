@@ -13,6 +13,7 @@ import {
 import { ownerNamesOf } from "../../../auth/names.ts";
 import { readSession, signedInHeaders } from "../../../auth/session.ts";
 import RelativeTime from "../../../components/RelativeTime.astro";
+import WordDiff from "../../../components/WordDiff.astro";
 import { briefWrite, excerpt, keepsBrief, maxBriefEntries, replacements } from "../../../auth/brief.ts";
 import {
   emptyValues,
@@ -122,6 +123,14 @@ const actors =
 const full = entries.length >= maxBriefEntries;
 const staleCount = entries.filter((entry) => entry.superseded_by !== undefined).length;
 const capacityPct = Math.min(100, Math.round((entries.length / maxBriefEntries) * 100));
+/** The pinned entry each proposal shown corrects, if it corrects one. */
+const corrected = new Map(
+  entries.flatMap((entry) =>
+    entry.superseded_by === undefined ? [] : [[entry.superseded_by, entry] as const],
+  ),
+);
+const shownIds = new Set(proposed.map((proposal) => proposal.id));
+const correctionCount = proposed.filter((proposal) => corrected.has(proposal.id)).length;
 const threadLink = (threadId: string, messageId: string) =>
   `/projects/${id ?? ""}/threads/${threadId}#${messageId}`;
 ---
@@ -207,6 +216,9 @@ const threadLink = (threadId: string, messageId: string) =>
 
         {keepRefused !== undefined && <Refusal refused={keepRefused} />}
 
+        {/* The pinned Brief, which every Agent reads first, on the left; what waits for a decision
+            on the right, and first on a narrow screen. */}
+        <div class="grid items-start gap-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Section id="entries" title={`Pinned, ${entries.length} of ${maxBriefEntries}`}>
           {entries.length === 0 ? (
             <EmptyState
@@ -238,7 +250,14 @@ const threadLink = (threadId: string, messageId: string) =>
                   >
                     <div class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <MessageTypeBadge type={entry.type} />
-                      {superseded && <Badge variant="lease">Update available</Badge>}
+                      {superseded &&
+                        (shownIds.has(entry.superseded_by ?? "") ? (
+                          <a href={`#${entry.superseded_by ?? ""}`} class="rounded-md">
+                            <Badge variant="lease">Update available: see the correction</Badge>
+                          </a>
+                        ) : (
+                          <Badge variant="lease">Update available</Badge>
+                        ))}
                       <span>by</span>
                       <ActorLabel
                         name={entry.author_handle ?? names?.get(entry.author_id)}
@@ -315,7 +334,17 @@ const threadLink = (threadId: string, messageId: string) =>
           )}
         </Section>
 
-        <Section id="proposals" title="Proposals">
+        <Section
+          id="proposals"
+          title={`To decide, ${proposed.length}${proposals?.next_page != null ? "+" : ""}`}
+          class="order-first lg:order-none"
+        >
+          <Fragment slot="note">
+            Decisions and findings proposed in the Project
+            {correctionCount > 0 &&
+              `, ${correctionCount} of them ${correctionCount === 1 ? "a correction" : "corrections"} of a pinned entry, shown as what they change`}
+            .
+          </Fragment>
           {full && (
             <Callout variant="lease" title="The Brief is full">
               Unpin an entry or replace an existing one above before pinning another proposal.
@@ -335,10 +364,24 @@ const threadLink = (threadId: string, messageId: string) =>
             <ol class="grid gap-3">
               {proposed.map((proposal) => {
                 const shown = proposal.body === undefined ? undefined : excerpt(proposal.body);
+                const replaces = corrected.get(proposal.id);
+                const previous = replaces?.body;
                 return (
-                  <li id={proposal.id} class={`${card} grid min-w-0 scroll-mt-20 gap-3`}>
+                  <li
+                    id={proposal.id}
+                    class:list={[
+                      card,
+                      "grid min-w-0 scroll-mt-20 gap-3",
+                      replaces !== undefined && "border-lease/40",
+                    ]}
+                  >
                     <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
                       <MessageTypeBadge type={proposal.type} />
+                      {replaces !== undefined && (
+                        <a href={`#${replaces.id}`} class="rounded-md">
+                          <Badge variant="lease">Corrects a pinned entry</Badge>
+                        </a>
+                      )}
                       <span>by</span>
                       <ActorLabel
                         name={proposal.author_handle ?? names?.get(proposal.author_id)}
@@ -351,7 +394,12 @@ const threadLink = (threadId: string, messageId: string) =>
                       />
                       <RelativeTime date={proposal.created_at} />
                     </div>
-                    {shown !== undefined && <MessageBody body={shown.text} />}
+                    {shown !== undefined &&
+                      (previous === undefined ? (
+                        <MessageBody body={shown.text} />
+                      ) : (
+                        <WordDiff before={excerpt(previous).text} after={shown.text} />
+                      ))}
                     <p class="text-sm">
                       <a href={threadLink(proposal.thread_id, proposal.id)} class={textLink}>
                         {shown?.cut === true ? "Read full message" : "Open thread"}
@@ -359,11 +407,25 @@ const threadLink = (threadId: string, messageId: string) =>
                     </p>
                     {maintains && (
                       <div class="flex flex-wrap gap-2 border-t pt-3">
+                        {replaces !== undefined && (
+                          <form method="post">
+                            <input type="hidden" name="intent" value="replace" />
+                            <input type="hidden" name="idempotency_key" value={newKey()} />
+                            <input type="hidden" name="entry_id" value={replaces.id} />
+                            <input type="hidden" name="message_id" value={proposal.id} />
+                            <Button type="submit">Replace the entry</Button>
+                          </form>
+                        )}
                         <form method="post">
                           <input type="hidden" name="intent" value="pin" />
                           <input type="hidden" name="idempotency_key" value={newKey()} />
                           <input type="hidden" name="message_id" value={proposal.id} />
-                          <Button type="submit">Pin</Button>
+                          <Button
+                            type="submit"
+                            variant={replaces === undefined ? "default" : "outline"}
+                          >
+                            {replaces === undefined ? "Pin" : "Pin as a new entry"}
+                          </Button>
                         </form>
                         <form method="post">
                           <input type="hidden" name="intent" value="dismiss" />
@@ -391,6 +453,7 @@ const threadLink = (threadId: string, messageId: string) =>
             </p>
           )}
         </Section>
+        </div>
 
         <MessageForm
           heading="Propose a decision or a finding"

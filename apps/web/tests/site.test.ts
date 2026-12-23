@@ -1732,6 +1732,25 @@ describe("the sign-in area", () => {
     expect(html).toContain(
       '<option value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCV">Its correction, msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCV</option>',
     );
+    // A correction waits in the queue as what it changes in the entry, word by word, and replaces it.
+    const queue = html.slice(html.indexOf('id="proposals"'));
+    expect(html.indexOf('id="entries"')).toBeLessThan(html.indexOf('id="proposals"'));
+    expect(html).toMatch(/<h2[^>]*>To decide, \d+\+<\/h2>/);
+    const correction = queue.slice(
+      queue.indexOf('id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR"'),
+      queue.indexOf("</li>", queue.indexOf('id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR"')),
+    );
+    expect(correction).toContain('href="#brf_01KBX4ZJ3W8R5Q7N2M6P9T0VCJ"');
+    expect(correction).toContain("Corrects a pinned entry");
+    expect(correction).toMatch(
+      /data-word-diff>We ship <del[^>]*>&lt;em&gt;Vite&lt;\/em&gt;\.<\/del><ins[^>]*>&lt;em&gt;Vite&lt;\/em&gt; 8\. Long\./,
+    );
+    expect(correction).toMatch(
+      /value="replace">[\s\S]*?name="entry_id" value="brf_01KBX4ZJ3W8R5Q7N2M6P9T0VCJ">[\s\S]*?name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR">[\s\S]*?Replace the entry/,
+    );
+    expect(correction).toContain("Pin as a new entry");
+    // The entry it corrects leads to it.
+    expect(html).toContain('href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR"');
     // A proposal is written as a decision or a finding.
     expect(typesOf(html)).toEqual({ offered: ["decision", "finding"], chosen: "decision" });
   });
