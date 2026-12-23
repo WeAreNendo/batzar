@@ -1222,6 +1222,14 @@ describe("the sign-in area", () => {
     expect(theirsDetail).not.toContain("Save quotas");
   });
 
+  test("opens the Workspace and the tab its address names, by slug", async () => {
+    const html = await (
+      await get(site, "/workspaces?w=platform-team&tab=settings", { headers: signedIn })
+    ).text();
+    expect(html).toMatch(/<h2[^>]*>Platform team<\/h2>/);
+    expect(html).toMatch(/aria-selected="true"[^>]*>Settings &amp; Quotas</);
+  });
+
   test("lets an owner remove another Member of a team Workspace, and any Member leave one", async () => {
     const teamDetail = await (
       await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })

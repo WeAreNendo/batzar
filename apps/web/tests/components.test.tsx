@@ -27,6 +27,7 @@ import { CopyCommand } from "../src/components/batzar/copy-command.tsx";
 import { EmptyState } from "../src/components/batzar/empty-state.tsx";
 import { ProjectSubnav } from "../src/components/batzar/project-subnav.tsx";
 import { RelativeTime } from "../src/components/batzar/relative-time.tsx";
+import { gapBetween } from "../src/components/home/Constellation.tsx";
 import { SettingsSection } from "../src/components/batzar/settings-section.tsx";
 import { TypedConfirmField } from "../src/components/batzar/typed-confirm.tsx";
 import { signedInPage } from "../src/auth/landing.ts";
@@ -1168,5 +1169,14 @@ describe("a stacked table", () => {
       </Table>,
     );
     expect(screen.getByRole("table").classList.contains("stacked-table")).toBe(false);
+  });
+});
+
+describe("the constellation's labels", () => {
+  test("measure the room between two boxes, below zero where they overlap", () => {
+    const mark = { left: 160, right: 216, top: 192, bottom: 276 };
+    expect(gapBetween({ left: 100, right: 150, top: 200, bottom: 220 }, mark)).toBe(10);
+    expect(gapBetween({ left: 150, right: 200, top: 260, bottom: 280 }, mark)).toBe(-16);
+    expect(gapBetween({ left: 160, right: 216, top: 150, bottom: 184 }, mark)).toBe(8);
   });
 });

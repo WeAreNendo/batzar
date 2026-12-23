@@ -22,6 +22,38 @@ const FAR_STARS = 260;
 const FLIGHT_MS = 2000;
 const EVERY_MS = 2300;
 const TILT = 0.72;
+/** How far above its scene a label floats, at the scene's depth. */
+const LABEL_LIFT = 70;
+/** The room a label leaves around Batzar's mark in the middle. */
+const LABEL_GAP = 8;
+
+/** A box, in pixels from the top left of the sky. */
+interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** The box of `el`, Batzar's mark and its name, in the sky that `sky` draws on. */
+function boxOf(el: HTMLElement | null, sky: HTMLElement): Box | undefined {
+  if (el === null) {
+    return undefined;
+  }
+  const origin = sky.getBoundingClientRect();
+  const parts = [el, ...el.querySelectorAll("span")].map((part) => part.getBoundingClientRect());
+  return {
+    left: Math.min(...parts.map((r) => r.left)) - origin.left,
+    right: Math.max(...parts.map((r) => r.right)) - origin.left,
+    top: Math.min(...parts.map((r) => r.top)) - origin.top,
+    bottom: Math.max(...parts.map((r) => r.bottom)) - origin.top,
+  };
+}
+
+/** How far apart two boxes are, below zero where they overlap. */
+export function gapBetween(a: Box, b: Box): number {
+  return Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom, a.top - b.bottom);
+}
 
 /** A small, seeded generator, so that the sky is the same at every visit. */
 function seeded(seed: number): () => number {
@@ -88,6 +120,7 @@ export function Constellation() {
   const motion = useMotion();
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<Array<HTMLDivElement | null>>([]);
+  const markRef = useRef<HTMLDivElement>(null);
   const toast = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -254,6 +287,10 @@ export function Constellation() {
       }
       ctx.globalAlpha = 1;
 
+      // Each label above its scene, inside the sky. Where that would cover Batzar's mark in the
+      // middle, as a scene passes in front of it on a narrow screen, the label goes under its
+      // scene instead (#342).
+      const mark = boxOf(markRef.current, cv);
       scenes.forEach((_, i) => {
         const el = labels.current[i];
         const centre = centres[i];
@@ -261,7 +298,14 @@ export function Constellation() {
           return;
         }
         const q = project(centre, turn);
-        el.style.transform = `translate(${q.x}px, ${q.y - 70 * q.s}px) translate(-50%, -100%)`;
+        const w = el.offsetWidth;
+        const h = el.offsetHeight;
+        const left = Math.min(width - w, Math.max(0, q.x - w / 2));
+        const lift = LABEL_LIFT * q.s;
+        const above = { left, right: left + w, top: q.y - lift - h, bottom: q.y - lift };
+        const top =
+          mark !== undefined && gapBetween(above, mark) < LABEL_GAP ? q.y + lift : above.top;
+        el.style.transform = `translate(${left}px, ${top}px)`;
         el.style.opacity = String(Math.max(0.25, Math.min(1, 1.3 - q.z)));
       });
       const note = toast.current;
@@ -270,7 +314,9 @@ export function Constellation() {
           note.style.opacity = "0";
         } else {
           const q = at(shown.event.from, turn);
-          note.style.transform = `translate(${q.x + 14}px, ${q.y + 10}px)`;
+          // Beside its agent, inside the sky.
+          const left = Math.max(0, Math.min(width - note.offsetWidth, q.x + 14));
+          note.style.transform = `translate(${left}px, ${q.y + 10}px)`;
           note.style.opacity = "1";
           const key = `${shown.scene}:${shown.event.text}`;
           if (note.dataset.key !== key) {
@@ -329,7 +375,10 @@ export function Constellation() {
       >
         <span className="opacity-65" /> <span />
       </div>
-      <div className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-1/2">
+      <div
+        ref={markRef}
+        className="pointer-events-none absolute top-1/2 left-1/2 z-10 -translate-1/2"
+      >
         <span className="grid size-14 place-items-center rounded-2xl border border-lease/40 bg-background/85 shadow-[0_0_50px_-4px_color-mix(in_oklch,var(--lease)_55%,transparent)] backdrop-blur">
           <Mark size={30} />
         </span>
