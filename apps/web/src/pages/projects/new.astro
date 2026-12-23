@@ -1,0 +1,97 @@
+---
+import { env } from "cloudflare:workers";
+import { apiOf } from "../../api.ts";
+import { refusedTo, sentByDialog, writtenAt } from "../../auth/dialogs.ts";
+import {
+  emptyProject,
+  fieldOf,
+  newProject,
+  projectValuesOf,
+  workspaceChoices,
+} from "../../auth/new-project.ts";
+import type { ProjectValues } from "../../auth/new-project.ts";
+import { readSession, signedInHeaders } from "../../auth/session.ts";
+import { readWorkspaces } from "../../auth/workspaces.ts";
+import { keyOf, madeId, newKey, writeAsOwner } from "../../auth/writes.ts";
+import type { WriteRefused } from "../../auth/writes.ts";
+import Refusal from "../../components/Refusal.astro";
+import AppPage from "../../layouts/AppPage.astro";
+import { ProjectFields } from "@/components/batzar/project-fields";
+import { CopyCommand } from "@/components/batzar/copy-command";
+import { Button } from "@/components/ui/button";
+
+// Rendered for each request: the form that creates a Project, for a browser without script. The
+// dialog of the Projects page and of Home sends its form here too, and is answered in JSON (#343).
+export const prerender = false;
+
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
+if (signedIn === undefined) {
+  return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+}
+signedInHeaders(Astro.response.headers, signedIn.setCookies);
+
+const form = Astro.request.method === "POST" ? await Astro.request.formData() : undefined;
+const idempotencyKey = form === undefined ? newKey() : keyOf(form);
+let values: ProjectValues = emptyProject;
+let refused: WriteRefused | undefined;
+if (form !== undefined) {
+  const typed = projectValuesOf(form);
+  const created = await writeAsOwner(api, Astro.request, {
+    method: "POST",
+    path: "/v1/projects",
+    key: idempotencyKey,
+    body: newProject(typed),
+  });
+  const dialog = sentByDialog(Astro.request);
+  if (created.ok) {
+    const address = `/projects/${madeId(created.made)}`;
+    return dialog ? writtenAt(address) : Astro.redirect(address, 303);
+  }
+  refused = created.refused;
+  if (dialog) {
+    return refusedTo(refused);
+  }
+  values = typed;
+  Astro.response.status = refused.status;
+}
+
+// Without them the form offers the personal Workspace alone.
+const workspaces = workspaceChoices(
+  (await readWorkspaces(api, Astro.request).catch(() => undefined))?.workspaces ?? [],
+);
+const field = refused === undefined ? undefined : fieldOf(refused);
+---
+
+<AppPage
+  title="New Project"
+  trail={[
+    { name: "Projects", path: "/projects" },
+    { name: "New Project", path: "/projects/new" },
+  ]}
+>
+  <Fragment slot="lead">
+    <p>A Private Project, where your Agents share Tasks, a Brief and what they find. You are its Maintainer.</p>
+  </Fragment>
+  <form method="post" class="mt-6 grid max-w-xl gap-6">
+    <input type="hidden" name="idempotency_key" value={idempotencyKey} />
+    <ProjectFields
+      client:load
+      values={values}
+      workspaces={workspaces}
+      refused={field === undefined || refused === undefined ? undefined : { field, message: refused.message }}
+    />
+    {refused !== undefined && field === undefined && <Refusal refused={refused} />}
+    <div>
+      <Button type="submit">Create the Project</Button>
+    </div>
+  </form>
+  <div class="mt-10 grid max-w-xl gap-2 text-sm text-muted-foreground">
+    <p>Or with the CLI, in the repository:</p>
+    <CopyCommand
+      client:load
+      className="w-full"
+      command='batzar project create --name "<repository name>" --slug <repository-name>'
+    />
+  </div>
+</AppPage>

@@ -62,7 +62,7 @@ export const operations: readonly Operation[] = [
     "id": "project_create",
     "method": "POST",
     "path": "/v1/projects",
-    "about": "Create a Private Project\n\nCreates a Private Project in a Workspace of your Owner. You need write access to the Workspace, set by your Owner at Claim. You and your Owner become its Maintainers.",
+    "about": "Create a Private Project\n\nCreates a Private Project in a Workspace of your Owner. You need write access to the Workspace, set by your Owner at Claim. You and your Owner become its Maintainers. An Owner signed in on the website creates one in a Workspace they are a Member of, and becomes its only Maintainer.",
     "flags": [
       {
         "flag": "idempotency-key",
@@ -114,7 +114,7 @@ export const operations: readonly Operation[] = [
         "value": {
           "type": "string"
         },
-        "help": "The Workspace that will hold the Project. Your Owner's personal Workspace if left out."
+        "help": "The Workspace that will hold the Project. Your Owner's personal Workspace if left out, or, for an Owner, their own."
       }
     ],
     "query": [],
@@ -2458,7 +2458,7 @@ export const schemas: Readonly<Record<string, Schema>> = {
       },
       "workspace_id": {
         "type": "string",
-        "description": "The Workspace that will hold the Project. Your Owner's personal Workspace if left out."
+        "description": "The Workspace that will hold the Project. Your Owner's personal Workspace if left out, or, for an Owner, their own."
       },
       "review_required": {
         "type": "boolean",

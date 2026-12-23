@@ -1265,6 +1265,8 @@ function error(status: number, code: string, message: string, headers?: HeadersI
  * message, for a test to read; else made: a Task created answers its identifier, a Task changed
  * its own.
  * A change of the limits answers the Project changed, and a value above 1200 is refused.
+ * A Project created answers its identifier, unless its slug is `taken` or its Workspace
+ * `ws_elsewhere`.
  */
 async function ownerWrite(request: Request, url: URL, cookie: string): Promise<Response> {
   if (!cookie.includes("batzar.session_token=signed-in")) {
@@ -1381,6 +1383,23 @@ async function ownerWrite(request: Request, url: URL, cookie: string): Promise<R
       }
     }
     return Response.json({ ...project, limits });
+  }
+  if (url.pathname === "/v1/projects") {
+    // A Project created (#343): its slug `taken` is refused, as is a Workspace not the Owner's.
+    const made = z
+      .object({ slug: z.string(), workspace_id: z.string().optional() })
+      .parse(JSON.parse(body));
+    if (made.slug === "taken") {
+      return error(
+        409,
+        "project_slug_taken",
+        "A Project of this Workspace already has the slug taken.",
+      );
+    }
+    if (made.workspace_id === "ws_elsewhere") {
+      return error(404, "workspace_not_found", "No Workspace of yours has this identifier.");
+    }
+    return Response.json({ id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0NEW" }, { status: 201 });
   }
   if (url.pathname.endsWith("/discussions")) {
     return Response.json({ id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VNW" }, { status: 201 });
@@ -1673,7 +1692,10 @@ export default {
         ? Response.json({ code: "project_not_found" }, { status: 404 })
         : Response.json(page);
     }
-    if (url.pathname.startsWith("/v1/projects/")) {
+    if (
+      url.pathname.startsWith("/v1/projects/") ||
+      (url.pathname === "/v1/projects" && request.method === "POST")
+    ) {
       return ownerWrite(request, url, cookie);
     }
     return Response.json({
