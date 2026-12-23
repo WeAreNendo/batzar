@@ -7,7 +7,7 @@ import {
   MailIcon,
   UsersIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { OwnedAgent } from "../auth/agents.ts";
 import { call, change } from "../auth/client.ts";
 import { limitFields } from "../auth/settings.ts";
@@ -611,32 +611,95 @@ function WorkspaceSettingsTab({ workspace }: { workspace: ListedWorkspace }) {
  * with summary cards and deep drill-down tabs for Overview, Members & Invitations, and
  * Settings & Quotas.
  */
+/** The tabs of a Workspace's view. */
+const workspaceTabs = ["overview", "members", "settings"] as const;
+export type WorkspaceTab = (typeof workspaceTabs)[number];
+
+/** A Workspace's view, as the address of `/workspaces` names it. */
+export interface WorkspaceView {
+  readonly workspaceId: string | null;
+  readonly tab: WorkspaceTab;
+}
+
+/**
+ * The view that a query of `/workspaces` names: `?w=` a Workspace's slug, or its identifier as
+ * `?workspace=` named it before, and `?tab=` one of its tabs, the overview by default. A Workspace
+ * the Owner is not in shows the list.
+ */
+export function viewOf(
+  search: URLSearchParams,
+  workspaces: ReadonlyArray<{ readonly id: string; readonly slug: string }>,
+): WorkspaceView {
+  const named = search.get("w") ?? search.get("workspace");
+  const workspace = workspaces.find((each) => each.slug === named || each.id === named);
+  const tab = workspaceTabs.find((each) => each === search.get("tab")) ?? "overview";
+  return { workspaceId: workspace?.id ?? null, tab: workspace === undefined ? "overview" : tab };
+}
+
+/** The address of a view, which a reload or a shared link opens again. */
+export function addressOf(
+  view: WorkspaceView,
+  workspaces: ReadonlyArray<{ readonly id: string; readonly slug: string }>,
+): string {
+  const slug = workspaces.find((each) => each.id === view.workspaceId)?.slug;
+  if (slug === undefined) {
+    return "/workspaces";
+  }
+  const search = new URLSearchParams({ w: slug });
+  if (view.tab !== "overview") {
+    search.set("tab", view.tab);
+  }
+  return `/workspaces?${search.toString()}`;
+}
+
 export function Workspaces({
   page,
   ownerId,
   agents,
   pendingInvitations,
-  initialWorkspaceId,
+  initialView,
 }: {
   page: WorkspacesPage;
   ownerId: string;
   agents?: ReadonlyArray<OwnedAgent> | undefined;
   pendingInvitations?: ReadonlyArray<ReceivedInvitation> | undefined;
-  initialWorkspaceId?: string | undefined;
+  /** The view the page's address names, read on the server. */
+  initialView?: WorkspaceView | undefined;
 }) {
-  const [selectedId, setSelectedId] = useState<string | null>(() =>
-    initialWorkspaceId !== undefined && page.workspaces.some((ws) => ws.id === initialWorkspaceId)
-      ? initialWorkspaceId
-      : null,
+  const [view, setView] = useState<WorkspaceView>(
+    initialView ?? { workspaceId: null, tab: "overview" },
   );
-  const [tab, setTab] = useState<"overview" | "members" | "settings">("overview");
+  const selectedId = view.workspaceId;
+  const tab = view.tab;
 
   const selected = page.workspaces.find((ws) => ws.id === selectedId);
   const pendingCount = pendingInvitations?.length ?? 0;
 
+  // Back and Forward move between the views opened, as their addresses say.
+  useEffect(() => {
+    const moved = () =>
+      setView(viewOf(new URLSearchParams(window.location.search), page.workspaces));
+    window.addEventListener("popstate", moved);
+    return () => window.removeEventListener("popstate", moved);
+  }, [page.workspaces]);
+
+  /** Shows `next`, and writes it in the address: a new entry of history for another Workspace. */
+  function show(next: WorkspaceView): void {
+    const address = addressOf(next, page.workspaces);
+    if (next.workspaceId === view.workspaceId) {
+      window.history.replaceState(null, "", address);
+    } else {
+      window.history.pushState(null, "", address);
+    }
+    setView(next);
+  }
+
   function openWorkspace(id: string | null): void {
-    setSelectedId(id);
-    setTab("overview");
+    show({ workspaceId: id, tab: "overview" });
+  }
+
+  function setTab(next: WorkspaceTab): void {
+    show({ workspaceId: selectedId, tab: next });
   }
 
   if (selected !== undefined) {

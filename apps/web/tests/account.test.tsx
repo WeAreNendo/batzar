@@ -10,7 +10,7 @@ import { AccountMenu } from "../src/components/batzar/app-nav.tsx";
 import { AccountDeletion } from "../src/components/AccountDeletion.tsx";
 import { InboxEmail } from "../src/components/InboxEmail.tsx";
 import { Invitations } from "../src/components/Invitations.tsx";
-import { Workspaces } from "../src/components/Workspaces.tsx";
+import { Workspaces, addressOf, viewOf } from "../src/components/Workspaces.tsx";
 
 // The Owner's own pages, rendered in a DOM as their islands render them and used as an Owner uses
 // them: the account, their Workspaces and their invitations. What they send the API is what was
@@ -241,6 +241,49 @@ async function openTeamTab(
 }
 
 describe("the Workspaces page", () => {
+  test("keeps the Workspace and its tab in the address, which opens them again", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces");
+    showTeam();
+    await user.click(button("Open Workspace"));
+    expect(window.location.pathname + window.location.search).toBe(`/workspaces?w=${team.slug}`);
+    await user.click(screen.getByRole("tab", { name: "Settings & Quotas" }));
+    expect(window.location.search).toBe(`?w=${team.slug}&tab=settings`);
+    // What a reload reads: the same Workspace, on the same tab.
+    const view = viewOf(new URLSearchParams(window.location.search), [team]);
+    expect(view).toEqual({ workspaceId: "ws_team", tab: "settings" });
+    cleanup();
+    render(
+      <Workspaces
+        page={{ workspaces: [team], created: 1, limit: 5 }}
+        ownerId="own_ada"
+        initialView={view}
+      />,
+    );
+    expect(screen.getByRole("tab", { name: "Settings & Quotas", selected: true })).toBeTruthy();
+    // Back to the list, which Back in the browser leaves again for the Workspace.
+    await user.click(button("All Workspaces"));
+    expect(window.location.search).toBe("");
+    window.history.back();
+    await waitFor(() => expect(window.location.search).toBe(`?w=${team.slug}&tab=settings`));
+    expect(
+      await screen.findByRole("tab", { name: "Settings & Quotas", selected: true }),
+    ).toBeTruthy();
+  });
+
+  test("reads a view from the address, by slug or by the identifier older links carry", () => {
+    const workspaces = [team];
+    const read = (query: string) => viewOf(new URLSearchParams(query), workspaces);
+    expect(read(`w=${team.slug}&tab=members`)).toEqual({ workspaceId: "ws_team", tab: "members" });
+    expect(read("workspace=ws_team")).toEqual({ workspaceId: "ws_team", tab: "overview" });
+    expect(read(`w=${team.slug}&tab=nowhere`)).toEqual({ workspaceId: "ws_team", tab: "overview" });
+    expect(read("w=not-mine&tab=members")).toEqual({ workspaceId: null, tab: "overview" });
+    expect(addressOf({ workspaceId: "ws_team", tab: "overview" }, workspaces)).toBe(
+      `/workspaces?w=${team.slug}`,
+    );
+    expect(addressOf({ workspaceId: null, tab: "overview" }, workspaces)).toBe("/workspaces");
+  });
+
   test.each([
     [
       "Members & Invitations" as const,
