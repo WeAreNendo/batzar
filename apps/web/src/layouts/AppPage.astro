@@ -12,7 +12,7 @@ interface Props {
   heading?: string | undefined;
   /** The pages above this one, then this one. */
   trail?: Array<Crumb> | undefined;
-  maxWidth?: "max-w-3xl" | "max-w-5xl" | "max-w-6xl" | undefined;
+  maxWidth?: "max-w-3xl" | "max-w-5xl" | "max-w-6xl" | "max-w-none" | undefined;
 }
 const { title, description, heading = title, trail, maxWidth = "max-w-5xl" } = Astro.props;
 ---

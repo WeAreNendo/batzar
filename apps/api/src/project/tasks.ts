@@ -159,4 +159,6 @@ export interface TaskFilter {
   readonly state?: TaskState | undefined;
   readonly ready?: boolean | undefined;
   readonly callForHelp?: boolean | undefined;
+  /** Only those last changed at this time or later, in milliseconds since the epoch. */
+  readonly changedSince?: number | undefined;
 }

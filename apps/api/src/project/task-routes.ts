@@ -480,6 +480,11 @@ export const taskList = createRoute({
       call_for_help: flag.openapi({
         description: "`true` for the Tasks whose Lease holder calls for help only.",
       }),
+      changed_since: z.iso.datetime({ offset: true }).optional().openapi({
+        description:
+          "Only the Tasks last changed at this time or later, such as, with `state=done`, those done this week.",
+        example: "2026-12-14T00:00:00Z",
+      }),
       page_token: z.string().optional().openapi({
         description: "The next_page of the previous answer; left out for the first page.",
       }),
@@ -995,7 +1000,7 @@ export function registerTasks(api: Api): void {
   api.openapi(taskList, async (c) => {
     const { project_id: id } = c.req.valid("param");
     const { page_token: token, limit, state, ready } = c.req.valid("query");
-    const callForHelp = c.req.valid("query").call_for_help;
+    const { call_for_help: callForHelp, changed_since: changedSince } = c.req.valid("query");
     const after = token === undefined ? undefined : afterOf(token, taskId);
     if (token !== undefined && after === undefined) {
       return c.json(invalidPageToken(), 400);
@@ -1006,7 +1011,16 @@ export function registerTasks(api: Api): void {
       return c.json(found.error, found.status);
     }
     const page = await found.object.tasks(
-      { after, limit, filter: { state, ready: truthy(ready), callForHelp: truthy(callForHelp) } },
+      {
+        after,
+        limit,
+        filter: {
+          state,
+          ready: truthy(ready),
+          callForHelp: truthy(callForHelp),
+          changedSince: changedSince === undefined ? undefined : Date.parse(changedSince),
+        },
+      },
       now,
     );
     return c.json(taskPageOf(page, await standingsIn(found, page.items)), 200);

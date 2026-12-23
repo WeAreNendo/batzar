@@ -306,6 +306,25 @@ describe("The list of Tasks", () => {
     expect(all.items.map((task) => task.id)).toEqual([held.id, free.id, waiting.id]);
   });
 
+  test("keeps those last changed since a time", async () => {
+    const { actor, project } = await setUp();
+    clock.stop();
+    const before = await create(actor, project, { title: "Before" });
+    await clock.advance(20 * minute);
+    const since = new Date(clock.now()).toISOString();
+    const after = await create(actor, project, { title: "After" });
+    const changedSince = async (query = "") =>
+      (await list(actor, project, `?changed_since=${since}${query}`)).items.map(({ id }) => id);
+
+    expect(await changedSince()).toEqual([after.id]);
+    expect(await changedSince("&state=cancelled")).toEqual([]);
+    expect((await cancel(actor, project, before.id)).status).toBe(200);
+    expect(await changedSince()).toEqual([before.id, after.id]);
+    expect(await changedSince("&state=cancelled")).toEqual([before.id]);
+    const refused = await call(actor, `/v1/projects/${project}/tasks?changed_since=yesterday`);
+    expect(refused.status).toBe(400);
+  });
+
   test("is listed in pages", async () => {
     const { actor, project } = await setUp();
     const first = await create(actor, project, { title: "First" });

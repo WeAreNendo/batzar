@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-export type ProjectSubnavTab = "overview" | "brief" | "settings";
+export type ProjectSubnavTab = "overview" | "board" | "brief" | "settings";
 
 export interface ProjectSubnavProps {
   readonly projectId: string;
@@ -10,8 +10,8 @@ export interface ProjectSubnavProps {
 }
 
 /**
- * Horizontal navigation shared across a Project's pages (`/projects/[id]`, `.../brief`,
- * `.../settings`). Uses `aria-current="location"` instead of `"page"` so global sidebar active
+ * Horizontal navigation shared across a Project's pages (`/projects/[id]`, `.../board`,
+ * `.../brief`, `.../settings`). Uses `aria-current="location"` instead of `"page"` so global sidebar active
  * link checks remain unambiguous.
  */
 export function ProjectSubnav({
@@ -32,6 +32,7 @@ export function ProjectSubnav({
     readonly count?: number | undefined;
   }> = [
     { key: "overview", href: `/projects/${projectId}`, label: "Overview" },
+    { key: "board", href: `/projects/${projectId}/board`, label: "Board" },
     { key: "brief", href: `/projects/${projectId}/brief`, label: "Brief", count: briefTotal },
     { key: "settings", href: `/projects/${projectId}/settings`, label: "Settings" },
   ];

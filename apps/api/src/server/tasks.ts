@@ -334,6 +334,10 @@ export async function readTasks(
   if (page.filter.callForHelp !== undefined) {
     conditions.push(page.filter.callForHelp ? callingForHelp : `NOT ${callingForHelp}`);
   }
+  if (page.filter.changedSince !== undefined) {
+    values.push(new Date(page.filter.changedSince).toISOString());
+    conditions.push(`t.changed_at >= $${String(values.length)}`);
+  }
   values.push(page.limit + 1);
   const { rows } = await client.query<TaskRow>(
     `${selectTasks(conditions.join(" AND "))}

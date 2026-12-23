@@ -1,0 +1,30 @@
+---
+import { CalendarClockIcon, HelpCircleIcon } from "lucide-react";
+import type { Task } from "../auth/projects.ts";
+import RelativeTime from "./RelativeTime.astro";
+import { Badge } from "@/components/ui/badge";
+
+// What a Task waits on besides other Tasks: the answer to a question, or a date.
+interface Props {
+  task: Task;
+}
+const { waiting_on: gates = [] } = Astro.props.task;
+const date = gates.find((gate) => gate.kind === "date")?.at;
+---
+
+{
+  gates.some((gate) => gate.kind === "question") && (
+    <Badge variant="outline">
+      <HelpCircleIcon data-icon="inline-start" />
+      Question gate
+    </Badge>
+  )
+}
+{
+  date !== undefined && (
+    <Badge variant="outline">
+      <CalendarClockIcon data-icon="inline-start" />
+      Not before <RelativeTime date={date} />
+    </Badge>
+  )
+}

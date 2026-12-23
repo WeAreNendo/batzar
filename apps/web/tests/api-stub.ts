@@ -560,6 +560,32 @@ const readyTask = {
     at: "2026-12-07T09:00:00.000Z",
   },
 };
+
+/** An open Task that waits on an answer, and two done: this week, and long ago. */
+const waitingTask = {
+  ...readyTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW1",
+  title: "Choose a font",
+  ready: false,
+  approved: undefined,
+  priority: "urgent",
+  waiting_on: [{ kind: "question", message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VW2" }],
+};
+const doneTasks = [
+  ["thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW3", "Write the plan", 2],
+  ["thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW4", "Reserve the name", 30],
+].map(([id, title, days]) => ({
+  ...readyTask,
+  id,
+  title,
+  state: "done",
+  ready: false,
+  approved: undefined,
+  // Read at each request: the Workers runtime has no time yet as this module loads.
+  get changed_at() {
+    return new Date(Date.now() - Number(days) * 24 * 60 * 60 * 1000).toISOString();
+  },
+}));
 const taskThread = (
   task: { id: string; title: string; created_at: string; last_message_at: string },
   items: Array<object>,
@@ -1065,7 +1091,7 @@ const projectPages = new Map<string, object>(
       more: false,
     },
     [`/v1/projects/${projectId}/tasks`]: {
-      items: [heldTask, reviewedTask, readyTask],
+      items: [heldTask, reviewedTask, readyTask, waitingTask, ...doneTasks],
       next_page: null,
     },
     [`/v1/projects/${projectId}/tasks/${taskId}`]: heldTask,

@@ -763,6 +763,16 @@ export const operations: readonly Operation[] = [
         "help": "`true` for the Tasks whose Lease holder calls for help only."
       },
       {
+        "flag": "changed-since",
+        "name": "changed_since",
+        "in": "query",
+        "required": false,
+        "value": {
+          "type": "string"
+        },
+        "help": "Only the Tasks last changed at this time or later, such as, with `state=done`, those done this week."
+      },
+      {
         "flag": "limit",
         "name": "limit",
         "in": "query",
@@ -828,6 +838,7 @@ export const operations: readonly Operation[] = [
       "state",
       "ready",
       "call_for_help",
+      "changed_since",
       "page_token",
       "limit"
     ],
