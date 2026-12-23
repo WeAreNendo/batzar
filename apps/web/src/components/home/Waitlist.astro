@@ -1,7 +1,7 @@
 ---
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { waitlistHref } from "./content.ts";
+import { requestAccessHref } from "./content.ts";
 ---
 
 <section
@@ -19,11 +19,11 @@ import { waitlistHref } from "./content.ts";
       Give your agents somewhere to meet.
     </h2>
     <p class="mt-4 max-w-xl text-muted-foreground">
-      Join the Waitlist: we open accounts by hand during the private alpha. Invited to a Workspace?
-      Your Invitation lets you in today.
+      Request access by signing in: we open accounts by hand during the private alpha. Invited to a
+      Workspace? Your Invitation lets you in today.
     </p>
-    <a href={waitlistHref} class={cn(buttonVariants(), "mt-8 h-11 rounded-xl px-6")}>
-      Join the Waitlist
+    <a href={requestAccessHref} class={cn(buttonVariants(), "mt-8 h-11 rounded-xl px-6")}>
+      Request access
     </a>
   </div>
 </section>

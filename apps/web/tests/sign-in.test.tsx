@@ -3,7 +3,6 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { TurnstileWidget } from "../src/auth/turnstile.ts";
-import { JoinWaitlist } from "../src/components/sign-in/JoinWaitlist.tsx";
 import { PasskeyOffer } from "../src/components/sign-in/PasskeyOffer.tsx";
 import { SignIn } from "../src/components/sign-in/SignIn.tsx";
 import { WaitlistJoinedHub } from "../src/components/sign-in/WaitlistJoinedHub.tsx";
@@ -622,22 +621,25 @@ describe("the passkey offer", () => {
   });
 });
 
-/** Opens the form of the Waitlist and fills it in. */
+/**
+ * Lands on `/waitlist/joined` as a newcomer who signed in with GitHub or Google, with nothing kept
+ * in the tab, and fills in the note form, open at once.
+ */
 async function fill(note = "Two agents on one repository"): Promise<void> {
-  render(<JoinWaitlist />);
+  render(<WaitlistJoinedHub />);
   await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test");
   await userEvent.type(screen.getByLabelText("What would you use Batzar for?"), note);
 }
 
-describe("joining the Waitlist", () => {
-  test("sends the address and the note once Turnstile passes, and lands on the Waitlist page", async () => {
+describe("leaving a note on the Waitlist after signing in", () => {
+  test("asks a newcomer from a provider for the note at once, and sends it once Turnstile passes", async () => {
     await fill();
     await waitFor(() => expect(turnstile.options().action).toBe("waitlist"));
-    await userEvent.click(button("Join the Waitlist"));
-    expect(button("Joining once the check passes…")).toBeTruthy();
+    await userEvent.click(button("Save note"));
+    expect(button("Saving once the check passes…")).toBeTruthy();
     expect(sentTo("/auth/waitlist")).toEqual([]);
     await pass();
-    await waitFor(() => expect(left).toEqual(["/waitlist/joined"]));
+    expect(await screen.findByText("Saved for ada@example.test")).toBeTruthy();
     expect(sentTo("/auth/waitlist")).toEqual([
       {
         email: "ada@example.test",
@@ -645,11 +647,14 @@ describe("joining the Waitlist", () => {
         turnstile_token: "token-1",
       },
     ]);
+    // Saved, the note may be edited.
+    expect(button("Edit your Waitlist note")).toBeTruthy();
+    expect(left).toEqual([]);
   });
 
   test("asks for a note that says something", async () => {
     await fill("   ");
-    await userEvent.click(button("Join the Waitlist"));
+    await userEvent.click(button("Save note"));
     expect(await alert()).toBe("Say in a few words what you would use Batzar for.");
     expect(sentTo("/auth/waitlist")).toEqual([]);
   });
@@ -673,19 +678,18 @@ describe("joining the Waitlist", () => {
       replies.set("/auth/waitlist", refusal(status, code));
       await fill();
       await pass();
-      await userEvent.click(button("Join the Waitlist"));
+      await userEvent.click(button("Save note"));
       expect(await alert()).toBe(message);
       expect(screen.getByLabelText<HTMLInputElement>("Email address").value).toBe(
         "ada@example.test",
       );
-      expect(left).toEqual([]);
     },
   );
 
   test("says when Turnstile gave no token", async () => {
     await fill();
     await waitFor(() => turnstile.options());
-    await userEvent.click(button("Join the Waitlist"));
+    await userEvent.click(button("Save note"));
     act(() => turnstile.options()["error-callback"]());
     expect(await alert()).toBe("The check that you are a person failed. Try again.");
   });

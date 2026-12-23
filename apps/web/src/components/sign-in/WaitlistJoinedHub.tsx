@@ -63,7 +63,9 @@ function parseWaitlistContext(raw: string | null): WaitlistContext | undefined {
 
 /**
  * Context-aware Waitlist follow-up (`14 B`): shows the submitted address when known in this tab,
- * and lets arrivals without a note (such as code or provider sign-up) add or update a note inline.
+ * and asks a newcomer who signed in with an address that has no account, by a code or a provider,
+ * what they would use Batzar for, the note the Operator reads (#341). The form is open until a
+ * note is saved, then may be edited.
  */
 export function WaitlistJoinedHub() {
   const initialRaw = useSyncExternalStore(subscribeClient, readRawWaitlistContext, () => null);
@@ -80,8 +82,8 @@ export function WaitlistJoinedHub() {
 
   const email = emailOverride ?? context?.email ?? "";
   const note = noteOverride ?? context?.note ?? "";
-  const expanded =
-    expandedOverride ?? (context?.source === "code" && context.note === undefined && !saved);
+  // Open until a note is saved: whoever arrives here, by a code or a provider, is asked first.
+  const expanded = expandedOverride ?? (context?.note === undefined && !saved);
 
   async function submitNote(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
