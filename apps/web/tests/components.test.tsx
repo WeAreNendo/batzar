@@ -26,6 +26,15 @@ import { isCurrent, MobileNav, NavList } from "../src/components/batzar/app-nav.
 import { CopyCommand } from "../src/components/batzar/copy-command.tsx";
 import { EmptyState } from "../src/components/batzar/empty-state.tsx";
 import { ProjectSubnav } from "../src/components/batzar/project-subnav.tsx";
+import { ProjectFields } from "../src/components/batzar/project-fields.tsx";
+import {
+  emptyProject,
+  fieldOf,
+  newProject,
+  slugFrom,
+  slugProblem,
+  workspaceChoices,
+} from "../src/auth/new-project.ts";
 import { RelativeTime } from "../src/components/batzar/relative-time.tsx";
 import { gapBetween } from "../src/components/home/Constellation.tsx";
 import { SettingsSection } from "../src/components/batzar/settings-section.tsx";
@@ -1178,5 +1187,84 @@ describe("the constellation's labels", () => {
     expect(gapBetween({ left: 100, right: 150, top: 200, bottom: 220 }, mark)).toBe(10);
     expect(gapBetween({ left: 150, right: 200, top: 260, bottom: 280 }, mark)).toBe(-16);
     expect(gapBetween({ left: 160, right: 216, top: 150, bottom: 184 }, mark)).toBe(8);
+  });
+});
+
+describe("the form that creates a Project", () => {
+  const workspaces = [
+    { id: "ws_personal", name: "Ada's Workspace" },
+    { id: "ws_team", name: "Platform team" },
+  ];
+
+  test("suggests a slug from the name until the Owner types one, and checks it as they type", async () => {
+    const user = userEvent.setup();
+    render(<ProjectFields values={emptyProject} workspaces={workspaces} />);
+    const name = screen.getByRole("textbox", { name: "Name" });
+    const slug = screen.getByRole("textbox", { name: /Slug/ });
+    await user.type(name, "Café Website 2");
+    expect(slug).toHaveProperty("value", "cafe-website-2");
+
+    await user.clear(slug);
+    await user.type(slug, "Web_site");
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText(/Lowercase letters, digits and inner hyphens/)).toBeDefined();
+    await user.clear(slug);
+    await user.type(slug, "web-site");
+    expect(slug.getAttribute("aria-invalid")).toBeNull();
+    // The slug typed stays when the name changes again.
+    await user.type(name, "!");
+    expect(slug).toHaveProperty("value", "web-site");
+  });
+
+  test("offers a choice of Workspace only where there is more than one", () => {
+    const { unmount } = render(<ProjectFields values={emptyProject} workspaces={workspaces} />);
+    expect(screen.getByRole("combobox", { name: "Workspace" })).toBeDefined();
+    unmount();
+    const { container } = render(
+      <ProjectFields values={emptyProject} workspaces={workspaces.slice(0, 1)} />,
+    );
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(container.querySelector('input[type="hidden"][name="workspace_id"]')).not.toBeNull();
+  });
+
+  test("names the field a refusal is about", () => {
+    render(
+      <ProjectFields
+        values={{ ...emptyProject, name: "Website", slug: "website" }}
+        workspaces={workspaces}
+        refused={{ field: "slug", message: "This slug is taken." }}
+      />,
+    );
+    expect(screen.getByRole("textbox", { name: /Slug/ }).getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("This slug is taken.")).toBeDefined();
+  });
+
+  test("builds the body of project_create, and reads which field a refusal names", () => {
+    expect(slugFrom("  --The new  API!  ")).toBe("the-new-api");
+    expect(slugFrom("x".repeat(40))).toHaveLength(30);
+    expect(slugProblem("")).toBeUndefined();
+    expect(slugProblem("a-")).toBeDefined();
+    expect(newProject({ ...emptyProject, name: "A", slug: "a" })).toEqual({
+      name: "A",
+      slug: "a",
+      review_required: false,
+    });
+    expect(
+      newProject({ name: "A", slug: "a", workspaceId: "ws_team", reviewRequired: true }),
+    ).toEqual({ name: "A", slug: "a", review_required: true, workspace_id: "ws_team" });
+    expect(fieldOf({ code: "project_slug_taken", message: "" }, true)).toBe("slug");
+    expect(fieldOf({ code: "workspace_not_found", message: "" }, true)).toBe("workspace");
+    // A single Workspace is not drawn: its refusal is shown as a refusal of the whole form.
+    expect(fieldOf({ code: "workspace_not_found", message: "" }, false)).toBeUndefined();
+    expect(fieldOf({ code: "quota_exceeded", message: "Too many writes." }, true)).toBeUndefined();
+    expect(
+      workspaceChoices([
+        { id: "ws_team", name: "Platform team", personal: false },
+        { id: "ws_personal", name: "Ada's Workspace", personal: true },
+      ]),
+    ).toEqual([
+      { id: "ws_personal", name: "Ada's Workspace (personal)" },
+      { id: "ws_team", name: "Platform team" },
+    ]);
   });
 });

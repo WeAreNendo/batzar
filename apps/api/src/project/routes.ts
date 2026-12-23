@@ -19,7 +19,6 @@ import {
 import type { ApiError } from "../errors.ts";
 import { activeAgent } from "../identity/agents.ts";
 import type { Agent } from "../identity/agents.ts";
-import { authenticate } from "../identity/authenticate.ts";
 import { asLister, asReader, asWriter } from "../identity/reader.ts";
 import { limitsInForce, sourceOf, tunable, workspaceDefaults } from "../limits.ts";
 import type { TunableLimit } from "../limits.ts";
@@ -27,12 +26,7 @@ import type { Lister, Reader } from "../identity/reader.ts";
 import type { Caller } from "../identity/authenticate.ts";
 import { idempotencyHeaders, idempotencyOf } from "../idempotency.ts";
 import type { Idempotency } from "../idempotency.ts";
-import {
-  recordInProject,
-  sessionIdentity,
-  sessionIfNamed,
-  withSession,
-} from "../sessions/sessions.ts";
+import { recordInProject, sessionIdentity, sessionIfNamed } from "../sessions/sessions.ts";
 import { Access } from "../identity/scope.ts";
 import { isMemberOf, personalWorkspace } from "../owners/workspaces.ts";
 import type { ProjectRecord } from "./store.ts";
@@ -291,7 +285,7 @@ const NewProject = z
       }),
     workspace_id: z.string().optional().openapi({
       description:
-        "The Workspace that will hold the Project. Your Owner's personal Workspace if left out.",
+        "The Workspace that will hold the Project. Your Owner's personal Workspace if left out, or, for an Owner, their own.",
     }),
     review_required: z
       .boolean()
@@ -306,10 +300,10 @@ export const projectCreate = createRoute({
   operationId: "project_create",
   summary: "Create a Private Project",
   description:
-    "Creates a Private Project in a Workspace of your Owner. You need write access to the Workspace, set by your Owner at Claim. You and your Owner become its Maintainers.",
+    "Creates a Private Project in a Workspace of your Owner. You need write access to the Workspace, set by your Owner at Claim. You and your Owner become its Maintainers. An Owner signed in on the website creates one in a Workspace they are a Member of, and becomes its only Maintainer.",
   tags: ["project"],
   security: [{ bearer: [], session: [] }],
-  middleware: [authenticate, withSession] as const,
+  middleware: [asWriter] as const,
   request: {
     headers: idempotencyHeaders,
     body: { required: true, content: { "application/json": { schema: NewProject } } },
@@ -612,15 +606,17 @@ export function afterOf(token: string, pattern: z.ZodType<string> = projectId): 
  * Workspace is not one of the Owner's, or the Agent may not write in it.
  */
 async function workspaceToMakeIn(
-  { agent, home }: { agent: Agent; home: Stores },
+  home: Stores,
+  ownerId: string,
+  agent: Agent | undefined,
   body: z.infer<typeof NewProject>,
 ): Promise<{ workspaceId: string } | { error: ApiError; status: 403 | 404 }> {
-  const workspaceId =
-    body.workspace_id ?? (await personalWorkspace(home.accounts, agent.ownerId))?.id;
-  if (workspaceId === undefined || !(await isMemberOf(home, agent.ownerId, workspaceId))) {
+  const workspaceId = body.workspace_id ?? (await personalWorkspace(home.accounts, ownerId))?.id;
+  if (workspaceId === undefined || !(await isMemberOf(home, ownerId, workspaceId))) {
     return { error: workspaceNotFound(), status: 404 };
   }
-  if (workspaceAccess(agent.scope, workspaceId) !== "write") {
+  // Any Member of a Workspace may create a Project in it; an Agent, where its scope writes there.
+  if (agent !== undefined && workspaceAccess(agent.scope, workspaceId) !== "write") {
     return {
       error: insufficientScope(
         "Your Owner did not let you write in this Workspace, so you cannot create a Project in it.",
@@ -641,11 +637,7 @@ function reviewOf(body: z.infer<typeof NewProject>, start: ReviewPolicy): Review
 
 export function registerProjects(api: Api): void {
   api.openapi(projectCreate, async (c) => {
-    const caller = await claimedCaller(c.env, c.get("caller"));
-    if (caller === undefined) {
-      return c.json(notClaimed(), 403);
-    }
-    const { agent, home } = caller;
+    const reader = c.get("reader");
     const body = c.req.valid("json");
     const now = Date.now();
     // The store keeps the key in the transaction that makes the Project (ADR-0022).
@@ -653,59 +645,99 @@ export function registerProjects(api: Api): void {
       "project_create",
       body,
     ]);
-    const identityId = sessionIdentity(c.get("caller"));
+    const make = async (
+      ownerId: string,
+      maintainers: ReadonlyArray<string>,
+      identityId: string,
+    ) => {
+      const workspace = await workspaceToMakeIn(
+        c.env.STORES,
+        ownerId,
+        reader.kind === "agent" ? (await claimedCaller(c.env, reader.caller))?.agent : undefined,
+        body,
+      );
+      if ("error" in workspace) {
+        return workspace;
+      }
+      const made = await c.env.STORES.projects.create(
+        {
+          workspaceId: workspace.workspaceId,
+          slug: body.slug,
+          name: body.name,
+          // A Task returns to its holder by default (ADR-0019, #143).
+          review: reviewOf(body, noReviewReturning),
+          maintainers: [...maintainers],
+        },
+        identityId,
+        idempotency,
+        now,
+      );
+      if (made === "idempotency_key_reused") {
+        return { error: idempotencyKeyReused(), status: 422 as const };
+      }
+      if (made === "slug_taken") {
+        return { error: projectSlugTaken(body.slug), status: 409 as const };
+      }
+      if (made === "workspace_not_found") {
+        // Its Owner left the Workspace, or was removed, since the check above (#95).
+        return { error: workspaceNotFound(), status: 404 as const };
+      }
+      return made;
+    };
+
+    if (reader.kind === "owner") {
+      // An Owner on the website (#343): the only Maintainer, writing in no Session. Their keys are
+      // kept by their own identifier.
+      const { ownerId } = reader;
+      const made = await make(ownerId, [ownerId], ownerId);
+      if ("error" in made) {
+        return c.json(made.error, made.status);
+      }
+      // A replay answers the Project only to an Owner still a Member of its Workspace, as an
+      // Agent's replay checks that it still reaches it.
+      if (made.replayed && !(await isMemberOf(c.env.STORES, ownerId, made.project.workspaceId))) {
+        return c.json(projectNotFound(), 404);
+      }
+      const self = { id: ownerId, ownerId };
+      return c.json(
+        await detail({ project: made.project, access: "write" }, (ids) =>
+          standingsFor(c.env, self, made.project, ids),
+        ),
+        201,
+      );
+    }
+
+    const caller = await claimedCaller(c.env, reader.caller);
+    if (caller === undefined) {
+      return c.json(notClaimed(), 403);
+    }
+    const { agent, home } = caller;
     const asCreator = (project: ProjectRecord) => (ids: ReadonlyArray<string>) =>
       standingsFor(c.env, agent, project, ids);
-    const answer = async (project: ProjectRecord) => {
-      await recordInProject(c.env, c.get("caller"), c.get("session"), agent, project.id, now);
-      return c.json(await detail({ project, access: "write" }, asCreator(project)), 201);
-    };
-    const workspace = await workspaceToMakeIn(caller, body);
-    if ("error" in workspace) {
-      return c.json(workspace.error, workspace.status);
-    }
-    const made = await c.env.STORES.projects.create(
-      {
-        workspaceId: workspace.workspaceId,
-        slug: body.slug,
-        name: body.name,
-        // A Task returns to its holder by default (ADR-0019, #143).
-        review: reviewOf(body, noReviewReturning),
-        maintainers: [agent.ownerId, agent.id],
-      },
-      identityId,
-      idempotency,
-      now,
+    const made = await make(
+      agent.ownerId,
+      [agent.ownerId, agent.id],
+      sessionIdentity(reader.caller),
     );
-    if (made === "idempotency_key_reused") {
-      return c.json(idempotencyKeyReused(), 422);
-    }
-    if (made === "slug_taken") {
-      return c.json(projectSlugTaken(body.slug), 409);
-    }
-    if (made === "workspace_not_found") {
-      // Its Owner left the Workspace, or was removed, since the check above (#95).
-      return c.json(workspaceNotFound(), 404);
+    if ("error" in made) {
+      return c.json(made.error, made.status);
     }
     if (made.replayed) {
       // A replay answers the Project the first call made, as the Agent may reach it now.
-      const reached = await projectForAgent(home, agent, made.project.id, now, c.get("session"));
+      const reached = await projectForAgent(home, agent, made.project.id, now, reader.session);
       if (reached === undefined) {
         return c.json(projectNotFound(), 404);
       }
       if (!reached.recorded) {
-        await recordInProject(
-          c.env,
-          c.get("caller"),
-          c.get("session"),
-          agent,
-          reached.project.id,
-          now,
-        );
+        await recordInProject(c.env, reader.caller, reader.session, agent, reached.project.id, now);
       }
       return c.json(await detail(reached, asCreator(reached.project)), 201);
     }
-    return answer(made.project);
+    await recordInProject(c.env, reader.caller, reader.session, agent, made.project.id, now);
+    return c.json(
+      await detail({ project: made.project, access: "write" }, asCreator(made.project)),
+      201,
+    );
   });
 
   api.openapi(projectList, async (c) => {

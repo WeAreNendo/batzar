@@ -166,6 +166,25 @@ function reviewedOn(html: string): string | undefined {
 }
 
 const signedIn = { cookie: "batzar.session_token=signed-in" };
+
+/** Sends a form as a dialog does, asking for JSON: answers the status and the body. */
+async function sentByDialog(
+  site: Parameters<typeof get>[0],
+  path: string,
+  fields: Record<string, string>,
+) {
+  const response = await get(site, path, {
+    method: "POST",
+    headers: {
+      ...signedIn,
+      accept: "application/json",
+      origin: new URL(await site.url).origin,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
+  return [response.status, await response.json()];
+}
 const operator = { cookie: "batzar.session_token=operator" };
 
 /** The text of some HTML, trimmed, with a space in place of each tag, so that neighbours stay apart. */
@@ -971,6 +990,11 @@ describe("the sign-in area", () => {
     expect(html).toContain("You have an Agent of your own.");
     expect(islandsOf(html)).not.toContain("ConnectAgentSheet");
     expect(html).toContain("batzar project create");
+    // Or a Project created on the website, in a dialog or, without a script, on its own page.
+    expect(html).toMatch(
+      /<a href="\/projects\/new" data-opens="project"[^>]*>\s*Create a Project\s*<\/a>/,
+    );
+    expect(islandsOf(html)).toContain("CreateProjectDialog");
     expect(html).toMatch(/<li class="step[^"]*"[^>]*data-state="current"[^>]*aria-current="step"/);
     expect(html).not.toContain("Open the Inbox");
   });
@@ -1320,7 +1344,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fprojects");
   });
 
-  test("lists the signed-in Owner's Projects, without an island", async () => {
+  test("lists the signed-in Owner's Projects, with only the island that creates one", async () => {
     const response = await getUnstyled(site, "/projects", { headers: signedIn });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -1329,7 +1353,7 @@ describe("the sign-in area", () => {
     expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
     expect(html).toContain(`<a href="/projects/${projectId}">The &lt;b&gt;website&lt;/b&gt;</a>`);
     // The page needs no script of its own: its islands are the app shell's.
-    expect(islandsOf(html)).toEqual(shellIslands);
+    expect(islandsOf(html)).toEqual([...shellIslands, "CreateProjectDialog"]);
   });
 
   test("shows a Project: its Brief, its Tasks with their Lease, its active Sessions and its Discussions", async () => {
@@ -2541,8 +2565,72 @@ describe("the sign-in area", () => {
     const html = await response.text();
     expect(html).toContain("No Project yet");
     expect(html).toContain("<code>batzar project create</code>");
-    expect(html).toMatch(/<a href="\/home">\s*Get started\s*<\/a>/);
+    expect(html.match(/<a href="\/projects\/new" data-opens="project">/g)).toHaveLength(2);
     expect(html).not.toContain("Deleted Projects");
+  });
+
+  test("offers a form to create a Project, which leads to it once created and names the field it was refused for", async () => {
+    const html = await (await getUnstyled(site, "/projects/new", { headers: signedIn })).text();
+    expect(html).toContain('name="idempotency_key"');
+    expect(html).toContain('name="name"');
+    expect(html).toContain('name="review_required"');
+    // The Owner's Workspaces, the personal one first.
+    expect([...html.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1])).toEqual([
+      "ws_stub",
+      "ws_team",
+      "ws_theirs",
+    ]);
+    expect(html).toContain("batzar project create");
+
+    const taken = await send("/projects/new", {
+      idempotency_key: "project-1",
+      name: "Website",
+      slug: "taken",
+      workspace_id: "ws_team",
+    });
+    expect(taken.status).toBe(409);
+    const shown = await taken.text();
+    // What was typed is shown again, with the refusal on the slug, under the same key.
+    expect(shown).toContain('value="project-1"');
+    expect(shown).toContain('value="Website"');
+    expect(shown).toMatch(/<input[^>]*id="project-slug"[^>]*aria-invalid="true"/);
+    expect(shown).toContain("A Project of this Workspace already has the slug taken.");
+    expect(shown).toMatch(/<option value="ws_team" selected=""/);
+
+    const created = await send("/projects/new", {
+      idempotency_key: "project-2",
+      name: "Website",
+      slug: "website",
+      workspace_id: "ws_team",
+      review_required: "on",
+    });
+    expect(created.status).toBe(303);
+    expect(created.headers.get("Location")).toBe("/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0NEW");
+  });
+
+  test("answers the dialog that creates a Project with its address, or the refusal", async () => {
+    expect(
+      await sentByDialog(site, "/projects/new", {
+        idempotency_key: "d-1",
+        name: "Website",
+        slug: "website",
+      }),
+    ).toEqual([201, { address: "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0NEW" }]);
+    expect(
+      await sentByDialog(site, "/projects/new", {
+        idempotency_key: "d-2",
+        name: "Website",
+        slug: "s",
+        workspace_id: "ws_elsewhere",
+      }),
+    ).toEqual([
+      404,
+      {
+        code: "workspace_not_found",
+        message: "No Workspace of yours has this identifier.",
+        hint: "The hint of workspace_not_found.",
+      },
+    ]);
   });
 
   test("says what to do in a Project with no Task, Discussion, Brief or active Session", async () => {

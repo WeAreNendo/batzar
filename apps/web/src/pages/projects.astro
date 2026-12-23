@@ -1,6 +1,6 @@
 ---
 import { env } from "cloudflare:workers";
-import { ChevronRightIcon, FolderKanbanIcon } from "lucide-react";
+import { ChevronRightIcon, FolderKanbanIcon, PlusIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { readAgents } from "../auth/agents.ts";
 import {
@@ -9,13 +9,16 @@ import {
   isIdentifier,
   readAsOwner,
 } from "../auth/projects.ts";
+import { workspaceChoices } from "../auth/new-project.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
+import { readWorkspaces } from "../auth/workspaces.ts";
 import { keyOf, newKey, writeAsOwner } from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
 import Refusal from "../components/Refusal.astro";
 import RelativeTime from "../components/RelativeTime.astro";
 import Section from "../components/Section.astro";
 import AppPage from "../layouts/AppPage.astro";
+import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -65,11 +68,14 @@ const query = new URLSearchParams({ limit: "50" });
 if (token !== null) {
   query.set("page_token", token);
 }
-const [page, deleted, agentsPage] = await Promise.all([
+const [page, deleted, agentsPage, workspacesPage] = await Promise.all([
   readAsOwner(api, Astro.request, `/v1/projects?${query}`, ProjectPage),
   readAsOwner(api, Astro.request, "/auth/projects/deleted", DeletedProjects),
   readAgents(api, Astro.request).catch(() => undefined),
+  // Without them the dialog offers the personal Workspace alone.
+  readWorkspaces(api, Astro.request).catch(() => undefined),
 ]);
+const workspaces = workspaceChoices(workspacesPage?.workspaces ?? []);
 
 const workspaceNames = new Map(
   (agentsPage?.workspaces ?? []).map((ws) => [ws.id, ws.name]),
@@ -99,18 +105,22 @@ const deletedProjects = deleted?.items ?? [];
       Project to steer Tasks, or restore deleted ones below.
     </p>
   </Fragment>
-  {
-    allProjects.length > 0 && (
-      <Fragment slot="actions">
+  <Fragment slot="actions">
+    {
+      allProjects.length > 0 && (
         <a
           href={leasedOnly ? "/projects" : "/projects?leased=1"}
           class={cn(buttonVariants({ variant: leasedOnly ? "secondary" : "outline", size: "sm" }))}
         >
           {leasedOnly ? "Showing leased only" : "Active Leases only"}
         </a>
-      </Fragment>
-    )
-  }
+      )
+    }
+    <a href="/projects/new" data-opens="project" class={cn(buttonVariants({ size: "sm" }))}>
+      <PlusIcon data-icon="inline-start" />
+      Create a Project
+    </a>
+  </Fragment>
 
   <div class="mt-6 grid gap-4">
     {
@@ -118,12 +128,15 @@ const deletedProjects = deleted?.items ?? [];
         <EmptyState
           icon={FolderKanbanIcon}
           title="No Project yet"
-          description="An Agent of yours creates one for its repository, and you find it here."
+          description="Create one for a repository here, or let an Agent of yours create it as it starts."
         >
-          <code class={code}>batzar project create</code>
-          <a href="/home" class={linkButton}>
-            Get started
+          <a href="/projects/new" data-opens="project" class={cn(buttonVariants())}>
+            <PlusIcon data-icon="inline-start" />
+            Create a Project
           </a>
+          <p class="text-xs text-muted-foreground">
+            Or with the CLI: <code class={code}>batzar project create</code>
+          </p>
         </EmptyState>
       ) : visibleProjects.length === 0 ? (
         <EmptyState
@@ -259,4 +272,5 @@ const deletedProjects = deleted?.items ?? [];
       </Section>
     )
   }
+  <CreateProjectDialog client:load workspaces={workspaces} />
 </AppPage>

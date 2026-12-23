@@ -9,10 +9,11 @@ import {
   fromSite,
   jwtBearer,
   register,
+  signUp,
   startClaim,
 } from "./ceremony.ts";
-import type { ClaimedAgent } from "./ceremony.ts";
-import { clock } from "./harness/index.ts";
+import type { Call, ClaimedAgent, SignedIn } from "./ceremony.ts";
+import { clock, seed } from "./harness/index.ts";
 
 // Projects, as a claimed Agent creates, lists and reads them through the API (docs/spec.md, user
 // stories 24, 28, 32 and 82; ADR-0002 and ADR-0008).
@@ -142,6 +143,103 @@ describe("a claimed Agent with write access to its Owner's Workspace", () => {
 
     expect(response.status).toBe(404);
     expect(await apiError(response)).toBe("workspace_not_found");
+  });
+});
+
+/** A creation by an Owner on the website: their cookie, the website's origin unless named. */
+function createAsOwner(
+  owner: SignedIn,
+  fields: { name?: string; slug?: string; workspace_id?: string; review_required?: boolean } = {},
+  init: { key?: string; origin?: string } = {},
+): Promise<Response> {
+  const headers = new Headers({ "content-type": "application/json" });
+  if (init.key !== undefined) {
+    headers.set("idempotency-key", init.key);
+  }
+  const request: Call = {
+    method: "POST",
+    cookie: owner.cookie,
+    headers,
+    body: JSON.stringify({ name: "The website", slug: freshSlug(), ...fields }),
+  };
+  if (init.origin !== undefined) {
+    request.origin = init.origin;
+  }
+  return fromSite("/v1/projects", request);
+}
+
+// An Owner creates Projects on the website too, without an Agent (#343).
+describe("an Owner signed in on the website", () => {
+  test("creates a Project in their personal Workspace, and is its only Maintainer", async () => {
+    const owner = await signUp();
+    const response = await createAsOwner(owner, { name: "Launch", review_required: true });
+    expect(response.status).toBe(201);
+    const made = Project.extend({ review_required: z.boolean() }).parse(await response.json());
+    expect(made).toMatchObject({ name: "Launch", access: "write", review_required: true });
+    expect(made.maintainers).toEqual([owner.ownerId]);
+    const read = await fromSite(`/v1/projects/${made.id}`, { cookie: owner.cookie });
+    expect(Project.parse(await read.json()).workspace_id).toBe(made.workspace_id);
+  });
+
+  test("creates one in a Workspace they are a Member of, and in no other", async () => {
+    const agent = await claimedAgent();
+    const member = await signUp();
+    await seed.joinWorkspace(member, agent.workspace.id, "member");
+    const made = await createAsOwner(member, { workspace_id: agent.workspace.id });
+    expect(made.status).toBe(201);
+    expect(Project.parse(await made.json())).toMatchObject({
+      workspace_id: agent.workspace.id,
+      maintainers: [member.ownerId],
+    });
+
+    const stranger = await signUp();
+    const refused = await createAsOwner(stranger, { workspace_id: agent.workspace.id });
+    expect(refused.status).toBe(404);
+    expect(await apiError(refused)).toBe("workspace_not_found");
+  });
+
+  test("is refused a slug that the Workspace already has", async () => {
+    const owner = await signUp();
+    const slug = freshSlug();
+    expect((await createAsOwner(owner, { slug })).status).toBe(201);
+    const taken = await createAsOwner(owner, { slug, name: "Another" });
+    expect(taken.status).toBe(409);
+    expect(await apiError(taken)).toBe("project_slug_taken");
+  });
+
+  test("makes one Project from two submissions with the same idempotency key", async () => {
+    const owner = await signUp();
+    const fields = { slug: freshSlug() };
+    const first = await createAsOwner(owner, fields, { key: "create-twice" });
+    const second = await createAsOwner(owner, fields, { key: "create-twice" });
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    const id = Project.parse(await first.json()).id;
+    expect(Project.parse(await second.json()).id).toBe(id);
+    const listed = Page.parse(
+      await (await fromSite("/v1/projects", { cookie: owner.cookie })).json(),
+    );
+    expect(listed.items.filter((project) => project.slug === fields.slug)).toHaveLength(1);
+  });
+
+  test("is refused a replay once they left its Workspace", async () => {
+    const agent = await claimedAgent();
+    const member = await signUp();
+    await seed.joinWorkspace(member, agent.workspace.id, "member");
+    const fields = { slug: freshSlug(), workspace_id: agent.workspace.id };
+    expect((await createAsOwner(member, fields, { key: "then-left" })).status).toBe(201);
+    await seed.leaveWorkspace(member, agent.workspace.id);
+    const replayed = await createAsOwner(member, fields, { key: "then-left" });
+    // The Workspace is checked before the key is read; the replay itself checks it again.
+    expect(replayed.status).toBe(404);
+    expect(await apiError(replayed)).toBe("workspace_not_found");
+  });
+
+  test("is refused a creation with their cookie from another origin", async () => {
+    const owner = await signUp();
+    const forged = await createAsOwner(owner, {}, { origin: "https://evil.example" });
+    expect(forged.status).toBe(403);
+    expect(await apiError(forged)).toBe("forbidden_origin");
   });
 });
 

@@ -31,10 +31,13 @@ import { readAsOwner } from "../auth/projects.ts";
 import { ownerNamesOf } from "../auth/names.ts";
 import ActorLabel from "../components/ActorLabel.astro";
 import RelativeTime from "../components/RelativeTime.astro";
+import { workspaceChoices } from "../auth/new-project.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
+import { readWorkspaces } from "../auth/workspaces.ts";
 import { newKey } from "../auth/writes.ts";
 import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
 import { CopyCommand } from "@/components/batzar/copy-command";
+import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { FirstStepsWatch } from "@/components/batzar/first-steps-watch";
 import { Badge } from "@/components/ui/badge";
@@ -79,6 +82,14 @@ const steps = [
   ...step,
   state: start.done[index] === true ? "done" : index === start.current ? "current" : "later",
 }));
+
+// The Workspaces a Project may go in, read only while that step is the current one (#343).
+const projectWorkspaces =
+  steps[1]?.state === "current"
+    ? workspaceChoices(
+        (await readWorkspaces(api, Astro.request).catch(() => undefined))?.workspaces ?? [],
+      )
+    : undefined;
 
 // The dashboard's reads, made only once it shows.
 const dashboard = guided
@@ -214,8 +225,19 @@ const awaitingLead =
                       <>
                         <p>
                           Your Agent finds the Project of its repository, or creates it, as it
-                          follows the prompt. To create one yourself, run this in the repository:
+                          follows the prompt. You can also create it yourself, here:
                         </p>
+                        <a
+                          href="/projects/new"
+                          data-opens="project"
+                          class={cn(buttonVariants({ size: "sm" }))}
+                        >
+                          Create a Project
+                        </a>
+                        {projectWorkspaces !== undefined && (
+                          <CreateProjectDialog client:load workspaces={projectWorkspaces} />
+                        )}
+                        <p>Or with the CLI, in the repository:</p>
                         <CopyCommand
                           client:load
                           className="w-full"
