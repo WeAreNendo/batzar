@@ -242,7 +242,7 @@ export function WaitlistAdmissions({
               }
             }}
           >
-            <TabsList className="flex-wrap">
+            <TabsList>
               <TabsTrigger value="all">All ({page.entries.length})</TabsTrigger>
               <TabsTrigger value="pending">Pending ({pendingCount})</TabsTrigger>
               <TabsTrigger value="admitted">Admitted ({admittedCount})</TabsTrigger>
