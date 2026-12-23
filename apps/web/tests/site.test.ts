@@ -1153,7 +1153,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fagents");
   });
 
-  test("shows a signed-in Owner their Agents: active directory, scope summary, last activity, identity expiry", async () => {
+  test("shows a signed-in Owner their Agents: active directory, scope as pills, last activity, Leases held", async () => {
     const response = await get(site, "/agents", {
       headers: { cookie: "batzar.session_token=signed-in" },
     });
@@ -1166,11 +1166,12 @@ describe("the sign-in area", () => {
     expect(spacedTextOf(html)).toContain("Revoked (1)");
     expect(spacedTextOf(html)).toContain("All (2)");
     expect(html).toContain("build-bot");
-    expect(html).toContain("It may read 1 Workspace of its Owner, as its Owner can.");
+    expect(spacedTextOf(html)).toContain(
+      "build-bot Active in The &lt;b&gt;website&lt;/b&gt; Ada&#x27;s Workspace · read",
+    );
     expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-06T18:30:00\.000Z"/);
-    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2027-12-01T09:00:00\.000Z"/);
     expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
-    expect(html).toContain("Edit Scope");
+    expect(html).toContain('aria-label="Actions for build-bot"');
   });
 
   test("sends a visitor without a session from the Workspaces page to sign-in", async () => {

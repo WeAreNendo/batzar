@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { AgentsPage } from "../src/auth/agents.ts";
@@ -249,8 +249,13 @@ describe("the Agents page", () => {
   test("revokes an Agent only once the Owner confirmed it", async () => {
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     render(<Agents page={page} />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit Scope" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    // Revoke is in the row's menu, beside Change scope, and asks first.
+    await userEvent.click(screen.getByRole("button", { name: "Actions for build-bot" }));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Change scope",
+      "Revoke…",
+    ]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Revoke…" }));
     const dialog = await screen.findByRole("dialog", { name: "Revoke build-bot?" });
     expect(dialog.textContent).toContain("for good");
     await userEvent.click(screen.getByRole("button", { name: "Keep it" }));
@@ -259,16 +264,41 @@ describe("the Agents page", () => {
     );
     expect(sent).toEqual([]);
 
-    await userEvent.click(screen.getByRole("button", { name: "Revoke" }));
+    await userEvent.click(screen.getByRole("button", { name: "Actions for build-bot" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Revoke…" }));
     await userEvent.click(await screen.findByRole("button", { name: "Revoke it for good" }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
     expect(sent).toEqual([{ path: "/auth/agents/agt_build/revoke", body: {} }]);
   });
 
+  test("shows each Agent's scope as pills, with its write level", () => {
+    const scoped: AgentsPage = {
+      ...page,
+      agents: page.agents.map((agent) => ({
+        ...agent,
+        scope: {
+          workspaces: [{ id: page.workspaces[0]?.id ?? "", access: "read" }],
+          projects: [{ id: "prj_gone_01KBX4ZJ3W8R", access: "write" }],
+          public_write: true,
+        },
+        active_leases: 2,
+      })),
+    };
+    render(<Agents page={scoped} />);
+    const pills = within(screen.getByRole("list", { name: "Scope" })).getAllByRole("listitem");
+    expect(pills.map((pill) => pill.textContent)).toEqual([
+      `${page.workspaces[0]?.name ?? ""}· read`,
+      "…3W8R· write",
+      "Public writing",
+    ]);
+    expect(screen.getByRole("row", { name: /build-bot/ }).textContent).toContain("Never2");
+  });
+
   test("saves the scope the Owner changed", async () => {
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     render(<Agents page={page} />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit Scope" }));
+    await userEvent.click(screen.getByRole("button", { name: "Actions for build-bot" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Change scope" }));
     await screen.findByRole("button", { name: "Save the scope" });
     await pick("Workspace Ada's Workspace (ada)", "No access");
     await userEvent.click(screen.getByRole("button", { name: "Save the scope" }));

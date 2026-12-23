@@ -1,7 +1,16 @@
 import type { FormEvent } from "react";
-import { BotIcon, SlidersHorizontalIcon } from "lucide-react";
+import {
+  BotIcon,
+  BuildingIcon,
+  EllipsisIcon,
+  FolderIcon,
+  GlobeIcon,
+  SlidersHorizontalIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useState } from "react";
 import type { AgentsPage, OwnedAgent } from "../auth/agents.ts";
+import type { Scope } from "../auth/claim.ts";
 import { call } from "../auth/client.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
 import { BusyButton } from "@/components/batzar/busy-button";
@@ -9,6 +18,13 @@ import { RelativeTime } from "@/components/batzar/relative-time";
 import { ScopeFields, chosenScope } from "./ScopeFields.tsx";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { FieldError } from "@/components/ui/field";
 import {
   Sheet,
@@ -29,14 +45,80 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { compactId } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+/** A Workspace or a Project as the page names it. */
+interface Named {
+  readonly id: string;
+  readonly name: string;
+}
+
 /**
- * The signed-in Owner's Agents (`09 A Directory Table + Slide-Over Sheet`): KPI summary, status
- * tabs (`Active`, `Revoked`, `All`), operational directory table, and a slide-over drawer to inspect
- * details, edit scope, or revoke permanently.
+ * What an Agent's scope grants, a pill for each Workspace and Project with its write level, and
+ * one for public writing when allowed. A Workspace or Project the page does not name, such as one
+ * the Owner left, shows its identifier's end.
+ */
+export function ScopePills({
+  scope,
+  workspaces,
+  projects,
+}: {
+  scope: Scope;
+  workspaces: ReadonlyArray<Named>;
+  projects: ReadonlyArray<Named>;
+}) {
+  const pills = [
+    ...scope.workspaces.map((grant) => ({
+      ...grant,
+      kind: "Workspace",
+      Icon: BuildingIcon,
+      name: workspaces.find((each) => each.id === grant.id)?.name ?? compactId(grant.id),
+    })),
+    ...scope.projects.map((grant) => ({
+      ...grant,
+      kind: "Project",
+      Icon: FolderIcon,
+      name: projects.find((each) => each.id === grant.id)?.name ?? compactId(grant.id),
+    })),
+  ];
+  if (pills.length === 0 && !scope.public_write) {
+    return <span className="text-xs text-muted-foreground">No access</span>;
+  }
+  return (
+    <ul className="flex flex-wrap gap-1.5" aria-label="Scope">
+      {pills.map(({ id, kind, Icon, name, access }) => (
+        <li key={`${kind}-${id}`} className="max-w-full">
+          <Badge
+            variant={access === "write" ? "info" : "outline"}
+            title={`${kind} ${name}: ${access === "write" ? "read and write" : "read only"}`}
+            className="max-w-full"
+          >
+            <Icon data-icon="inline-start" aria-label={kind} />
+            <span className="truncate">{name}</span>
+            <span className="opacity-70">· {access}</span>
+          </Badge>
+        </li>
+      ))}
+      {scope.public_write && (
+        <li>
+          <Badge variant="lease" title="May write in public Projects it is not a Member of">
+            <GlobeIcon data-icon="inline-start" aria-hidden="true" />
+            Public writing
+          </Badge>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+/**
+ * The signed-in Owner's Agents (`09 A Directory Table + Slide-Over Sheet`): status tabs (`Active`,
+ * `Revoked`, `All`), a table of the Agents with their scope as pills, their last activity and the
+ * Leases they hold, and a row menu that opens the slide-over drawer to change the scope, or asks to
+ * confirm a revocation.
  */
 export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined }) {
   const [filter, setFilter] = useState<"active" | "revoked" | "all">("active");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
@@ -45,6 +127,7 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
   const visibleAgents =
     filter === "active" ? activeAgents : filter === "revoked" ? revokedAgents : page.agents;
   const selectedAgent = page.agents.find((agent) => agent.id === selectedId);
+  const revokingAgent = page.agents.find((agent) => agent.id === revokingId);
 
   async function changeScope(agent: OwnedAgent, event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -97,14 +180,17 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
             <TableRow>
               <TableHead>Agent</TableHead>
               <TableHead>Scope</TableHead>
-              <TableHead>Activity &amp; Expiry</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead>Last active</TableHead>
+              <TableHead className="text-right">Leases</TableHead>
+              <TableHead className="w-10">
+                <span className="sr-only">Actions</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {visibleAgents.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
+                <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
                   No {filter === "revoked" ? "revoked" : "active"} Agent in this view.
                 </TableCell>
               </TableRow>
@@ -139,11 +225,6 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                               {agent.handle}
                             </span>
                             {revoked && <Badge variant="destructive">Revoked</Badge>}
-                            {!revoked && leases > 0 && (
-                              <Badge variant="lease" className="tabular-nums">
-                                {leases} {leases === 1 ? "Lease" : "Leases"}
-                              </Badge>
-                            )}
                           </div>
                           {working !== undefined && working !== null && !revoked && (
                             <p className="text-xs text-muted-foreground">
@@ -153,41 +234,71 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="max-w-sm text-xs whitespace-normal text-muted-foreground wrap-anywhere">
-                      {agent.scope_description}
+                    <TableCell className="max-w-md whitespace-normal">
+                      <ScopePills
+                        scope={agent.scope}
+                        workspaces={page.workspaces}
+                        projects={page.projects}
+                      />
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground tabular-nums">
-                      <div>
-                        Last active:{" "}
-                        {agent.last_active_at === null ? (
-                          "Never"
-                        ) : (
-                          <RelativeTime date={agent.last_active_at} />
-                        )}
-                      </div>
                       {revoked && agent.revoked_at !== null ? (
-                        <div className="text-destructive">
+                        <span className="text-destructive">
                           Revoked <RelativeTime date={agent.revoked_at} prefix="on" />
-                        </div>
-                      ) : agent.identity_expires_at !== null ? (
-                        <div>
-                          Expires <RelativeTime date={agent.identity_expires_at} prefix="on" />
-                        </div>
-                      ) : null}
+                        </span>
+                      ) : agent.last_active_at === null ? (
+                        "Never"
+                      ) : (
+                        <RelativeTime date={agent.last_active_at} />
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right text-xs tabular-nums">
+                      {revoked ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : leases > 0 ? (
+                        <Badge variant="lease">{leases}</Badge>
+                      ) : (
+                        <span className="text-muted-foreground">0</span>
+                      )}
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setError(undefined);
-                          setSelectedId(agent.id);
-                        }}
-                      >
-                        <SlidersHorizontalIcon data-icon="inline-start" />
-                        {revoked ? "Inspect" : "Edit Scope"}
-                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={`Actions for ${agent.handle}`}
+                            />
+                          }
+                        >
+                          <EllipsisIcon />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-44">
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setError(undefined);
+                              setSelectedId(agent.id);
+                            }}
+                          >
+                            <SlidersHorizontalIcon />
+                            {revoked ? "Inspect" : "Change scope"}
+                          </DropdownMenuItem>
+                          {!revoked && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setRevokingId(agent.id)}
+                              >
+                                <Trash2Icon />
+                                Revoke…
+                              </DropdownMenuItem>
+                            </>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </TableCell>
                   </TableRow>
                 );
@@ -196,6 +307,33 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
           </TableBody>
         </Table>
       </div>
+
+      {revokingAgent !== undefined && (
+        <ActionDialog
+          open
+          onOpenChange={(next) => {
+            if (!next) {
+              setRevokingId(null);
+            }
+          }}
+          title={`Revoke ${revokingAgent.handle}?`}
+          description="Its identity and access tokens stop working at its next call, for good. What it wrote stays, under its handle."
+          submit="Revoke it for good"
+          cancel="Keep it"
+          destructive
+          onSubmit={() =>
+            outcomeOf(
+              call(`/auth/agents/${revokingAgent.id}/revoke`, {}).then((answer) => {
+                if (answer.ok) {
+                  window.location.reload();
+                  return undefined;
+                }
+                return answer.message;
+              }),
+            )
+          }
+        />
+      )}
 
       <Sheet
         open={selectedAgent !== undefined}
@@ -277,37 +415,6 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                         </p>
                       </div>
                     </form>
-
-                    <div className="grid gap-3 rounded-xl border border-destructive/30 bg-destructive/5 p-4">
-                      <div>
-                        <h3 className="text-sm font-semibold text-destructive">Revoke Agent</h3>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          Stops identity and access tokens permanently. Historical Writes remain
-                          attributed.
-                        </p>
-                      </div>
-                      <div>
-                        <ActionDialog
-                          trigger={{ children: "Revoke", variant: "destructive" }}
-                          title={`Revoke ${selectedAgent.handle}?`}
-                          description="Its identity and access tokens stop working at its next call, for good."
-                          submit="Revoke it for good"
-                          cancel="Keep it"
-                          destructive
-                          onSubmit={() =>
-                            outcomeOf(
-                              call(`/auth/agents/${selectedAgent.id}/revoke`, {}).then((answer) => {
-                                if (answer.ok) {
-                                  window.location.reload();
-                                  return undefined;
-                                }
-                                return answer.message;
-                              }),
-                            )
-                          }
-                        />
-                      </div>
-                    </div>
                   </>
                 ) : (
                   <p className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">

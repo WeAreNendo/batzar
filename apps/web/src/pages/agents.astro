@@ -11,7 +11,7 @@ import { buttonVariants } from "@/components/ui/button";
 import AppPage from "../layouts/AppPage.astro";
 
 // Rendered for each request: the signed-in Owner's Agents (`09 A Directory Table + Slide-Over
-// Sheet`). Scope editing and revocation live inside the slide-over inspector drawer.
+// Sheet`). A row menu opens the slide-over drawer that changes the scope, or confirms a revocation.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
