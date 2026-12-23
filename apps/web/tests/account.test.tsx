@@ -323,6 +323,25 @@ describe("the Workspaces page", () => {
     ]);
   });
 
+  test("reloads at the new slug once a rename is saved, and keeps the old one when refused", async () => {
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/workspaces");
+    showTeam();
+    await openTeamTab(user, "Settings & Quotas");
+    expect(window.location.search).toBe("?w=platform&tab=settings");
+    const slug = screen.getByRole("textbox", { name: /Slug/ });
+    await user.clear(slug);
+    await user.type(slug, "platform-team");
+    answer = refuse("This slug is taken.");
+    await user.click(button("Save identity"));
+    expect((await screen.findByRole("alert")).textContent).toBe("This slug is taken.");
+    expect(window.location.search).toBe("?w=platform&tab=settings");
+    answer = () => Response.json({});
+    await user.click(button("Save identity"));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(window.location.search).toBe("?w=platform-team&tab=settings");
+  });
+
   test("offers no Workspace past the ceiling, and says why", () => {
     showTeam(5);
     expect(screen.queryByRole("button", { name: "Create a Workspace" })).toBeNull();

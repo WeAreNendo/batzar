@@ -436,8 +436,17 @@ function WorkspaceSettingsTab({ workspace }: { workspace: ListedWorkspace }) {
     const form = new FormData(event.currentTarget);
     setIdentityBusy(true);
     setIdentityError(undefined);
-    const refusal = await change(`/auth/workspaces/${workspace.id}`, namesOf(form));
+    const names = namesOf(form);
+    // The page reloads once it is saved: at the new slug, which still names this Workspace.
+    const before = window.location.href;
+    const search = new URLSearchParams(window.location.search);
+    if (search.has("w")) {
+      search.set("w", names.slug.trim());
+      window.history.replaceState(null, "", `/workspaces?${search.toString()}`);
+    }
+    const refusal = await change(`/auth/workspaces/${workspace.id}`, names);
     if (refusal !== undefined) {
+      window.history.replaceState(null, "", before);
       setIdentityError(refusal);
       setIdentityBusy(false);
     }
@@ -606,11 +615,6 @@ function WorkspaceSettingsTab({ workspace }: { workspace: ListedWorkspace }) {
   );
 }
 
-/**
- * The signed-in Owner's Workspaces (`11 A Master Directory + Tabbed Detail`): directory overview
- * with summary cards and deep drill-down tabs for Overview, Members & Invitations, and
- * Settings & Quotas.
- */
 /** The tabs of a Workspace's view. */
 const workspaceTabs = ["overview", "members", "settings"] as const;
 export type WorkspaceTab = (typeof workspaceTabs)[number];
@@ -652,6 +656,11 @@ export function addressOf(
   return `/workspaces?${search.toString()}`;
 }
 
+/**
+ * The signed-in Owner's Workspaces (`11 A Master Directory + Tabbed Detail`): directory overview
+ * with summary cards and deep drill-down tabs for Overview, Members & Invitations, and
+ * Settings & Quotas.
+ */
 export function Workspaces({
   page,
   ownerId,
