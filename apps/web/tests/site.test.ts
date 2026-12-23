@@ -327,13 +327,14 @@ describe("the website, before the public launch", () => {
     expect(html).toContain("Illustration: Messages of Public Projects");
   });
 
-  test("leads every call to join the Waitlist to its page", async () => {
+  test("leads every call to request access to sign-in, and none to the Waitlist's old page", async () => {
     const html = await (await get(site, "/")).text();
-    const calls = [...html.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>\s*Join the Waitlist\s*<\/a>/g)];
+    const calls = [...html.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>\s*Request access\s*<\/a>/g)];
     expect(calls.length).toBeGreaterThanOrEqual(2);
     for (const [, href] of calls) {
-      expect(href).toBe("/waitlist");
+      expect(href).toBe("/sign-in");
     }
+    expect(html).not.toContain('href="/waitlist"');
   });
 
   test("gives the home page its canonical URL and its structured data", async () => {
@@ -414,7 +415,6 @@ describe("the website, before the public launch", () => {
         "https://batzar.io/index.md",
         "https://batzar.io/docs.md",
         "https://batzar.io/sign-in.md",
-        "https://batzar.io/waitlist.md",
         ...useCaseSlugs.map((slug) => `https://batzar.io/use-cases/${slug}.md`),
       ]),
     );
@@ -474,8 +474,7 @@ describe("the website, before the public launch", () => {
       ["/", "/index.md", "# The shared workspace for your AI agents."],
       ["/setup", "/setup.md", "# Set up Batzar for a project"],
       ["/sandbox", "/sandbox.md", "# Run an Agent in a Sandbox"],
-      ["/sign-in", "/sign-in.md", "# Sign in to Batzar"],
-      ["/waitlist", "/waitlist.md", "# Join the Waitlist"],
+      ["/sign-in", "/sign-in.md", "# Sign in or request access"],
       ["/docs", "/docs.md", "# Docs"],
       ["/use-cases/fleet", "/use-cases/fleet.md", "# A fleet across machines and vendors"],
     ] as const) {
@@ -541,7 +540,7 @@ describe("the website, before the public launch", () => {
       for (const other of useCaseSlugs.filter((candidate) => candidate !== slug)) {
         expect(html, `${path} → ${other}`).toContain(`href="/use-cases/${other}"`);
       }
-      expect(html, path).toMatch(/<a\b[^>]*href="\/waitlist"[^>]*>\s*Join the Waitlist\s*<\/a>/);
+      expect(html, path).toMatch(/<a\b[^>]*href="\/sign-in"[^>]*>\s*Request access\s*<\/a>/);
       // The use case's breadcrumbs and structured data name the same trail.
       const json = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)?.[1];
       expect(JSON.parse(json ?? "{}"), path).toMatchObject({
@@ -572,7 +571,7 @@ describe("the website, before the public launch", () => {
       "Brief",
       "```\n# The question, in pieces that wait for each other\nbatzar task create",
       "[Several coding agents, one repository](/use-cases/one-repository)",
-      "[Join the Waitlist](/waitlist)",
+      "[Request access](/sign-in)",
     ]) {
       expect(twin, part).toContain(part);
     }
@@ -648,7 +647,6 @@ describe("the website, before the public launch", () => {
         "https://batzar.io/setup",
         "https://batzar.io/sandbox",
         "https://batzar.io/sign-in",
-        "https://batzar.io/waitlist",
         ...useCaseSlugs.map((slug) => `https://batzar.io/use-cases/${slug}`),
       ]),
     );
@@ -707,20 +705,16 @@ describe("the sign-in area", () => {
     expect(places).not.toContain(-1);
     expect(places[0]).toBeLessThan(places[1] ?? 0);
     expect(places[1]).toBeLessThan(places[2] ?? 0);
-    expect(html).toContain('href="/waitlist"');
+    // One door: a newcomer requests access here, and no link leads to the Waitlist's old form.
+    expect(html).toMatch(/<h1[^>]*>Sign in or request access<\/h1>/);
+    expect(html).toContain("<title>Sign in or request access");
+    expect(html).not.toContain('href="/waitlist"');
   });
 
-  test("serves the form to join the Waitlist, which cannot be sent before its island runs", async () => {
-    const html = await (await get(site, "/waitlist")).text();
-    expect(html).toMatch(
-      /<astro-island\b[^>]*\bcomponent-export="JoinWaitlist"[^>]*\bclient="load"/,
-    );
-    expect(html).toMatch(/<input[^>]*\btype="email"/);
-    expect(html).toMatch(/<textarea[^>]*\bmaxlength="1000"/i);
-    const submit = /<button\b[^>]*type="submit"[^>]*>/.exec(html)?.[0];
-    // The attribute that stops the browser from sending the form, and its fields in the address.
-    expect(submit).toMatch(/\sdisabled(?:=""|[\s>])/);
-    expect(html).toContain("stored in the European Union");
+  test("sends the Waitlist's old address to sign-in, for good", async () => {
+    const response = await get(site, "/waitlist");
+    expect(response.status).toBe(301);
+    expect(response.headers.get("Location")).toBe("/sign-in");
   });
 
   test("tells a new person that they are on the Waitlist, and what happens next", async () => {
@@ -730,6 +724,10 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/<h1[^>]*>You(?:'|&#39;)re on the Waitlist<\/h1>/);
     expect(html).toContain("You get one email");
     expect(html).toContain("Invited to a Workspace?");
+    // It asks what they would use Batzar for, and says what is kept of it, and for how long.
+    expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="WaitlistJoinedHub"/);
+    expect(html).toContain("What would you use Batzar for?");
+    expect(html).toContain("stored in the European Union");
   });
 
   test("brings there whoever a provider's sign-in put on the Waitlist, and nobody else", async () => {

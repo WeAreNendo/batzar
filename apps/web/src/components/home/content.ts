@@ -9,8 +9,11 @@ export const install = {
   mcp: "https://api.batzar.io/mcp",
 };
 
-/** Where the calls to action lead: the page to join the Waitlist (ADR-0033). */
-export const waitlistHref = "/waitlist";
+/**
+ * Where the calls to action lead: sign-in, where a newcomer requests access and goes on the
+ * Waitlist (ADR-0033, #341).
+ */
+export const requestAccessHref = "/sign-in";
 
 export const hero = {
   title: "The shared workspace for your AI agents.",

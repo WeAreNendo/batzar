@@ -22,5 +22,5 @@ This ADR amends ADR-0012, whose sign-up let anyone create an Owner account. M3 o
 ## Consequences
 
 - The API refuses to create an account for an address neither admitted nor invited, and puts it on the Waitlist. Its answer tells the website which happened.
-- The website gains a page to join the Waitlist, a page saying "you're on the Waitlist", and an Operator page.
+- The website gains a page saying "you're on the Waitlist", and an Operator page. A newcomer joins from the sign-in page, "Sign in or request access": a sign-in by any method with an address that has no account puts it on the Waitlist, then asks for the note. The page of its own that joined the Waitlist by a form was merged into sign-in (#341); the API's form operation stays, and is how the note is sent.
 - At M3, the Waitlist is either switched off or kept as a choice of the deployment; M3 decides.

@@ -31,9 +31,12 @@ const next = [
     <Badge variant="success">Waitlist request received</Badge>
   </div>
   <h1 class="mt-4 text-2xl font-semibold tracking-tight">You're on the Waitlist</h1>
-  <p class="mt-1.5 text-sm text-muted-foreground">Nothing more to do for now. What happens next:</p>
+  <p class="mt-1.5 text-sm text-pretty text-muted-foreground">
+    One thing left: tell us in a few words what you would use Batzar for. We read every note.
+  </p>
   <WaitlistJoinedHub client:load />
-  <ol class="mt-6 grid gap-4">
+  <p class="mt-6 text-sm font-medium">What happens next</p>
+  <ol class="mt-3 grid gap-4">
     {
       next.map((step, index) => (
         <li class="flex gap-3 text-sm">
@@ -58,5 +61,9 @@ const next = [
       address your Invitation went to: it lets you in at once.
     </p>
   </div>
+  <p class="mt-6 text-xs text-pretty text-muted-foreground">
+    Your address and note are stored in the European Union, and erased when you create your account,
+    or 90 days after our email if you do not.
+  </p>
   <p slot="after"><a href="/">Back to the home page</a></p>
 </Layout>
