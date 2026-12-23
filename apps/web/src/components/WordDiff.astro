@@ -1,0 +1,32 @@
+---
+import { wordDiff } from "../lib/word-diff.ts";
+
+// What a correction changes in the text of the entry it replaces, word by word: what it removes
+// struck through, what it adds highlighted. The texts are compared as their Authors wrote them,
+// before Markdown, which the thread shows rendered.
+interface Props {
+  before: string;
+  after: string;
+}
+const { before, after } = Astro.props;
+const parts = wordDiff(before, after);
+---
+
+<p
+  class="rounded-lg border bg-muted/40 p-3 font-mono text-[13px]/relaxed break-words whitespace-pre-wrap"
+  data-word-diff
+>
+  {
+    parts.map((part) =>
+      part.kind === "removed" ? (
+        <del class="rounded-sm bg-destructive/10 text-destructive line-through decoration-destructive/60">
+          {part.text}
+        </del>
+      ) : part.kind === "added" ? (
+        <ins class="rounded-sm bg-success/15 text-foreground no-underline [del+&]:ml-1">{part.text}</ins>
+      ) : (
+        part.text
+      ),
+    )
+  }
+</p>
