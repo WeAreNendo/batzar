@@ -1252,9 +1252,11 @@ describe("the form that creates a Project", () => {
     expect(
       newProject({ name: "A", slug: "a", workspaceId: "ws_team", reviewRequired: true }),
     ).toEqual({ name: "A", slug: "a", review_required: true, workspace_id: "ws_team" });
-    expect(fieldOf({ code: "project_slug_taken", message: "" })).toBe("slug");
-    expect(fieldOf({ code: "workspace_not_found", message: "" })).toBe("workspace");
-    expect(fieldOf({ code: "quota_exceeded", message: "Too many writes." })).toBeUndefined();
+    expect(fieldOf({ code: "project_slug_taken", message: "" }, true)).toBe("slug");
+    expect(fieldOf({ code: "workspace_not_found", message: "" }, true)).toBe("workspace");
+    // A single Workspace is not drawn: its refusal is shown as a refusal of the whole form.
+    expect(fieldOf({ code: "workspace_not_found", message: "" }, false)).toBeUndefined();
+    expect(fieldOf({ code: "quota_exceeded", message: "Too many writes." }, true)).toBeUndefined();
     expect(
       workspaceChoices([
         { id: "ws_team", name: "Platform team", personal: false },

@@ -60,7 +60,7 @@ if (form !== undefined) {
 const workspaces = workspaceChoices(
   (await readWorkspaces(api, Astro.request).catch(() => undefined))?.workspaces ?? [],
 );
-const field = refused === undefined ? undefined : fieldOf(refused);
+const field = refused === undefined ? undefined : fieldOf(refused, workspaces.length > 1);
 ---
 
 <AppPage

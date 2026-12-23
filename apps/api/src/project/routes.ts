@@ -693,6 +693,11 @@ export function registerProjects(api: Api): void {
       if ("error" in made) {
         return c.json(made.error, made.status);
       }
+      // A replay answers the Project only to an Owner still a Member of its Workspace, as an
+      // Agent's replay checks that it still reaches it.
+      if (made.replayed && !(await isMemberOf(c.env.STORES, ownerId, made.project.workspaceId))) {
+        return c.json(projectNotFound(), 404);
+      }
       const self = { id: ownerId, ownerId };
       return c.json(
         await detail({ project: made.project, access: "write" }, (ids) =>

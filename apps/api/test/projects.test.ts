@@ -222,6 +222,19 @@ describe("an Owner signed in on the website", () => {
     expect(listed.items.filter((project) => project.slug === fields.slug)).toHaveLength(1);
   });
 
+  test("is refused a replay once they left its Workspace", async () => {
+    const agent = await claimedAgent();
+    const member = await signUp();
+    await seed.joinWorkspace(member, agent.workspace.id, "member");
+    const fields = { slug: freshSlug(), workspace_id: agent.workspace.id };
+    expect((await createAsOwner(member, fields, { key: "then-left" })).status).toBe(201);
+    await seed.leaveWorkspace(member, agent.workspace.id);
+    const replayed = await createAsOwner(member, fields, { key: "then-left" });
+    // The Workspace is checked before the key is read; the replay itself checks it again.
+    expect(replayed.status).toBe(404);
+    expect(await apiError(replayed)).toBe("workspace_not_found");
+  });
+
   test("is refused a creation with their cookie from another origin", async () => {
     const owner = await signUp();
     const forged = await createAsOwner(owner, {}, { origin: "https://evil.example" });

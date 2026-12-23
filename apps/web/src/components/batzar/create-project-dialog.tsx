@@ -64,7 +64,7 @@ export function CreateProjectDialog({
       window.location.assign(sent.address);
       return undefined;
     }
-    const field = fieldOf({ code: sent.code ?? "", message: sent.message });
+    const field = fieldOf({ code: sent.code ?? "", message: sent.message }, workspaces.length > 1);
     if (field === undefined) {
       setRefused(undefined);
       return { error: sent.message };

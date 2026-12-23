@@ -88,12 +88,19 @@ export function newProject(values: ProjectValues): NewProjectBody {
 /** The field of the form a refusal is about, if it is about one. */
 export type ProjectField = "name" | "slug" | "workspace";
 
-export function fieldOf(refused: Pick<WriteRefused, "code" | "message">): ProjectField | undefined {
+/**
+ * The field of the form a refusal is about, if it is about one that the form draws: a refusal of
+ * the Workspace is about no field where there is a single Workspace, which the form does not offer.
+ */
+export function fieldOf(
+  refused: Pick<WriteRefused, "code" | "message">,
+  workspaceShown: boolean,
+): ProjectField | undefined {
   if (refused.code === "project_slug_taken" || /\bslug\b/i.test(refused.message)) {
     return "slug";
   }
   if (refused.code === "workspace_not_found") {
-    return "workspace";
+    return workspaceShown ? "workspace" : undefined;
   }
   return /\bname\b/i.test(refused.message) ? "name" : undefined;
 }
