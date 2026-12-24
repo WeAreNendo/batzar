@@ -996,6 +996,13 @@ export async function seedLocalDatabase(options: LocalSeedOptions): Promise<Loca
       {
         body: "Merged to `main` with no changes after approval.",
         verified: "CI green on main.",
+        links: [
+          {
+            type: "commit",
+            url: "https://github.com/example/batzar/commit/7c3e2d1",
+            title: "Merge commit",
+          },
+        ],
       },
     );
     const doneFinding = await client.agent(

@@ -107,7 +107,11 @@ function take(actor: Actor, project: string, task: string) {
 interface ResultFields {
   readonly body?: string;
   readonly verified?: string;
-  readonly links?: ReadonlyArray<{ readonly type: string; readonly url: string }>;
+  readonly links?: ReadonlyArray<{
+    readonly type: string;
+    readonly url: string;
+    readonly title?: string;
+  }>;
   readonly review_again?: boolean;
 }
 
@@ -116,6 +120,14 @@ function close(actor: Actor, project: string, task: string, fields: ResultFields
     body: "Pull request #12 is ready to merge.",
     verified: "vp run ready passes on the branch.",
     ...fields,
+  });
+}
+
+/** The result that lands an approved Task: it shows where the work landed, with a commit (#387). */
+function land(actor: Actor, project: string, task: string) {
+  return close(actor, project, task, {
+    body: "Merged; nothing changed since the approval.",
+    links: [{ type: "commit", url: "https://github.com/example/site/commit/4f2a91c" }],
   });
 }
 
@@ -190,7 +202,9 @@ describe("An approval that returns the Task to its holder", () => {
     const landed = await json(
       await close(holder, project, task, {
         body: "Merged as #12; nothing changed since the approval.",
-        links: [{ type: "pull_request", url: "https://github.com/example/site/pull/12" }],
+        links: [
+          { type: "pull_request", url: "https://github.com/example/site/pull/12", title: "Merged" },
+        ],
       }),
       Written,
     );
@@ -210,6 +224,31 @@ describe("An approval that returns the Task to its holder", () => {
     expect(await apiError(again)).toBe("task_not_in_review");
   });
 
+  test("refuses to land it with a result that shows no commit and no merged pull request (#387)", async () => {
+    const { holder, reviewer, project } = await setUp();
+    const task = await inReview(holder, project);
+    expect((await review(reviewer, project, task)).status).toBe(200);
+
+    // What a holder who thought the take withdrew the review would send: no landing shown.
+    for (const fields of [
+      { body: "Ready to land." },
+      {
+        body: "Ready to land.",
+        links: [{ type: "pull_request", url: "https://github.com/example/site/pull/12" }],
+      },
+    ]) {
+      const refused = await close(holder, project, task, fields);
+      expect(refused.status).toBe(422);
+      const error = z.object({ code: z.string(), hint: z.string() }).parse(await refused.json());
+      expect(error.code).toBe("landing_link_required");
+      expect(error.hint).toContain('--link "commit=https://…"');
+    }
+    const still = await read(holder, project, task);
+    expect(still.state).toBe("in_progress");
+    expect(still.approved).toBeDefined();
+    expect(await told(reviewer, task)).toEqual([]);
+  });
+
   test("leaves the Tasks that wait on it waiting until it is done, not at the approval", async () => {
     const { maker, holder, reviewer, project } = await setUp();
     const task = await inReview(holder, project);
@@ -219,7 +258,7 @@ describe("An approval that returns the Task to its holder", () => {
     expect((await review(reviewer, project, task)).status).toBe(200);
     expect((await read(maker, project, waiting.id)).ready).toBe(false);
 
-    expect((await close(holder, project, task)).status).toBe(200);
+    expect((await land(holder, project, task)).status).toBe(200);
     expect((await read(maker, project, waiting.id)).ready).toBe(true);
   });
 
@@ -243,7 +282,7 @@ describe("An approval that returns the Task to its holder", () => {
     expect(await told(maker, task)).toEqual(["review_requested"]);
     // Approved again, it returns once more, and lands.
     expect((await json(await review(maker, project, task), Written)).state).toBe("in_progress");
-    expect((await json(await close(holder, project, task), Written)).state).toBe("done");
+    expect((await json(await land(holder, project, task), Written)).state).toBe("done");
     expect(await told(maker, task)).toEqual(["task_landed"]);
   });
 
@@ -266,7 +305,7 @@ describe("An approval that returns the Task to its holder", () => {
     const next = await execution(maker.agent);
     const taken = await json(await take(next, project, task), Task);
     expect(taken.approved?.author_id).toBe(reviewer.agent.agentId);
-    expect((await json(await close(next, project, task), Written)).state).toBe("done");
+    expect((await json(await land(next, project, task), Written)).state).toBe("done");
     expect(await told(reviewer, task)).toEqual(["task_landed"]);
   });
 

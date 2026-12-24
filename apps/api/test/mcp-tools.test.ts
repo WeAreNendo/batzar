@@ -524,6 +524,7 @@ describe("The MCP tools", () => {
         task_id: task,
         body: "Landed as written; nothing changed since the approval.",
         verified: "Read them on main.",
+        links: [{ type: "commit", url: "https://github.com/example/notes/commit/9d1e0b7" }],
         session,
       },
       z.object({ state: z.string() }),

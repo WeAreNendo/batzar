@@ -41,6 +41,7 @@ import {
   errnoOf,
   failure,
   isFailure,
+  approvedNotice,
   leaseLapse,
   messageOf,
   out,
@@ -383,6 +384,14 @@ async function execute(
       const lapse = leaseLapse(answer.body, typeof project === "string" ? project : undefined);
       if (lapse !== undefined) {
         err(lapse);
+      }
+    }
+    // A Task taken that is approved says that its next close lands it (#387).
+    if (operation.id === "task_take" || operation.id === "lease_take") {
+      const project = matches.get("project-id");
+      const notice = approvedNotice(answer.body, typeof project === "string" ? project : undefined);
+      if (notice !== undefined) {
+        err(notice);
       }
     }
     return { done: true };

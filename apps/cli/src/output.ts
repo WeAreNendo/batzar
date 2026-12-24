@@ -104,6 +104,22 @@ export function leaseLapse(answer: Json, project: string | undefined): string | 
   );
 }
 
+/**
+ * What to tell on standard error when a Task just taken is approved (#387): its next close lands
+ * it, and must show where the work landed. `undefined` for a Task not approved.
+ */
+export function approvedNotice(answer: Json, project: string | undefined): string | undefined {
+  const approved = isObject(answer) ? answer.approved : undefined;
+  const task = isObject(answer) ? answer.id : undefined;
+  if (!isObject(approved) || typeof task !== "string") {
+    return undefined;
+  }
+  return (
+    `The Task ${visible(task)} is approved: it is not waiting for a review. Land its work, then close it: that close makes it done, and must carry a commit Link or the merged pull request's.\n` +
+    `batzar task close --project-id ${visible(project ?? "<project>")} --task-id ${visible(task)} --body "Merged; nothing changed since the approval." --link "pull_request=https://… Merged"`
+  );
+}
+
 /** JSON on one line, as the API's own encoder writes it. */
 export function compact(value: unknown): string {
   return JSON.stringify(value) ?? "null";
