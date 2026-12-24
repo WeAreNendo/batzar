@@ -1199,12 +1199,13 @@ export function releaseLease(
 
 /**
  * Whether `link` shows where approved work landed (#387): a commit, or a pull request whose title
- * says it is merged, as `--link "pull_request=https://… Merged"` writes it. Batzar reads no forge,
+ * starts with `Merged`, as `--link "pull_request=https://… Merged"` writes it. Batzar reads no forge,
  * so the title is the holder's word for it.
  */
 export function showsLanding(link: Link): boolean {
   return (
-    link.type === "commit" || (link.type === "pull_request" && /\bmerged\b/i.test(link.title ?? ""))
+    link.type === "commit" ||
+    (link.type === "pull_request" && /^merged\b/i.test(link.title?.trim() ?? ""))
   );
 }
 

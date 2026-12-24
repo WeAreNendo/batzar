@@ -236,6 +236,16 @@ describe("An approval that returns the Task to its holder", () => {
         body: "Ready to land.",
         links: [{ type: "pull_request", url: "https://github.com/example/site/pull/12" }],
       },
+      {
+        body: "Ready to land.",
+        links: [
+          {
+            type: "pull_request",
+            url: "https://github.com/example/site/pull/12",
+            title: "Not merged yet",
+          },
+        ],
+      },
     ]) {
       const refused = await close(holder, project, task, fields);
       expect(refused.status).toBe(422);
