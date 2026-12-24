@@ -23,7 +23,8 @@ export function meantForKey(recipient: string, key: string): string {
  * (ADR-0022), which wakes the waits of `recipient` on its commit (./waits.ts). An Inbox takes a
  * key once: delivering it again adds nothing, unless the item followed a Lease away and comes
  * back. An identifier the Directory does not know has no Inbox. An item about a Message names its
- * Author as its sender (#102), read here, where the transaction may read the Project's Messages.
+ * Author as its sender (#102) and keeps its type (#380), both read here, where the transaction may
+ * read the Project's Messages.
  *
  * A recipient who no longer reaches the Project, removed from its Workspace, revoked, or whose
  * scope no longer names it, gets nothing: each Maintainer who reaches it gets the item instead,
@@ -50,15 +51,17 @@ export async function deliver(
   ];
   await client.query(
     `WITH reach AS (SELECT reaches_project($1, $11, $5) AS recipient),
-       sent AS (SELECT (SELECT author_id FROM messages WHERE project_id = $5 AND id = $7) AS by)
+       sent AS (SELECT (SELECT author_id FROM messages WHERE project_id = $5 AND id = $7) AS by,
+         (SELECT type FROM messages WHERE project_id = $5 AND id = $7) AS type)
      INSERT INTO inbox_items (recipient_id, key, id, kind, project_id, thread_id,
-       message_id, session_id, created_at, sender_id, meant_for_id)
+       message_id, session_id, created_at, sender_id, meant_for_id, message_type)
      SELECT c.id,
        CASE WHEN c.ord = 1 THEN $2 ELSE $12 END,
        c.item_id, $4, $5, $6, $7,
        CASE WHEN c.ord = 1 THEN $8 END,
        $9, sent.by,
-       CASE WHEN c.ord > 1 THEN $1 END
+       CASE WHEN c.ord > 1 THEN $1 END,
+       sent.type
      FROM unnest($3::text[], $10::text[]) WITH ORDINALITY AS c(id, item_id, ord), reach, sent
      WHERE EXISTS (SELECT 1 FROM identifiers WHERE identifiers.id = c.id)
        AND CASE WHEN c.ord = 1 THEN reach.recipient

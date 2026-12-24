@@ -42,6 +42,11 @@ export interface InboxItem {
    */
   readonly senderId?: string | undefined;
   /**
+   * The type of the Message it is about, written with the item (#380); `undefined` for an item
+   * about no Message, or written before items kept it.
+   */
+  readonly messageType?: string | undefined;
+  /**
    * Whom the item was meant for, when it reached a Maintainer in place of an Agent or an Owner who
    * no longer reaches its Project (#241); `undefined` otherwise.
    */

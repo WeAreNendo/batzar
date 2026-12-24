@@ -692,6 +692,12 @@ describe("the sign-in area", () => {
     ({ site, stop: stopSite } = await startSite(undefined, api.origin));
   });
 
+  async function brokenReadCount(): Promise<number> {
+    const body = z
+      .object({ count: z.number() })
+      .parse(await (await fetch(`${apiOrigin}/__stub/broken-reads`)).json());
+    return body.count;
+  }
   async function sessionReadCount(): Promise<number> {
     const body = z
       .object({ count: z.number() })
@@ -1038,6 +1044,7 @@ describe("the sign-in area", () => {
 
   test("shows an Owner with an Agent and a Project the dashboard: the Inbox, the Projects most recently active and the Agents", async () => {
     const sessionsBefore = await sessionReadCount();
+    const brokenBefore = await brokenReadCount();
     const response = await get(site, "/home", { headers: signedIn });
     expect(response.status).toBe(200);
     expect(await sessionReadCount()).toBe(sessionsBefore);
@@ -1058,6 +1065,9 @@ describe("the sign-in area", () => {
       ["Read the Message", "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0"],
     ]);
     expect(linksOf(html)).toContainEqual(["/inbox", "1 more in the Inbox"]);
+    // Every item is ranked by what the Inbox says of it, read over two pages, and only the Threads
+    // of the rows shown are read: the one left out, in a Project whose reads fail, is not (#380).
+    expect(await brokenReadCount()).toBe(brokenBefore);
     // The long talk leads with its question, though its note is older, and is handled as a whole.
     const long = rows[2] ?? "";
     expect(spacedTextOf(long)).toContain("3 items");

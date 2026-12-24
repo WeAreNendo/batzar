@@ -33,6 +33,14 @@ const Item = z
   })
   .strict();
 const Page = z.object({ items: z.array(Item), next_page: z.string().nullable() });
+// An Owner's item also gives the type of its Message and the title of its Thread, for the website
+// to rank it (#380).
+const OwnerPage = z.object({
+  items: z.array(
+    Item.extend({ message_type: z.string().optional(), thread_title: z.string().optional() }),
+  ),
+  next_page: z.string().nullable(),
+});
 const Message = z.object({
   id: z.string(),
   acknowledged_by: z
@@ -280,7 +288,7 @@ describe("A Message addressed to an Agent", () => {
 
     const listed = await fromSite("/auth/inbox", { cookie: owner.cookie });
     expect(listed.status).toBe(200);
-    const [item] = Page.parse(await listed.json()).items;
+    const [item] = OwnerPage.parse(await listed.json()).items;
     expect(item?.kind).toBe("addressed");
 
     const handled = await postFromSite(
@@ -290,7 +298,7 @@ describe("A Message addressed to an Agent", () => {
     );
     expect(Item.parse(await handled.json()).handled_at).toBeDefined();
     const after = await fromSite("/auth/inbox", { cookie: owner.cookie });
-    expect(Page.parse(await after.json()).items).toEqual([]);
+    expect(OwnerPage.parse(await after.json()).items).toEqual([]);
   });
 });
 
@@ -314,7 +322,7 @@ describe("A result that awaits review", () => {
     expect(item).toMatchObject({ kind: "review_requested", thread_id: task });
     expect((await inbox(other)).items).toEqual([]);
     const owner = await fromSite("/auth/inbox", { cookie: actor.agent.owner.cookie });
-    expect(Page.parse(await owner.json()).items.map((entry) => entry.kind)).toEqual([
+    expect(OwnerPage.parse(await owner.json()).items.map((entry) => entry.kind)).toEqual([
       "review_requested",
     ]);
 
@@ -326,7 +334,7 @@ describe("A result that awaits review", () => {
     await deliver();
     expect((await inbox(actor)).items).toEqual([]);
     const settled = await fromSite("/auth/inbox", { cookie: actor.agent.owner.cookie });
-    expect(Page.parse(await settled.json()).items).toEqual([]);
+    expect(OwnerPage.parse(await settled.json()).items).toEqual([]);
   });
 });
 

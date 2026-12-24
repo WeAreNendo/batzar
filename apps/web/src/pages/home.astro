@@ -14,20 +14,19 @@ import {
   agentsAtWork,
   firstStepsOf,
   hasTask,
-  itemsRanked,
   rowsShown,
 } from "../auth/home.ts";
 import {
-  InboxPage,
   askOf,
   awaitingOf,
   awaitsAcknowledgement,
   byUrgency,
+  rankItems,
+  readInbox,
   rowsOf,
   showItems,
   threadLink,
 } from "../auth/inbox.ts";
-import { readAsOwner } from "../auth/projects.ts";
 import { ownerNamesOf } from "../auth/names.ts";
 import ActorLabel from "../components/ActorLabel.astro";
 import RelativeTime from "../components/RelativeTime.astro";
@@ -96,15 +95,21 @@ const dashboard = guided
   ? undefined
   : await Promise.all([
       awaitingOf(api, Astro.request),
-      // The Inbox failing leaves its part empty, not the whole home in error.
-      readAsOwner(api, Astro.request, `/auth/inbox?limit=${itemsRanked}`, InboxPage)
-        .then((page) => showItems(api, Astro.request, page?.items ?? []))
-        .then((items) => rowsOf(byUrgency(items, owner.id)))
+      // Every item ranked by what the Inbox says of it, and only the Threads of the rows shown read
+      // in their Projects (#380). The Inbox failing leaves its part empty, not the whole home in
+      // error.
+      readInbox(api, Astro.request)
+        .then(async (items) => {
+          const ranked = rankItems(items ?? [], owner.id, rowsShown);
+          const shown = await showItems(api, Astro.request, ranked.items);
+          return { rows: rowsOf(byUrgency(shown, owner.id)), more: ranked.more };
+        })
         .catch(() => undefined),
       ownerNamesOf(api, Astro.request),
-    ]).then(([awaiting, rows, names]) => ({
+    ]).then(([awaiting, inbox, names]) => ({
       awaiting,
-      rows,
+      rows: inbox?.rows,
+      more: inbox?.more ?? 0,
       names,
       projects: activeProjects(agentsPage.projects),
       agents: agentsAtWork(agentsPage.agents),
@@ -310,7 +315,7 @@ const awaitingLead =
               </div>
             ) : (
               <ul class="inbox mt-4 divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
-                {dashboard.rows.slice(0, rowsShown).map(({ first, items }) => {
+                {dashboard.rows.map(({ first, items }) => {
                   const { item, project, title, message } = first;
                   const ask = askOf(first, owner.id);
                   const acknowledges = items.some(
@@ -337,7 +342,7 @@ const awaitingLead =
                             href={threadLink(first)}
                             class="truncate rounded-sm text-sm font-medium outline-none hover:underline underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
                           >
-                            {title ?? item.thread_id}
+                            {title ?? item.thread_title ?? item.thread_id}
                           </a>
                           {items.length > 1 && (
                             <Badge variant="outline" className="shrink-0 tabular-nums">
@@ -380,10 +385,10 @@ const awaitingLead =
                 })}
               </ul>
             )}
-            {dashboard.rows !== undefined && dashboard.rows.length > rowsShown && (
+            {dashboard.more > 0 && (
               <p class="mt-3 text-sm text-muted-foreground">
                 <a class={textLink} href="/inbox">
-                  {dashboard.rows.length - rowsShown} more in the Inbox
+                  {dashboard.more} more in the Inbox
                 </a>
               </p>
             )}
