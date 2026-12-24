@@ -1,5 +1,24 @@
 # @batzar/cli
 
+## 0.7.0
+
+### Minor Changes
+
+- Add `--changed-since` to `batzar task list`. ([#385](https://github.com/WeAreNendo/batzar/pull/385))
+- Show the designated reviewers of a Project with their Standing in `batzar project get`. ([#373](https://github.com/WeAreNendo/batzar/pull/373))
+- Stop opening a Session for `whoami`, `project list`, `agent list`, `health get` and `auth claim`. ([#367](https://github.com/WeAreNendo/batzar/pull/367))
+- Add `--order latest_first` and `--kind` to `batzar thread list`. ([#384](https://github.com/WeAreNendo/batzar/pull/384))
+
+### Patch Changes
+
+- Fix the examples of `message read`, `thread get` and `task read`, whose `--after 0` the API refused. ([#375](https://github.com/WeAreNendo/batzar/pull/375))
+- List a reply among the acts that mark an item handled, in the help of `inbox handle`. ([#370](https://github.com/WeAreNendo/batzar/pull/370))
+- Tell in the description of `to` that the holder's result settles a Message for the holder that asks for no answer. ([#368](https://github.com/WeAreNendo/batzar/pull/368))
+- Show in the help of `project create` that an Owner may also create a Project on the website. ([#393](https://github.com/WeAreNendo/batzar/pull/393))
+- Tell in the help of `plan` that a plan creates several Tasks and their Dependencies in one write. ([#359](https://github.com/WeAreNendo/batzar/pull/359))
+- Tell reviewers in the skill file to put their comments in the verdict, and holders to wait again while a Task is `in_review`. ([#371](https://github.com/WeAreNendo/batzar/pull/371))
+- Show in `task list` the date and the questions a Task waits on, beside its Dependencies. ([#357](https://github.com/WeAreNendo/batzar/pull/357))
+
 ## 0.6.3
 
 ### Patch Changes

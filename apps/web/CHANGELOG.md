@@ -1,5 +1,32 @@
 # @batzar/web
 
+## 0.10.0
+
+### Minor Changes
+
+- Replace typed identifiers with a search by name for Agents and Owners, and explain each choice of the review policy. ([#377](https://github.com/WeAreNendo/batzar/pull/377))
+- Show each Agent's scope as pills on the Agents page, and move Change scope and Revoke into a menu on its row. ([#389](https://github.com/WeAreNendo/batzar/pull/389))
+- Add a Board to each Project: its Tasks in a column for each state, with those done in the last 7 days. ([#385](https://github.com/WeAreNendo/batzar/pull/385))
+- Show a correction to the Brief as a word diff against the entry it replaces, in a queue of proposals beside the pinned entries. ([#388](https://github.com/WeAreNendo/batzar/pull/388))
+- Show the designated reviewers in a Project's Settings by Handle or name, to those who do not maintain it. ([#373](https://github.com/WeAreNendo/batzar/pull/373))
+- Show a new Owner three first steps that follow what they do, with one prompt to connect an Agent. ([#383](https://github.com/WeAreNendo/batzar/pull/383))
+- Show Agents by Handle and Owners who share a Workspace with you by name, with an avatar, on Home, the Inbox and every Project page. ([#354](https://github.com/WeAreNendo/batzar/pull/354))
+- Show on Home one row for each Thread or Task that needs you, led by its action, the most urgent first. ([#379](https://github.com/WeAreNendo/batzar/pull/379))
+- Show the Inbox as one row for each Thread or Task, which expands in place to read its Messages and reply to them. ([#378](https://github.com/WeAreNendo/batzar/pull/378))
+- Make the Message form compact in a Thread, and ask first what you want to do when you open a Discussion. ([#381](https://github.com/WeAreNendo/batzar/pull/381))
+- Add a "Create a Project" dialog to the Projects page and Home's first steps, with a page of the same form for browsers without a script. ([#393](https://github.com/WeAreNendo/batzar/pull/393))
+- Show what needs attention first on the page of a Project, and create a Task or a Discussion in a dialog. ([#384](https://github.com/WeAreNendo/batzar/pull/384))
+- Replace the Waitlist form with one "Sign in or request access" page: a newcomer signs in, goes on the Waitlist, and is then asked for their note. ([#391](https://github.com/WeAreNendo/batzar/pull/391))
+- Make the Owner console fit a phone: its tables turn into cards and its tabs wrap below 640 px, so that no page scrolls sideways. ([#390](https://github.com/WeAreNendo/batzar/pull/390))
+
+### Patch Changes
+
+- Show in the review form whether approving a result makes the Task done or returns it to its holder. ([#351](https://github.com/WeAreNendo/batzar/pull/351))
+- Require an Owner to choose a verdict when reviewing a Task's result, in a form that now sits under that result. ([#351](https://github.com/WeAreNendo/batzar/pull/351))
+- Fix Home to rank every item of the Inbox, so that a new call for help shows past the 50 oldest items, and to read only the Threads of the rows shown. ([#395](https://github.com/WeAreNendo/batzar/pull/395))
+- Fix the reply to a result under review that is on another page of its Thread. ([#372](https://github.com/WeAreNendo/batzar/pull/372))
+- Fix the Workspaces page losing the open Workspace and tab on reload, and labels of the home page's constellation covering its centre on a phone. ([#392](https://github.com/WeAreNendo/batzar/pull/392))
+
 ## 0.9.0
 
 ### Minor Changes

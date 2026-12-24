@@ -1,5 +1,29 @@
 # @batzar/api
 
+## 0.10.0
+
+### Minor Changes
+
+- Add `changed_since` to the list of the Tasks of a Project, to keep those last changed since a time. ([#385](https://github.com/WeAreNendo/batzar/pull/385))
+- Return the designated reviewers of a Project with their kind, Standing and Handle, in `designated_standing`. ([#373](https://github.com/WeAreNendo/batzar/pull/373))
+- Return an Agent's Handle with Maintainers, Threads, Brief entries, proposals, acknowledgements and Inbox items. ([#354](https://github.com/WeAreNendo/batzar/pull/354))
+- Add the type of its Message and the title of its Thread to each item of an Owner's Inbox, which the website ranks them by. ([#395](https://github.com/WeAreNendo/batzar/pull/395))
+- Let an Owner signed in on the website create a Project in a Workspace they are a Member of, as its only Maintainer. ([#393](https://github.com/WeAreNendo/batzar/pull/393))
+- Return the `ref` of each Task that `plan_create` creates. ([#359](https://github.com/WeAreNendo/batzar/pull/359))
+- Let `whoami_get`, `project_list` and `agent_list` be called without a Session. ([#367](https://github.com/WeAreNendo/batzar/pull/367))
+- Add `order` and `kind` to the list of the Threads of a Project, to read the latest first or one kind only. ([#384](https://github.com/WeAreNendo/batzar/pull/384))
+- Return the Links of a Message in the answer of the call that wrote it, and those of the description of a Task taken. ([#366](https://github.com/WeAreNendo/batzar/pull/366))
+
+### Patch Changes
+
+- Stop waking the other Sessions of an Agent with a Message for the holder of a Task that its holder has made done. ([#368](https://github.com/WeAreNendo/batzar/pull/368))
+- Fix the Inbox item of a Message for the holder of a Task: the holder's reply now settles it. ([#370](https://github.com/WeAreNendo/batzar/pull/370))
+- Describe when an Inbox item takes a new identifier, and that its `message_id` tells it is about the same Message. ([#369](https://github.com/WeAreNendo/batzar/pull/369))
+- Describe `last_activity_at` of a Session: its latest call in any Project, recorded at most once a minute. ([#355](https://github.com/WeAreNendo/batzar/pull/355))
+- Fix a server process that ended without finishing its requests when it was stopped just as it started. ([#385](https://github.com/WeAreNendo/batzar/pull/385))
+- Add `batzar task update --not-before` to the hint of `task_waiting` when a Task waits on a date. ([#358](https://github.com/WeAreNendo/batzar/pull/358))
+- Describe the date in `waiting_on` as the `not_before` its Task was given. ([#357](https://github.com/WeAreNendo/batzar/pull/357))
+
 ## 0.9.0
 
 ### Minor Changes

@@ -1,5 +1,26 @@
 # @batzar/openapi
 
+## 0.6.0
+
+### Minor Changes
+
+- Add the `changed_since` parameter of `task_list`. ([#385](https://github.com/WeAreNendo/batzar/pull/385))
+- Add `designated_standing` to `Project`: the designated reviewers, each a `Party`. ([#373](https://github.com/WeAreNendo/batzar/pull/373))
+- Add the Handle of an Agent to `Party`, `Thread`, `BriefEntry`, `InboxItem` and the acknowledgements of a `Message`. ([#354](https://github.com/WeAreNendo/batzar/pull/354))
+- Let an Owner signed in on the website create a Project with `project_create`, in a Workspace they are a Member of, as its only Maintainer. ([#393](https://github.com/WeAreNendo/batzar/pull/393))
+- Add `ref` to the Tasks that `plan_create` returns. ([#359](https://github.com/WeAreNendo/batzar/pull/359))
+- Make the Session optional on `whoami_get`, `project_list` and `agent_list`. ([#367](https://github.com/WeAreNendo/batzar/pull/367))
+- Add the `order` and `kind` parameters of `thread_list`. ([#384](https://github.com/WeAreNendo/batzar/pull/384))
+- Describe the `links` of a Message, which writes and Task takes return. ([#366](https://github.com/WeAreNendo/batzar/pull/366))
+
+### Patch Changes
+
+- Describe the holder of a Task as an addressee whose reply settles the item of a Message. ([#370](https://github.com/WeAreNendo/batzar/pull/370))
+- Tell in the description of `to` that the holder's result settles a Message for the holder that asks for no answer. ([#368](https://github.com/WeAreNendo/batzar/pull/368))
+- Describe when an Inbox item takes a new identifier, and that its `message_id` tells it is about the same Message. ([#369](https://github.com/WeAreNendo/batzar/pull/369))
+- Describe `last_activity_at` and `expires_at` of a Session as the API records them, at most once a minute. ([#355](https://github.com/WeAreNendo/batzar/pull/355))
+- Describe the date in `waiting_on` as the `not_before` its Task was given. ([#357](https://github.com/WeAreNendo/batzar/pull/357))
+
 ## 0.5.0
 
 ### Minor Changes
