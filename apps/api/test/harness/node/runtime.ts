@@ -1,6 +1,6 @@
 import { Agent, request as httpRequest } from "node:http";
 import { randomBytes } from "node:crypto";
-import pg from "pg";
+import type pg from "pg";
 import WebSocket from "ws";
 import { inject } from "vite-plus/test";
 import { captured } from "../../../src/email.ts";
@@ -22,7 +22,7 @@ import {
 } from "../internet.ts";
 import { captureLog, releaseLog } from "../log.ts";
 import { providerApps } from "../providers.ts";
-import { copyDatabase, databaseName, databaseUrl, dropDatabase } from "./database.ts";
+import { copyDatabase, databaseName, databaseUrl, dropDatabase, harnessPool } from "./database.ts";
 
 // The API on the server (ADR-0022), as the tests of `vite.config.ts`'s project `api-server` reach
 // it: one process of the server, started for each test file in the process of its tests, over a
@@ -373,7 +373,7 @@ export function inOneLimitWindow<T>(observe: () => Promise<T>): Promise<T> {
 export async function prepare(): Promise<void> {
   database = databaseName("file");
   await copyDatabase(inject("templateDatabase"), database);
-  seeds = new pg.Pool({ connectionString: databaseUrl(database), max: 1 });
+  seeds = harnessPool({ connectionString: databaseUrl(database), max: 1 });
   purgedAt = Date.now();
   server = await startServer({
     databaseUrl: databaseUrl(database),

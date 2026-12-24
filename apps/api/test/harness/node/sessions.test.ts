@@ -1,10 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { newId } from "../../../src/ids.ts";
 import { serverSessions } from "../../../src/server/sessions.ts";
 import type { SessionStore } from "../../../src/sessions/store.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // The Sessions of the server (src/server/sessions.ts), where what the API answers does not show
 // it (test/sessions.test.ts for that): how often a call writes, and what two calls that run at
@@ -14,7 +15,7 @@ let pool: pg.Pool;
 let store: SessionStore;
 
 beforeAll(() => {
-  pool = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 4 });
+  pool = harnessPool({ connectionString: fileDatabaseUrl(), max: 4 });
   store = serverSessions(pool);
 });
 

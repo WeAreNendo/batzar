@@ -1,5 +1,4 @@
 import { createHmac } from "node:crypto";
-import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import {
@@ -18,7 +17,13 @@ import type { ServerConfig } from "../../../src/server/config.ts";
 import { migrate } from "../../../src/server/migrations.ts";
 import { serverStores } from "../../../src/server/stores.ts";
 import { Waits } from "../../../src/server/waits.ts";
-import { asAdministrator, databaseName, databaseUrl, dropDatabase } from "./database.ts";
+import {
+  asAdministrator,
+  databaseName,
+  databaseUrl,
+  dropDatabase,
+  harnessPool,
+} from "./database.ts";
 
 function makeConfig(url: string, overrides?: Partial<ServerConfig["settings"]>): ServerConfig {
   return {
@@ -125,7 +130,7 @@ describe("seedLocalDatabase", () => {
     expect(second.inboxAwaiting).toBe(first.inboxAwaiting);
 
     // Inspect the seeded database through the real HTTP API as Ada.
-    const pool = new Pool({ connectionString: config.databaseUrl, max: 2 });
+    const pool = harnessPool({ connectionString: config.databaseUrl, max: 2 });
     const waits = new Waits(pool, config.databaseUrl);
     try {
       const tokenRow = await pool.query<{ token: string }>(
@@ -284,7 +289,7 @@ describe("seedLocalDatabase", () => {
   });
 
   test("refuses to overwrite non-seed Owners or leftover non-owner rows unless reset is true", async () => {
-    const pool = new Pool({ connectionString: config.databaseUrl, max: 1 });
+    const pool = harnessPool({ connectionString: config.databaseUrl, max: 1 });
     try {
       await migrate(pool);
       const now = new Date();
@@ -304,7 +309,7 @@ describe("seedLocalDatabase", () => {
     expect(wiped.projects).toHaveLength(3);
 
     // Even when `owners` is empty, leftover rows in other tables (e.g. `retired_handles`) must refuse without `--reset`.
-    const cleanupPool = new Pool({ connectionString: config.databaseUrl, max: 1 });
+    const cleanupPool = harnessPool({ connectionString: config.databaseUrl, max: 1 });
     try {
       const { rows } = await cleanupPool.query<{ tablename: string }>(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'",

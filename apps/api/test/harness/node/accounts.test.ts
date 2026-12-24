@@ -1,8 +1,9 @@
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { newId } from "../../../src/ids.ts";
 import { serverAccountStore } from "../../../src/server/accounts.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // The account store of the server, where no operation of the API reaches it yet: the writers of
 // a Project, which the review policy reads once Projects move to the server (#170).
@@ -10,7 +11,7 @@ import { fileDatabaseUrl } from "./runtime.ts";
 let pool: pg.Pool;
 
 beforeAll(() => {
-  pool = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 2 });
+  pool = harnessPool({ connectionString: fileDatabaseUrl(), max: 2 });
 });
 
 afterAll(async () => {

@@ -1,7 +1,7 @@
 import { request } from "node:http";
 import { connect, createServer } from "node:net";
 import type { Server, Socket } from "node:net";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import WebSocket from "ws";
 import { z } from "zod";
@@ -10,6 +10,7 @@ import { api, claimedAgent, fromAgent } from "../../ceremony.ts";
 import type { ClaimedAgent } from "../../ceremony.ts";
 import { listeningApplication } from "../../../src/server/waits.ts";
 import { anotherProcess, fileDatabaseUrl, serverPort } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // The waits of the server (ADR-0022): each held by the process that accepted it, and woken through
 // PostgreSQL's `NOTIFY` by whichever process handled the write, even when the listening connection
@@ -19,7 +20,7 @@ import { anotherProcess, fileDatabaseUrl, serverPort } from "./runtime.ts";
 let admin: pg.Pool;
 
 beforeAll(() => {
-  admin = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 1 });
+  admin = harnessPool({ connectionString: fileDatabaseUrl(), max: 1 });
 });
 
 afterAll(async () => {

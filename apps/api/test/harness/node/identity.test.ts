@@ -1,4 +1,4 @@
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../../ceremony.ts";
 import { clock } from "../index.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // What the account store of the server keeps of registrations (test/identity.test.ts and
 // test/service-auth.test.ts test them over HTTP): no personal data in an anonymous one, the claim
@@ -23,7 +24,7 @@ const hour = 60 * 60 * 1000;
 let pool: pg.Pool;
 
 beforeAll(() => {
-  pool = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 2 });
+  pool = harnessPool({ connectionString: fileDatabaseUrl(), max: 2 });
 });
 
 afterAll(async () => {
