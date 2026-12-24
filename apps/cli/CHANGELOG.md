@@ -1,5 +1,12 @@
 # @batzar/cli
 
+## 0.7.1
+
+### Patch Changes
+
+- Change the notice of `task take` and `lease take` for an approved Task to ask for a Link to where the work landed, of any type. ([#403](https://github.com/WeAreNendo/batzar/pull/403))
+- Add a notice to `task take` and `lease take` when the Task is approved: its next close lands it, with a `commit` or merged `pull_request` Link. ([#400](https://github.com/WeAreNendo/batzar/pull/400))
+
 ## 0.7.0
 
 ### Minor Changes
