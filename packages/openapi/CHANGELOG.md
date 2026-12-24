@@ -1,5 +1,12 @@
 # @batzar/openapi
 
+## 0.7.0
+
+### Minor Changes
+
+- Describe `landing_link_required` of `task_close` as the refusal of a result with no Link that would land an approved Task. ([#403](https://github.com/WeAreNendo/batzar/pull/403))
+- Add `landing_link_required` to `task_close`, for a result that lands an approved Task with no `commit` Link and no merged `pull_request` Link. ([#400](https://github.com/WeAreNendo/batzar/pull/400))
+
 ## 0.6.0
 
 ### Minor Changes
