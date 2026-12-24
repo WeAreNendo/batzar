@@ -222,7 +222,7 @@ Run them in `apps/cli`. The code uses only the standard APIs of Node.js, so ever
 
 After a new operation in the API: run `pnpm --filter @batzar/api openapi`, then `pnpm --filter @batzar/cli generate`, and commit both.
 
-`vp run ready` at the root runs the CLI's tests with every other package's. On a pull request that touches the CLI, the OpenAPI document or the CLI workflows, and on every push to `main`, the CLI workflow (`.github/workflows/cli.yml`) also compiles the executable on Linux, macOS and Windows and runs the same tests against it, with `BATZAR_CLI_BIN` naming it. Its `CLI` check, which `main` requires, counts the Linux and Windows legs only: the macOS legs still run, but a macOS leg cancelled for want of a runner, or failed, shows as a warning and blocks no merge (#394).
+`vp run ready` at the root runs the CLI's tests with every other package's. On a pull request that touches the CLI, the OpenAPI document or the CLI workflows, and on every push to `main`, the CLI workflow (`.github/workflows/cli.yml`) also compiles the executable on Linux, macOS and Windows and runs the same tests against it, with `BATZAR_CLI_BIN` naming it. Its `CLI` check, which `main` requires, waits for the Linux and Windows jobs only: the macOS build and install run as jobs of their own, whose result shows as a check that blocks no merge, since GitHub often leaves macOS without a runner (#394).
 
 ## Version
 

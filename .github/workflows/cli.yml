@@ -42,7 +42,8 @@ jobs:
           pattern: '^(apps/cli/|packages/openapi/|\.github/workflows/(cli|batzar-release)\.yml$|\.github/actions/touches/)'
 
   # The executable that Bun compiles, on each system a release ships for, run by the same tests as
-  # the TypeScript the Ready check runs with Node.js (ADR-0024).
+  # the TypeScript the Ready check runs with Node.js (ADR-0024). macOS runs in `build-macos`, which
+  # the required check does not wait for (#394).
   build:
     name: CLI on ${{ matrix.os }}
     needs: changes
@@ -55,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,9 +81,44 @@ jobs:
         env:
           BATZAR_CLI_BIN: ${{ github.workspace }}/apps/cli/dist/batzar${{ runner.os == 'Windows' && '.exe' || '' }}
 
+  # The same build on macOS, outside the required check: GitHub often gives macOS no runner for a
+  # while, then cancels the job, and the check must not wait for it (#394). It still runs, and shows
+  # its result as a check of its own.
+  build-macos:
+    name: CLI on macos-latest
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
+        with:
+          node-version-file: .node-version
+          cache: true
+          cache-toolchain: true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: apps/cli/.bun-version
+
+      # The executable embeds src/generated/, the skill file included: fail when it differs from what
+      # the OpenAPI document and skills/batzar/SKILL.md generate, even on a change to Markdown alone,
+      # which the Ready check does not test.
+      - run: node scripts/generate.ts --check
+      - run: node scripts/build.ts
+      - run: vp test test/cli.test.ts
+        env:
+          BATZAR_CLI_BIN: ${{ github.workspace }}/apps/cli/dist/batzar
+
   # The install scripts, run as a user runs them against the latest release of the CLI, on each
-  # system: install.sh on macOS and Linux, install.ps1 on Windows with PowerShell 7 and with Windows
-  # PowerShell 5.1. tests/install.test.ts checks the rest, such as a checksum that does not match,
+  # system: install.sh on Linux (and on macOS, in `install-macos`), install.ps1 on Windows with
+  # PowerShell 7 and with Windows PowerShell 5.1. tests/install.test.ts checks the rest, such as a checksum that does not match,
   # against a fake release. The token keeps GitHub's rate limit, shared by the runners' addresses,
   # from failing the job.
   install:
@@ -98,7 +134,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, shell: sh }
-          - { os: macos-latest, shell: sh }
           - { os: windows-latest, shell: pwsh }
           - { os: windows-latest, shell: powershell }
     defaults:
@@ -129,51 +164,59 @@ jobs:
           & "$env:BATZAR_INSTALL_DIR\batzar.exe" --version
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+  # install.sh on macOS, outside the required check for the same reason as `build-macos` (#394).
+  install-macos:
+    name: Install on macos-latest (sh)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.cli != 'false' }}
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: apps/cli
+
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BATZAR_INSTALL_DIR: ${{ runner.temp }}/batzar
+        run: |
+          sh apps/cli/install.sh
+          "$BATZAR_INSTALL_DIR/batzar" --version
+
   # The check the main branch requires: it passes when the builds and installs pass, or when the pull
   # request does not touch the CLI and they are skipped. A skipped matrix job reports no check per
-  # system, so the builds cannot be required one by one. The macOS legs still run but do not count
-  # (#394): GitHub often gives them no runner and cancels them, which would block every merge. Their
-  # result is read per job from the API, since `needs` gives one result for the whole matrix.
+  # system, so the builds cannot be required one by one. It does not wait for the macOS jobs (#394).
   cli:
     name: CLI
     needs: [changes, build, install]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      actions: read
+    permissions: {}
     defaults:
       run:
         working-directory: .
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
-          GH_TOKEN: ${{ github.token }}
-          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest
+          BUILD: ${{ needs.build.result }}
+          INSTALL: ${{ needs.install.result }}
         run: |
           if [ "$CHANGES" != success ]; then
             echo "Detecting what changed ended with $CHANGES."
             exit 1
           fi
-          legs=$(gh api "$JOBS" --paginate \
-            --jq '.jobs[] | select(.name | test("^(CLI|Install) on ")) | "\(.name)\t\(.conclusion)"')
-          echo "$legs"
-          failed=0
-          while IFS="$(printf '\t')" read -r name conclusion; do
-            [ -n "$name" ] || continue
-            case "$conclusion" in
-              success | skipped) ;;
-              *)
-                case "$name" in
-                  *macos*) echo "::warning::$name ended with $conclusion; macOS does not block (#394)." ;;
-                  *)
-                    echo "$name ended with $conclusion."
-                    failed=1
-                    ;;
-                esac
-                ;;
-            esac
-          done <<EOF_LEGS
-          $legs
-          EOF_LEGS
-          exit "$failed"
+          if [ "$BUILD" != success ] && [ "$BUILD" != skipped ]; then
+            echo "A CLI build ended with $BUILD."
+            exit 1
+          fi
+          if [ "$INSTALL" != success ] && [ "$INSTALL" != skipped ]; then
+            echo "An install ended with $INSTALL."
+            exit 1
+          fi
