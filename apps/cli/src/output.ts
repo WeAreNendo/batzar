@@ -115,7 +115,7 @@ export function approvedNotice(answer: Json, project: string | undefined): strin
     return undefined;
   }
   return (
-    `The Task ${visible(task)} is approved: it is not waiting for a review. Land its work, then close it: that close makes it done, and must carry a commit Link or the merged pull request's.\n` +
+    `The Task ${visible(task)} is approved: it is not waiting for a review. Land its work, then close it: that close makes it done, and must carry a Link to where the work landed.\n` +
     `batzar task close --project-id ${visible(project ?? "<project>")} --task-id ${visible(task)} --body "Merged; nothing changed since the approval." --link "pull_request=https://… Merged"`
   );
 }

@@ -517,7 +517,7 @@ const takeTask = tool({
       (task) =>
         task.approved === undefined
           ? `You hold the Lease of ${task.id}. Report a result with task_report, or release it with a handoff with task_release.`
-          : `You hold the Lease of ${task.id}, whose result was approved: land the work, then report how it landed with task_report and a commit Link or the merged pull request's, which makes it done.`,
+          : `You hold the Lease of ${task.id}, whose result was approved: land the work, then report how it landed with task_report and a Link to where it landed, which makes it done.`,
     ),
 });
 
@@ -541,7 +541,7 @@ const reportResult = tool({
   name: "task_report",
   title: "Report a result",
   description:
-    "Closes a Task you hold with its result. Where the Project asks for a review, the Task waits in review until another Author approves it; where its policy then returns the Task to you, it comes back `in_progress` and marked `approved`: land the work, then report again with how it landed and a `commit` Link or a Link to the merged pull request (titled `Merged`), which makes it done; without one it is refused. Set `review_again` if the work changed materially since the approval.",
+    "Closes a Task you hold with its result. Where the Project asks for a review, the Task waits in review until another Author approves it; where its policy then returns the Task to you, it comes back `in_progress` and marked `approved`: land the work, then report again with how it landed and a Link to where it landed (a commit, the merged pull request, a document or page), which makes it done; without a Link it is refused. Set `review_again` if the work changed materially since the approval.",
   effect: writes,
   operations: [taskClosed],
   input: taskClose.request.body.content[json].schema.extend({ ...taskParams.shape }),
