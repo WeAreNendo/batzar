@@ -195,6 +195,115 @@ describe("the migrations of the server", () => {
       await rm(preDir, { recursive: true, force: true });
     }
   });
+
+  test("0026 backfills the Message type of the items still waiting, under FORCE ROW LEVEL SECURITY", async () => {
+    const preDir = await mkdtemp(join(tmpdir(), "batzar-pre-0026-"));
+    const fresh = databaseName("file");
+    const adminPool = new pg.Pool({ connectionString: databaseUrl("postgres"), max: 2 });
+    let testPool: pg.Pool | undefined;
+    try {
+      await adminPool.query(`CREATE DATABASE "${fresh}"`);
+      testPool = new pg.Pool({ connectionString: databaseUrl(fresh), max: 2 });
+      const all = (await readdir(migrationsDirectory))
+        .filter((name) => name.endsWith(".sql"))
+        .toSorted();
+      for (const name of all) {
+        if (name < "0026_inbox_message_types.sql") {
+          await writeFile(
+            join(preDir, name),
+            await readFile(join(migrationsDirectory, name), "utf8"),
+          );
+        }
+      }
+      await migrate(testPool, preDir);
+
+      // A Project with a call for help, and three items: one waiting on it, one handled, and one
+      // about no Message.
+      const at = new Date("2026-12-02T10:30:00.000Z");
+      const wsId = "ws_01KBX4ZJ3W8R5Q7N2M6P9T0VCA";
+      const prjId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCB";
+      const thrId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCD";
+      const msgId = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE";
+      const agtId = "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCF";
+      const ownId = "own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG";
+      await testPool.query(
+        "INSERT INTO workspaces (id, name, slug, created_at) VALUES ($1, 'Backfill', 'backfill', $2)",
+        [wsId, at],
+      );
+      await testPool.query("INSERT INTO projects (id, workspace_id, slug) VALUES ($1, $2, 'p')", [
+        prjId,
+        wsId,
+      ]);
+      await testPool.query(
+        "INSERT INTO project_records (id, workspace_id, slug, name, visibility, created_at) VALUES ($1, $2, 'p', 'P', 'private', $3)",
+        [prjId, wsId, at],
+      );
+      await testPool.query(
+        `INSERT INTO threads (project_id, id, rank, kind, title, author_id, created_at, message_count, last_message_at)
+         VALUES ($1, $2, 1, 'discussion', 'Stuck', $3, $4, 1, $4)`,
+        [prjId, thrId, agtId, at],
+      );
+      await testPool.query(
+        `INSERT INTO messages (project_id, id, position, thread_id, type, author_id, body, recipients, ack_required, created_at)
+         VALUES ($1, $2, 1, $3, 'blocker', $4, 'Help', '[]'::jsonb, false, $5)`,
+        [prjId, msgId, thrId, agtId, at],
+      );
+      for (const [id, key, message, handled] of [
+        ["itm_01KBX4ZJ3W8R5Q7N2M6P9T0VC1", "waiting", msgId, null],
+        ["itm_01KBX4ZJ3W8R5Q7N2M6P9T0VC2", "handled", msgId, at],
+        ["itm_01KBX4ZJ3W8R5Q7N2M6P9T0VC3", "lease", null, null],
+      ] as const) {
+        await testPool.query(
+          `INSERT INTO inbox_items (recipient_id, key, id, kind, project_id, thread_id, message_id, created_at, handled_at)
+           VALUES ($1, $2, $3, 'addressed', $4, $5, $6, $7, $8)`,
+          [ownId, key, id, prjId, thrId, message, at, handled],
+        );
+      }
+
+      // Run 0026 as a non-superuser table owner (no BYPASSRLS), matching batzar_owner in prod.
+      const ownerRole = `owner_${fresh}`;
+      await testPool.query(`CREATE ROLE "${ownerRole}" NOLOGIN`);
+      await testPool.query(`ALTER SCHEMA public OWNER TO "${ownerRole}"`);
+      await testPool.query(`
+        DO $$
+        DECLARE t record;
+        BEGIN
+          FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
+            EXECUTE format('ALTER TABLE public.%I OWNER TO %I', t.tablename, '${ownerRole}');
+          END LOOP;
+        END $$;
+      `);
+      await writeFile(
+        join(preDir, "0026_inbox_message_types.sql"),
+        await readFile(join(migrationsDirectory, "0026_inbox_message_types.sql"), "utf8"),
+      );
+      const ownerPool = new pg.Pool({
+        connectionString: databaseUrl(fresh),
+        max: 2,
+        options: `-c role=${ownerRole}`,
+      });
+      try {
+        expect(await migrate(ownerPool, preDir)).toEqual(["0026_inbox_message_types.sql"]);
+      } finally {
+        await ownerPool.end();
+      }
+
+      const { rows } = await testPool.query<{ key: string; message_type: string | null }>(
+        "SELECT key, message_type FROM inbox_items ORDER BY key",
+      );
+      expect(rows).toEqual([
+        { key: "handled", message_type: null },
+        { key: "lease", message_type: null },
+        { key: "waiting", message_type: "blocker" },
+      ]);
+    } finally {
+      await testPool?.end();
+      await dropDatabase(fresh);
+      await adminPool.query(`DROP ROLE IF EXISTS "owner_${fresh}"`);
+      await adminPool.end();
+      await rm(preDir, { recursive: true, force: true });
+    }
+  });
 });
 
 /** The columns of the public schema of `type`, as `table.column`. */
