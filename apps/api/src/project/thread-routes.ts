@@ -15,6 +15,7 @@ import {
   dependencyCycle,
   errorResponses,
   evidenceRequired,
+  landingLinkRequired,
   progressLinkRequired,
   taskNotInReview,
   idempotencyKeyReused,
@@ -781,6 +782,8 @@ export function refusal(refused: WriteRefusal): Refused {
       return { error: taskClosed(refused.state), status: 409 };
     case "evidence_required":
       return { error: evidenceRequired(), status: 422 };
+    case "landing_link_required":
+      return { error: landingLinkRequired(), status: 422 };
     case "task_not_in_review":
       return { error: taskNotInReview(refused.state), status: 409 };
     case "message_type_reserved":

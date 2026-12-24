@@ -242,6 +242,7 @@ export type TaskRefusal =
   | { readonly code: "no_ready_task" }
   | { readonly code: "task_closed"; readonly state: "done" | "cancelled" }
   | { readonly code: "evidence_required" }
+  | { readonly code: "landing_link_required" }
   | { readonly code: "task_not_in_review"; readonly state: string }
   | { readonly code: "message_type_reserved"; readonly type: MessageType }
   | { readonly code: "call_for_help_standing"; readonly id: string }

@@ -35,6 +35,7 @@ import { apiBase, usageFailure } from "../src/main.ts";
 import {
   failure,
   jsonString,
+  approvedNotice,
   leaseLapse,
   readable,
   RefusedError,
@@ -725,6 +726,24 @@ describe("the output", () => {
         "Unless another Session took it, or it was closed, take it again with: batzar lease take --project-id prj_1 --task-id thr_1",
     );
     expect(leaseLapse({ id: "msg_1", thread_id: "thr_1" }, "prj_1")).toBeUndefined();
+  });
+
+  test("a Task taken that is approved says that its next close lands it (#387)", () => {
+    const notice = approvedNotice(
+      {
+        id: "thr_1",
+        state: "in_progress",
+        approved: { message_id: "msg_9", at: "2026-12-07T08:42:00.000Z" },
+      },
+      "prj_1",
+    );
+    expect(notice).toContain("The Task thr_1 is approved: it is not waiting for a review.");
+    expect(notice).toContain("must carry a commit Link or the merged pull request's");
+    expect(notice).toContain("batzar task close --project-id prj_1 --task-id thr_1");
+    expect(
+      approvedNotice({ id: "thr_1", state: "in_progress", approved: null }, "prj_1"),
+    ).toBeUndefined();
+    expect(approvedNotice({ id: "thr_1", state: "in_progress" }, "prj_1")).toBeUndefined();
   });
 
   test("a catch-up tells the Leases of this Session from those of its other Sessions", () => {

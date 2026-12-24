@@ -96,6 +96,14 @@ function close(actor: Actor, project: string, task: string) {
   });
 }
 
+/** The result that lands an approved Task, with the commit that shows it landed (#387). */
+function land(actor: Actor, project: string, task: string) {
+  return send(actor, `/v1/projects/${project}/tasks/${task}/close`, {
+    body: "Merged; nothing changed since the approval.",
+    links: [{ type: "commit", url: "https://github.com/example/site/commit/4f2a91c" }],
+  });
+}
+
 function review(actor: Actor, project: string, task: string, verdict: string) {
   return send(actor, `/v1/projects/${project}/tasks/${task}/review`, { verdict, body: "Read." });
 }
@@ -227,7 +235,7 @@ describe("A decisive verdict", () => {
     const task = await inReview(holder, project);
     expect((await review(reviewer, project, task, "approve")).status).toBe(200);
 
-    expect((await json(await close(holder, project, task), Written)).state).toBe("done");
+    expect((await json(await land(holder, project, task), Written)).state).toBe("done");
 
     expect(await awaiting(holder, task)).toEqual([]);
     expect(await settled(holder, task)).toEqual(["task_reviewed"]);
@@ -250,7 +258,7 @@ describe("A decisive verdict", () => {
       "task_reviewed",
     ]);
 
-    expect((await json(await close(holder, project, task), Written)).state).toBe("done");
+    expect((await json(await land(holder, project, task), Written)).state).toBe("done");
 
     expect(await awaiting(holder, task)).toEqual([]);
     expect(await awaiting(other, task)).toEqual([]);
