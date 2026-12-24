@@ -481,15 +481,15 @@ export function evidenceRequired(): ApiError {
 }
 
 /**
- * The result that lands an approved Task names no commit and no merged pull request (#387): it
- * would make the Task done while its work may not have landed.
+ * The result that lands an approved Task carries no Link (#387, #402): it would make the Task done
+ * without showing where its work landed.
  */
 export function landingLinkRequired(): ApiError {
   return {
     code: "landing_link_required",
     message:
-      "This Task is approved: the result that closes it lands it, and must show where the work landed, with a `commit` Link or a Link to the merged pull request.",
-    hint: 'Land the work first, then close again with --link "commit=https://…" or --link "pull_request=https://… Merged". If the work changed materially since the approval, set review_again to send it back to review.',
+      "This Task is approved: the result that closes it lands it, and must carry a Link to where the work landed, such as a commit, the merged pull request, or the document or page it produced.",
+    hint: 'Land the work first, then close again with a Link to it, such as --link "commit=https://…", --link "pull_request=https://… Merged" or --link "url=https://…". If the work changed materially since the approval, set review_again to send it back to review.',
   };
 }
 

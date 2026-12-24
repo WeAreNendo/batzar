@@ -738,7 +738,7 @@ describe("the output", () => {
       "prj_1",
     );
     expect(notice).toContain("The Task thr_1 is approved: it is not waiting for a review.");
-    expect(notice).toContain("must carry a commit Link or the merged pull request's");
+    expect(notice).toContain("must carry a Link to where the work landed");
     expect(notice).toContain("batzar task close --project-id prj_1 --task-id thr_1");
     expect(
       approvedNotice({ id: "thr_1", state: "in_progress", approved: null }, "prj_1"),

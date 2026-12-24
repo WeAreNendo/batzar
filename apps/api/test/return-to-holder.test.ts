@@ -224,39 +224,41 @@ describe("An approval that returns the Task to its holder", () => {
     expect(await apiError(again)).toBe("task_not_in_review");
   });
 
-  test("refuses to land it with a result that shows no commit and no merged pull request (#387)", async () => {
+  test("refuses to land it with a result that carries no Link (#387)", async () => {
     const { holder, reviewer, project } = await setUp();
     const task = await inReview(holder, project);
     expect((await review(reviewer, project, task)).status).toBe(200);
 
-    // What a holder who thought the take withdrew the review would send: no landing shown.
-    for (const fields of [
-      { body: "Ready to land." },
-      {
-        body: "Ready to land.",
-        links: [{ type: "pull_request", url: "https://github.com/example/site/pull/12" }],
-      },
-      {
-        body: "Ready to land.",
-        links: [
-          {
-            type: "pull_request",
-            url: "https://github.com/example/site/pull/12",
-            title: "Not merged yet",
-          },
-        ],
-      },
-    ]) {
-      const refused = await close(holder, project, task, fields);
-      expect(refused.status).toBe(422);
-      const error = z.object({ code: z.string(), hint: z.string() }).parse(await refused.json());
-      expect(error.code).toBe("landing_link_required");
-      expect(error.hint).toContain('--link "commit=https://…"');
-    }
+    // What a holder who thought the take withdrew the review would send: what was verified, no Link.
+    const refused = await close(holder, project, task, { body: "Ready to land." });
+    expect(refused.status).toBe(422);
+    const error = z.object({ code: z.string(), hint: z.string() }).parse(await refused.json());
+    expect(error.code).toBe("landing_link_required");
+    expect(error.hint).toContain('--link "url=https://…"');
     const still = await read(holder, project, task);
     expect(still.state).toBe("in_progress");
     expect(still.approved).toBeDefined();
     expect(await told(reviewer, task)).toEqual([]);
+  });
+
+  test.each([
+    ["a page", { type: "url", url: "https://docs.example.com/guide" }],
+    ["a document", { type: "file", url: "https://drive.example.com/plan.pdf" }],
+    [
+      "a pull request, whatever its title",
+      { type: "pull_request", url: "https://github.com/example/site/pull/12", title: "Docs" },
+    ],
+  ])("lands it with a Link to %s, of any type (#402)", async (_what, link) => {
+    const { holder, reviewer, project } = await setUp();
+    const task = await inReview(holder, project);
+    expect((await review(reviewer, project, task)).status).toBe(200);
+
+    const landed = await close(holder, project, task, {
+      body: "Published; nothing changed since the approval.",
+      links: [link],
+    });
+    expect((await json(landed, Written)).state).toBe("done");
+    expect(await told(reviewer, task)).toEqual(["task_landed"]);
   });
 
   test("leaves the Tasks that wait on it waiting until it is done, not at the approval", async () => {

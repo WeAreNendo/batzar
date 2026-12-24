@@ -24,7 +24,6 @@ import type {
 } from "../project/tasks.ts";
 import type {
   Author,
-  Link,
   MadeOf,
   MessageContent,
   MessageRecord,
@@ -1198,24 +1197,12 @@ export function releaseLease(
 }
 
 /**
- * Whether `link` shows where approved work landed (#387): a commit, or a pull request whose title
- * starts with `Merged`, as `--link "pull_request=https://… Merged"` writes it. Batzar reads no forge,
- * so the title is the holder's word for it.
- */
-export function showsLanding(link: Link): boolean {
-  return (
-    link.type === "commit" ||
-    (link.type === "pull_request" && /^merged\b/i.test(link.title?.trim() ?? ""))
-  );
-}
-
-/**
  * Closes the Task `id`, which the Session of `actor` holds, with a `result` Message that carries
  * evidence: at least one Link, or a statement of what was verified. When the Project's review
  * policy is on, the Task goes to `in_review` instead of `done`, keeps its Lease, and its reviewers
  * among `writers`, who may write in the Project, are told; the addressees of the result must be
  * among them, and are told first. A Task marked approved is done at its holder's result, which
- * says how the work landed and links where (a commit, or the merged pull request), without
+ * says how the work landed and links where (a commit, a pull request, a document), without
  * another review, and the reviewer who approved it is told;
  * unless that result asks for review again (`reviewAgain`), as the policy has it (ADR-0019).
  */
@@ -1244,8 +1231,9 @@ export async function closeTask(
         return Promise.resolve({ code: "evidence_required" as const });
       }
       if (found.approval !== undefined && (!reviewAgain || policy.reviewers === "off")) {
-        // The result that lands an approved Task shows where the work landed (#387).
-        if (!result.content.links.some(showsLanding)) {
+        // The result that lands an approved Task links where the work landed, whatever it is: a
+        // commit, a pull request, a document, a page (#387, #402).
+        if (result.content.links.length === 0) {
           return Promise.resolve({ code: "landing_link_required" as const });
         }
         landed = found.approval;
