@@ -192,7 +192,7 @@ export function Claim({
           </FormCard>
         </div>
 
-        <aside className="grid gap-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-5 lg:sticky lg:top-6">
+        <aside className="grid min-w-0 grid-cols-1 gap-4 rounded-xl border bg-card p-4 text-card-foreground sm:p-5 lg:sticky lg:top-6">
           <div className="flex items-start gap-2.5 border-b pb-3 text-xs text-muted-foreground">
             <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
             <div className="min-w-0 space-y-0.5">
