@@ -171,6 +171,51 @@ export async function partiesSeen(
   return (item, id) => seen.get(item.projectId)?.(id);
 }
 
+/**
+ * The title of the Thread of each of `items`, by `projectId/threadId`, read in its Project as it is
+ * now: each Project and each Thread once. A Thread of a Project gone since is left out.
+ */
+async function threadTitles(
+  env: Env,
+  items: ReadonlyArray<ItemRecord>,
+): Promise<Map<string, string>> {
+  const byProject = Map.groupBy(items, (item) => item.projectId);
+  const titles = new Map<string, string>();
+  await Promise.all(
+    [...byProject].map(async ([id, about]) => {
+      const project = env.STORES.projects.of(id);
+      if ((await project.read()) === undefined) {
+        return;
+      }
+      const threadIds = [...new Set(about.map((item) => item.threadId))];
+      for (const thread of await Promise.all(threadIds.map((each) => project.thread(each)))) {
+        if (thread !== undefined) {
+          titles.set(`${id}/${thread.id}`, thread.title);
+        }
+      }
+    }),
+  );
+  return titles;
+}
+
+/** What `GET /auth/inbox` adds to an Owner's item (#380): its Message's type, its Thread's title. */
+interface OwnerAbout {
+  message_type?: string;
+  thread_title?: string;
+}
+
+function ownerAbout(item: ItemRecord, titles: ReadonlyMap<string, string>): OwnerAbout {
+  const about: OwnerAbout = {};
+  if (item.messageType !== undefined) {
+    about.message_type = item.messageType;
+  }
+  const title = titles.get(`${item.projectId}/${item.threadId}`);
+  if (title !== undefined) {
+    about.thread_title = title;
+  }
+  return about;
+}
+
 /** The calling Agent as the reader of Standings: itself and its Owner, once claimed. */
 async function agentReader(env: Env, caller: Caller): Promise<StandingReader> {
   const claimed = await claimedCaller(env, caller);
@@ -337,7 +382,20 @@ export function registerInbox(api: Api): void {
     );
     c.header("Cache-Control", "no-store");
     const self = { id: owner.ownerId, ownerId: owner.ownerId };
-    return c.json(inboxPageOf(page, await partiesSeen(c.env, self, page.items)));
+    const [parties, titles] = await Promise.all([
+      partiesSeen(c.env, self, page.items),
+      threadTitles(c.env, page.items),
+    ]);
+    const shown = inboxPageOf(page, parties);
+    // The type of each item's Message and the title of its Thread, so that Home ranks every item
+    // without reading each Thread (#380).
+    return c.json({
+      ...shown,
+      items: page.items.map((item, index) => ({
+        ...shown.items[index],
+        ...ownerAbout(item, titles),
+      })),
+    });
   });
 
   // How many items await the signed-in Owner: the count every signed-in page of the website shows.

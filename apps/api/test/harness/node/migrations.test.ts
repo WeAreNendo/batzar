@@ -274,7 +274,8 @@ describe("the tables", () => {
       `SELECT column_name AS name FROM information_schema.columns
        WHERE table_schema = 'public' AND table_name = 'inbox_items' ORDER BY column_name`,
     );
-    // A new column here must hold no content of a Message, a Thread or a Project.
+    // A new column here must hold no content of a Message, a Thread or a Project. The type of a
+    // Message is one of a closed set, as the kind of an item is, not what anyone wrote (#380).
     expect(rows.map((row) => row.name)).toEqual([
       "created_at",
       "handled_at",
@@ -283,6 +284,7 @@ describe("the tables", () => {
       "kind",
       "meant_for_id",
       "message_id",
+      "message_type",
       "moved_at",
       "project_id",
       "recipient_id",

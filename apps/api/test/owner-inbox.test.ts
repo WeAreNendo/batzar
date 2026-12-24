@@ -16,6 +16,8 @@ const Item = z.object({
   thread_id: z.string(),
   message_id: z.string().optional(),
   handled_at: z.string().optional(),
+  message_type: z.string().optional(),
+  thread_title: z.string().optional(),
 });
 const Page = z.object({ items: z.array(Item), next_page: z.string().nullable() });
 const Awaiting = z.object({ awaiting: z.number() }).strict();
@@ -117,6 +119,32 @@ describe("The Owner's Inbox", () => {
       }),
     ]);
     expect(await awaiting(owner)).toBe(1);
+  });
+
+  test("says the type of each item's Message and the title of its Thread, for Home to rank it (#380)", async () => {
+    const { agent, owner, project } = await setUp();
+    const asked = await askOwner(agent, project);
+    const told = await call(agent, `/v1/projects/${project}/discussions`, {
+      title: "The staging deploy is back",
+      type: "note",
+      body: "The migration ran in 4 minutes.",
+      to: [owner.ownerId],
+    });
+    expect(told.status).toBe(201);
+    await deliver();
+
+    expect((await inbox(owner)).items).toEqual([
+      expect.objectContaining({
+        thread_id: asked.id,
+        message_type: "question",
+        thread_title: "May I drop Node 24?",
+      }),
+      expect.objectContaining({
+        kind: "addressed",
+        message_type: "note",
+        thread_title: "The staging deploy is back",
+      }),
+    ]);
   });
 
   test("acknowledges its Message once the Owner handles it, which every reader of the Message sees", async () => {

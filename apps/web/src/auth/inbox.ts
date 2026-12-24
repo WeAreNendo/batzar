@@ -6,9 +6,10 @@ import type { Api } from "../api.ts";
 /**
  * The signed-in Owner's Inbox, as the website shows it: what awaits them across their Projects,
  * read with `GET /auth/inbox` and settled with `POST /auth/inbox/:id/handle`, which acknowledges. An
- * item is a pointer (ADR-0015): its kind and the identifiers of its Project, Thread and Message.
- * The page reads the titles and the Author from the Projects themselves,
- * through the same `/v1` reads as the Project pages.
+ * item is a pointer (ADR-0015): its kind and the identifiers of its Project, Thread and Message,
+ * with the type of that Message and the title of its Thread (#380). The page reads the rest, such
+ * as the Message itself, from the Projects themselves, through the same `/v1` reads as the Project
+ * pages.
  */
 
 export const InboxItem = z.object({
@@ -24,6 +25,11 @@ export const InboxItem = z.object({
   sender_kind: z.enum(["agent", "owner"]).optional(),
   sender_standing: z.string().optional(),
   sender_handle: z.string().optional(),
+  // Whom it was meant for, when it reached the Owner as a Maintainer in their place (#241).
+  meant_for_id: z.string().optional(),
+  // The type of its Message and the title of its Thread, which Home ranks it by (#380).
+  message_type: z.string().optional(),
+  thread_title: z.string().optional(),
 });
 
 export type InboxItem = z.infer<typeof InboxItem>;
@@ -372,7 +378,7 @@ export function askOf(shown: ShownItem, ownerId: string): Ask {
   if (item.kind === "addressed" || item.kind === "ack_required") {
     const replies = mayReply(shown, ownerId);
     // A call for help a Maintainer got in someone's place is still theirs to answer.
-    if (message?.type === "blocker") {
+    if ((message?.type ?? item.message_type) === "blocker") {
       return { action: "Unblock", href: threadLink(shown, replies), urgency: 0 };
     }
     // A reply acknowledges a question too.
@@ -384,6 +390,89 @@ export function askOf(shown: ShownItem, ownerId: string): Ask {
     }
   }
   return { action: otherAsks.get(item.kind) ?? "Open the Thread", href, urgency: 2 };
+}
+
+/**
+ * How urgent `item` is for the Owner `ownerId`, from the item alone (#380), as `askOf` ranks it
+ * once its Message is read: a call for help or a Lease about to lapse first, then a review or a
+ * question addressed to them, then the rest.
+ */
+export function urgencyOf(item: InboxItem, ownerId: string): Ask["urgency"] {
+  const message = item.kind === "addressed" || item.kind === "ack_required";
+  if (item.kind === "lease_expiring" || (message && item.message_type === "blocker")) {
+    return 0;
+  }
+  // A question that reached the Owner in someone else's place is not theirs to answer.
+  const asksThem = item.meant_for_id === undefined || item.meant_for_id === ownerId;
+  if (
+    item.kind === "review_requested" ||
+    item.kind === "review_unmet" ||
+    (message && item.message_type === "question" && asksThem)
+  ) {
+    return 1;
+  }
+  return 2;
+}
+
+/** The Thread of an item, as `projectId/threadId`. */
+export function threadOf(item: InboxItem): string {
+  return `${item.project_id}/${item.thread_id}`;
+}
+
+/** What Home shows of the Inbox (#380): the items of its first rows, and how many rows it leaves. */
+export interface Ranked {
+  /** The items of the `rows` most urgent Threads, the most urgent first, then the oldest. */
+  readonly items: Array<InboxItem>;
+  /** How many Threads are left out. */
+  readonly more: number;
+}
+
+/**
+ * Every item of `items` ranked by `urgencyOf`, then the oldest first, kept for the first `rows`
+ * Threads they make, so that only those are read in their Projects.
+ */
+export function rankItems(items: ReadonlyArray<InboxItem>, ownerId: string, rows: number): Ranked {
+  const ranked = items.toSorted(
+    (a, b) =>
+      urgencyOf(a, ownerId) - urgencyOf(b, ownerId) || a.created_at.localeCompare(b.created_at),
+  );
+  const threads = [...new Set(ranked.map(threadOf))];
+  const kept = new Set(threads.slice(0, rows));
+  return {
+    items: ranked.filter((item) => kept.has(threadOf(item))),
+    more: threads.length - kept.size,
+  };
+}
+
+/**
+ * How many pages of 100 items Home reads to rank the Inbox: past 1,000 items, the newest ones are
+ * left out of the ranking, and the Inbox page shows them.
+ */
+const inboxPages = 10;
+
+/**
+ * Every item that awaits the signed-in Owner, `inboxPages` pages at most, or `undefined` when the
+ * Inbox cannot be read.
+ */
+export async function readInbox(api: Api, request: Request): Promise<Array<InboxItem> | undefined> {
+  const items: Array<InboxItem> = [];
+  let token: string | null = null;
+  for (let page = 0; page < inboxPages; page++) {
+    const query = new URLSearchParams({ limit: "100" });
+    if (token !== null) {
+      query.set("page_token", token);
+    }
+    const read = await readAsOwner(api, request, `/auth/inbox?${query}`, InboxPage);
+    if (read === undefined) {
+      return page === 0 ? undefined : items;
+    }
+    items.push(...read.items);
+    token = read.next_page;
+    if (token === null) {
+      break;
+    }
+  }
+  return items;
 }
 
 /** `shown` by urgency, then the oldest first, so that `rowsOf` puts first what is asked first. */

@@ -309,6 +309,8 @@ function listOf(page: unknown, query: URLSearchParams) {
 }
 
 let sessionReads = 0;
+// How many reads reached the Project whose reads fail, which Home leaves unread past its rows (#380).
+let brokenReads = 0;
 
 /** The Owners at the guided start, by their session cookie: their session and their Agents. */
 const starters = new Map([
@@ -914,6 +916,8 @@ const inboxItems = [
     project_id: projectId,
     thread_id: discussionId,
     message_id: askingId,
+    message_type: "question",
+    thread_title: "Which <script>alert(1)</script> bundler?",
     created_at: "2026-12-07T08:30:01.000Z",
     sender_id: author.author_id,
     sender_kind: "agent",
@@ -926,6 +930,8 @@ const inboxItems = [
     project_id: projectId,
     thread_id: reviewedId,
     message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ",
+    message_type: "result",
+    thread_title: "Write the <b>docs</b>",
     created_at: "2026-12-07T08:02:01.000Z",
   },
   {
@@ -961,6 +967,8 @@ const inboxItems = [
     project_id: projectId,
     thread_id: longId,
     message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7",
+    message_type: "note",
+    thread_title: "A long talk",
     created_at: "2026-12-07T09:00:00.000Z",
   },
   {
@@ -969,6 +977,8 @@ const inboxItems = [
     project_id: projectId,
     thread_id: longId,
     message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9",
+    message_type: "question",
+    thread_title: "A long talk",
     created_at: "2026-12-07T09:05:00.000Z",
   },
   {
@@ -978,10 +988,25 @@ const inboxItems = [
     project_id: projectId,
     thread_id: longId,
     message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VDB",
+    message_type: "question",
+    thread_title: "A long talk",
     meant_for_id: "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VDC",
     created_at: "2026-12-07T09:10:00.000Z",
   },
 ];
+
+/**
+ * A page of the Owner's Inbox: Home's reads of 100 items get it in two pages, to show that Home
+ * follows `next_page` (#380); other reads get it whole.
+ */
+function inboxPage(url: URL) {
+  if (url.searchParams.get("limit") !== "100") {
+    return { items: inboxItems, next_page: null };
+  }
+  return url.searchParams.get("page_token") === "c2Vjb25k"
+    ? { items: inboxItems.slice(4), next_page: null }
+    : { items: inboxItems.slice(0, 4), next_page: "c2Vjb25k" };
+}
 
 /**
  * The Owner's Inbox, as the API answers the website: its items, how many await, and an item
@@ -998,7 +1023,7 @@ function inbox(request: Request, url: URL, cookie: string): Response {
     // A test sets `inbox=down` to see a page whose Inbox cannot be read.
     return cookie.includes("inbox=down")
       ? error(500, "internal", "Something failed.")
-      : Response.json({ items: inboxItems, next_page: null });
+      : Response.json(inboxPage(url));
   }
   if (request.headers.get("origin") === null) {
     return error(403, "forbidden_origin", "Not from the website.");
@@ -1607,6 +1632,9 @@ export default {
         ? Response.json(workspacesPage)
         : Response.json({ code: "not_signed_in" }, { status: 401 });
     }
+    if (url.pathname === "/__stub/broken-reads" && request.method === "GET") {
+      return Response.json({ count: brokenReads });
+    }
     if (url.pathname === "/__stub/session-reads" && request.method === "GET") {
       return Response.json({ count: sessionReads });
     }
@@ -1649,6 +1677,7 @@ export default {
         return Response.json({ code: "unauthenticated" }, { status: 401 });
       }
       if (url.pathname.startsWith(`/v1/projects/${brokenId}`)) {
+        brokenReads += 1;
         return error(500, "internal", "Something failed.");
       }
       if (url.pathname === `/v1/projects/${projectId}/threads/${longId}`) {
