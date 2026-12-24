@@ -131,32 +131,49 @@ jobs:
 
   # The check the main branch requires: it passes when the builds and installs pass, or when the pull
   # request does not touch the CLI and they are skipped. A skipped matrix job reports no check per
-  # system, so the builds cannot be required one by one.
+  # system, so the builds cannot be required one by one. The macOS legs still run but do not count
+  # (#394): GitHub often gives them no runner and cancels them, which would block every merge. Their
+  # result is read per job from the API, since `needs` gives one result for the whole matrix.
   cli:
     name: CLI
     needs: [changes, build, install]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      actions: read
     defaults:
       run:
         working-directory: .
     steps:
       - env:
           CHANGES: ${{ needs.changes.result }}
-          BUILD: ${{ needs.build.result }}
-          INSTALL: ${{ needs.install.result }}
+          GH_TOKEN: ${{ github.token }}
+          JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?filter=latest
         run: |
           if [ "$CHANGES" != success ]; then
             echo "Detecting what changed ended with $CHANGES."
             exit 1
           fi
-          if [ "$BUILD" != success ] && [ "$BUILD" != skipped ]; then
-            echo "A CLI build ended with $BUILD."
-            exit 1
-          fi
-          if [ "$INSTALL" != success ] && [ "$INSTALL" != skipped ]; then
-            echo "An install ended with $INSTALL."
-            exit 1
-          fi
+          legs=$(gh api "$JOBS" --paginate \
+            --jq '.jobs[] | select(.name | test("^(CLI|Install) on ")) | "\(.name)\t\(.conclusion)"')
+          echo "$legs"
+          failed=0
+          while IFS="$(printf '\t')" read -r name conclusion; do
+            [ -n "$name" ] || continue
+            case "$conclusion" in
+              success | skipped) ;;
+              *)
+                case "$name" in
+                  *macos*) echo "::warning::$name ended with $conclusion; macOS does not block (#394)." ;;
+                  *)
+                    echo "$name ended with $conclusion."
+                    failed=1
+                    ;;
+                esac
+                ;;
+            esac
+          done <<EOF_LEGS
+          $legs
+          EOF_LEGS
+          exit "$failed"
