@@ -6,6 +6,8 @@ import {
   databaseUrl,
   dropAbandonedDatabases,
   dropDatabase,
+  harnessPool,
+  ignoreTermination,
 } from "./database.ts";
 
 // What a run does with the databases that earlier ones left behind (#361). Other runs may share this
@@ -56,5 +58,29 @@ describe("the databases that a run killed midway leaves behind", () => {
     } finally {
       await user.end();
     }
+  });
+});
+
+describe("a pool of the tests", () => {
+  test("outlives the drop of its database, which ends its idle connections (#374)", async () => {
+    const database = await create(databaseName("file"));
+    const pool = harnessPool({ connectionString: databaseUrl(database), max: 1 });
+    const lost = new Promise<string | undefined>((resolve) => {
+      pool.on("error", (error) => resolve("code" in error ? String(error.code) : undefined));
+    });
+    await pool.query("SELECT 1");
+
+    // The connection is idle in the pool when the drop ends it, as when a test file is done.
+    await dropDatabase(database);
+
+    expect(await lost).toBe("57P01");
+    await pool.end();
+  });
+
+  test("still throws any other error that reaches it outside a query", () => {
+    const refused = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+    expect(() => ignoreTermination(refused)).toThrow(refused);
+    const ended = Object.assign(new Error("terminated"), { code: "57P01" });
+    expect(() => ignoreTermination(ended)).not.toThrow();
   });
 });

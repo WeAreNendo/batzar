@@ -64,6 +64,11 @@ over an hour ago that nobody is connected to; the name of each holds the second 
 server that the tests of the entry point start stops by itself once they are gone
 (`./node/stop-with-parent.ts`).
 
+Once a test file is done, the harness drops its database with `DROP DATABASE … WITH (FORCE)`, which
+ends the connections still open to it with the error 57P01. A test opens its pools with
+`harnessPool` of `./node/database.ts`, which ignores that error and throws any other: a pool with no
+`error` listener would turn it into an uncaught exception and fail the run (#374).
+
 `./node/global-setup.ts` migrates a template database once per run, and prints the tests that
 wait for their store. Each test file then copies a database of its own from the template, and
 starts the server over it on a port of the loopback. `send` reaches it over HTTP as Cloudflare

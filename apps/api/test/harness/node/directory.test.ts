@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { claimedAgent, freshMailbox, fromAgent, signUp } from "../../ceremony.ts";
 import { sessionFor } from "../../session.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // ADR-0001: the Directory of the server, the tables `identifiers` and `published_identifiers` of
 // its one database, never holds an email address, not even hashed.
@@ -12,7 +13,7 @@ import { fileDatabaseUrl } from "./runtime.ts";
 let pool: pg.Pool;
 
 beforeAll(() => {
-  pool = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 2 });
+  pool = harnessPool({ connectionString: fileDatabaseUrl(), max: 2 });
 });
 
 afterAll(async () => {

@@ -1,4 +1,4 @@
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { newId } from "../../../src/ids.ts";
 import { noReview } from "../../../src/project/review-policy.ts";
@@ -6,6 +6,7 @@ import type { ProjectHandle, ProjectStore } from "../../../src/project/store.ts"
 import type { Author, MessageContent } from "../../../src/project/threads.ts";
 import { serverProjects } from "../../../src/server/projects.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // The Projects of the server (src/server/projects.ts), where what the API answers does not show
 // it: row-level security keeping a Project's rows from a query of another, and the lock that has
@@ -18,8 +19,8 @@ let api: pg.Pool;
 let store: ProjectStore;
 
 beforeAll(() => {
-  admin = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 4 });
-  api = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 8, options: "-c role=batzar_api" });
+  admin = harnessPool({ connectionString: fileDatabaseUrl(), max: 4 });
+  api = harnessPool({ connectionString: fileDatabaseUrl(), max: 8, options: "-c role=batzar_api" });
   store = serverProjects(api);
 });
 

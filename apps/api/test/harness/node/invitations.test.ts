@@ -1,8 +1,9 @@
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { freshMailbox, postFromSite, signUp } from "../../ceremony.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // ADR-0001, for invitations (#94), on the server: the invited address is stored with its
 // invitation while it is pending and erased once it is settled, and the Directory never holds it.
@@ -10,7 +11,7 @@ import { fileDatabaseUrl } from "./runtime.ts";
 let pool: pg.Pool;
 
 beforeAll(() => {
-  pool = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 2 });
+  pool = harnessPool({ connectionString: fileDatabaseUrl(), max: 2 });
 });
 
 afterAll(async () => {

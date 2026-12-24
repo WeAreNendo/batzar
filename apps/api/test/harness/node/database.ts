@@ -45,9 +45,36 @@ const abandonedAfterMs = 60 * 60 * 1000;
 /** PostgreSQL's code for a database that cannot be dropped, since someone is connected to it. */
 const objectInUse = "55006";
 
+/** PostgreSQL's code for a connection that an administrator ended, as `DROP DATABASE … WITH (FORCE)` does. */
+const terminated = "57P01";
+
+/**
+ * What a pool or a client of the tests does with an error that reaches it outside a query: a
+ * connection that dropping its database ended is expected, since the harness drops each test
+ * file's database once it is done (#374); any other error is thrown, as it would be with no
+ * listener, and fails the run.
+ */
+export function ignoreTermination(error: Error): void {
+  if (!("code" in error) || error.code !== terminated) {
+    throw error;
+  }
+}
+
+/**
+ * A pool of the tests: a pool with no `error` listener turns the 57P01 that ends its idle
+ * connections, when the harness drops the database, into an uncaught exception that fails the run
+ * (#374). Every test opens its pools with it.
+ */
+export function harnessPool(config: pg.PoolConfig): pg.Pool {
+  const pool = new pg.Pool(config);
+  pool.on("error", ignoreTermination);
+  return pool;
+}
+
 /** Runs `work` with a connection to the maintenance database. */
 export async function asAdministrator<T>(work: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: requireTestDatabaseUrl() });
+  client.on("error", ignoreTermination);
   await client.connect();
   try {
     return await work(client);

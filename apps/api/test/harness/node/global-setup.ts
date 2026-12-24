@@ -7,6 +7,7 @@ import {
   databaseUrl,
   dropAbandonedDatabases,
   dropDatabase,
+  harnessPool,
 } from "./database.ts";
 
 // Run once before the tests on the server (vite.config.ts): drops the databases that earlier runs
@@ -25,7 +26,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
   await asAdministrator(async (client) => {
     await client.query(`CREATE DATABASE ${pg.escapeIdentifier(template)}`);
   });
-  const pool = new pg.Pool({ connectionString: databaseUrl(template), max: 1 });
+  const pool = harnessPool({ connectionString: databaseUrl(template), max: 1 });
   try {
     await migrate(pool);
   } finally {

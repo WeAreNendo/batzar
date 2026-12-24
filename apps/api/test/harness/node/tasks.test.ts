@@ -1,4 +1,4 @@
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { newId } from "../../../src/ids.ts";
 import { noReview } from "../../../src/project/review-policy.ts";
@@ -9,6 +9,7 @@ import { claimDue, runDueJobs, schedule } from "../../../src/server/jobs.ts";
 import type { Job, JobHandler } from "../../../src/server/jobs.ts";
 import { projectJobs, serverProjects } from "../../../src/server/projects.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // Tasks, Leases and jobs on the server (src/server/tasks.ts, src/server/jobs.ts), where what the
 // API answers does not show it: two processes that never run one job at once, a Lease renewed while
@@ -21,9 +22,9 @@ let other: pg.Pool;
 let store: ProjectStore;
 
 beforeAll(() => {
-  admin = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 4 });
-  api = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 8, options: "-c role=batzar_api" });
-  other = new pg.Pool({
+  admin = harnessPool({ connectionString: fileDatabaseUrl(), max: 4 });
+  api = harnessPool({ connectionString: fileDatabaseUrl(), max: 8, options: "-c role=batzar_api" });
+  other = harnessPool({
     connectionString: fileDatabaseUrl(),
     max: 8,
     options: "-c role=batzar_api",

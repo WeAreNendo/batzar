@@ -1,8 +1,9 @@
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { freshMailbox, fromSite, human, postFromSite, signInWith, signUp } from "../../ceremony.ts";
 import { clock, emailsTo, seed } from "../index.ts";
 import { fileDatabaseUrl } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // What the account store of the server keeps of Owner sign-in (test/owners.test.ts tests it over
 // HTTP): the emailed code as a hash only, nothing of a code, a count or a sign-up claim once its
@@ -14,7 +15,7 @@ const hour = 60 * minute;
 let pool: pg.Pool;
 
 beforeAll(() => {
-  pool = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 2 });
+  pool = harnessPool({ connectionString: fileDatabaseUrl(), max: 2 });
 });
 
 afterAll(async () => {

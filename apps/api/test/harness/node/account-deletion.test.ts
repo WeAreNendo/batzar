@@ -19,6 +19,7 @@ import {
 import type { SignedIn } from "../../ceremony.ts";
 import { clock, emailsTo, seed } from "../index.ts";
 import { fileDatabaseUrl, operatorConfig } from "./runtime.ts";
+import { harnessPool } from "./database.ts";
 
 // The erasure of a deleted account on the server (#109, ADR-0027): once an Owner's account is
 // deleted, no row of any table holds their address, their name, their passkeys, the accounts of
@@ -28,7 +29,7 @@ import { fileDatabaseUrl, operatorConfig } from "./runtime.ts";
 let pool: pg.Pool;
 
 beforeAll(() => {
-  pool = new pg.Pool({ connectionString: fileDatabaseUrl(), max: 2 });
+  pool = harnessPool({ connectionString: fileDatabaseUrl(), max: 2 });
 });
 
 afterAll(async () => {

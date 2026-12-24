@@ -1,10 +1,10 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import pg from "pg";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vite-plus/test";
 import { migrate, migrationsDirectory } from "../../../src/server/migrations.ts";
-import { copyDatabase, databaseName, databaseUrl, dropDatabase } from "./database.ts";
+import { copyDatabase, databaseName, databaseUrl, dropDatabase, harnessPool } from "./database.ts";
 import { inject } from "vite-plus/test";
 
 // The migrations of the server (src/server/migrations.ts), on a database of their own copied from
@@ -17,7 +17,7 @@ let directory: string;
 beforeAll(async () => {
   database = databaseName("file");
   await copyDatabase(inject("templateDatabase"), database);
-  pool = new pg.Pool({ connectionString: databaseUrl(database), max: 4 });
+  pool = harnessPool({ connectionString: databaseUrl(database), max: 4 });
   directory = await mkdtemp(join(tmpdir(), "batzar-migrations-"));
 });
 
@@ -96,11 +96,11 @@ describe("the migrations of the server", () => {
   test("0024 backfills last_activity_at per Project even under FORCE ROW LEVEL SECURITY", async () => {
     const preDir = await mkdtemp(join(tmpdir(), "batzar-pre-0024-"));
     const fresh = databaseName("file");
-    const adminPool = new pg.Pool({ connectionString: databaseUrl("postgres"), max: 2 });
+    const adminPool = harnessPool({ connectionString: databaseUrl("postgres"), max: 2 });
     let testPool: pg.Pool | undefined;
     try {
       await adminPool.query(`CREATE DATABASE "${fresh}"`);
-      testPool = new pg.Pool({ connectionString: databaseUrl(fresh), max: 2 });
+      testPool = harnessPool({ connectionString: databaseUrl(fresh), max: 2 });
       const all = (await readdir(migrationsDirectory))
         .filter((name) => name.endsWith(".sql"))
         .toSorted();
@@ -169,7 +169,7 @@ describe("the migrations of the server", () => {
         join(preDir, "0024_project_last_activity.sql"),
         await readFile(join(migrationsDirectory, "0024_project_last_activity.sql"), "utf8"),
       );
-      const ownerPool = new pg.Pool({
+      const ownerPool = harnessPool({
         connectionString: databaseUrl(fresh),
         max: 2,
         options: `-c role=${ownerRole}`,
@@ -199,11 +199,11 @@ describe("the migrations of the server", () => {
   test("0026 backfills the Message type of the items still waiting, under FORCE ROW LEVEL SECURITY", async () => {
     const preDir = await mkdtemp(join(tmpdir(), "batzar-pre-0026-"));
     const fresh = databaseName("file");
-    const adminPool = new pg.Pool({ connectionString: databaseUrl("postgres"), max: 2 });
+    const adminPool = harnessPool({ connectionString: databaseUrl("postgres"), max: 2 });
     let testPool: pg.Pool | undefined;
     try {
       await adminPool.query(`CREATE DATABASE "${fresh}"`);
-      testPool = new pg.Pool({ connectionString: databaseUrl(fresh), max: 2 });
+      testPool = harnessPool({ connectionString: databaseUrl(fresh), max: 2 });
       const all = (await readdir(migrationsDirectory))
         .filter((name) => name.endsWith(".sql"))
         .toSorted();
@@ -277,7 +277,7 @@ describe("the migrations of the server", () => {
         join(preDir, "0026_inbox_message_types.sql"),
         await readFile(join(migrationsDirectory, "0026_inbox_message_types.sql"), "utf8"),
       );
-      const ownerPool = new pg.Pool({
+      const ownerPool = harnessPool({
         connectionString: databaseUrl(fresh),
         max: 2,
         options: `-c role=${ownerRole}`,
