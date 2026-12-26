@@ -1,9 +1,12 @@
 name: Release install on macos-latest
 
 # Installs each released version of the CLI on macos-latest, as a user does, once the Release
-# workflow has built, attached and installed it everywhere else (#401). It runs apart from that
-# workflow so that a macos-latest job that GitHub leaves without a runner, or that fails, shows here
-# and never marks the release as failed; macos-15-intel already proves the macOS install there.
+# workflow has built, attached and installed it everywhere else (#401). This is the only run of the
+# arm64 macOS executable on its own system (#405): install.sh takes the aarch64-apple-darwin archive
+# here, and the job checks the version the executable prints, so an executable that macOS refuses
+# fails here. It runs apart from the Release workflow so that a macos-latest job that GitHub leaves
+# without a runner, or that fails, shows here and never stops or fails the release; macos-15-intel
+# already proves the x64 macOS executable and its install there.
 on:
   workflow_run:
     workflows: [Release]
