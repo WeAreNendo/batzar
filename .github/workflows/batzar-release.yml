@@ -138,6 +138,9 @@ jobs:
   # Once attached, the archives are installed from the release by the install scripts, as a user
   # installs this version, on the runner of each target: install.sh on macOS and Linux, install.ps1
   # on Windows. The CLI workflow runs them against the latest release, without BATZAR_VERSION.
+  # macos-15-intel proves the macOS install here; macos-latest runs in batzar-release-macos.yml, once
+  # this run has passed, since GitHub often leaves it without a runner and that must not fail the
+  # release (#401).
   install:
     name: Install on ${{ matrix.os }}
     needs: attach
@@ -148,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+        os: [macos-15-intel, ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
