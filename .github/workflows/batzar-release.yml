@@ -61,7 +61,10 @@ jobs:
           if-no-files-found: error
 
   # Each executable runs on its own system before any is attached: a cross-compiled build that the
-  # system refuses, such as a macOS one without a valid signature, stops the release here.
+  # system refuses, such as a macOS one without a valid signature, stops the release here. The arm64
+  # macOS one is left out: GitHub often leaves macos-latest without a runner, which must not stop the
+  # release (#405). batzar-release-macos.yml runs it there once the release is out, as a check of its
+  # own.
   run:
     name: Run on ${{ matrix.target }}
     needs: build
@@ -72,7 +75,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: aarch64-apple-darwin, os: macos-latest }
           - { target: x86_64-apple-darwin, os: macos-15-intel }
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
@@ -140,7 +142,7 @@ jobs:
   # on Windows. The CLI workflow runs them against the latest release, without BATZAR_VERSION.
   # macos-15-intel proves the macOS install here; macos-latest runs in batzar-release-macos.yml, once
   # this run has passed, since GitHub often leaves it without a runner and that must not fail the
-  # release (#401).
+  # release (#401, #405).
   install:
     name: Install on ${{ matrix.os }}
     needs: attach
