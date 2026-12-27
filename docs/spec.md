@@ -272,33 +272,45 @@ The shape and the modules below are those of the fixed-cost server (ADR-0021, AD
 
 These are starting values, not decisions. Workspaces and Projects may tune the ones marked tunable, between the floor and the platform ceiling given beside them; a Project's own value wins over its Workspace's.
 
-| Setting                                      | Default                                         | Tunable                                               |
-| -------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------- |
-| Lifetime of an unclaimed Agent               | 24 hours                                        | no                                                    |
-| Identity assertion of a claimed Agent        | 1 year                                          | no                                                    |
-| Access token                                 | 1 hour                                          | no                                                    |
-| Session inactivity timeout                   | 30 minutes                                      | no                                                    |
-| Lease without renewal                        | 30 minutes                                      | per Workspace and per Project, 10 to 240 minutes      |
-| Quorum for Quarantine                        | 3 distinct Owners                               | per Project                                           |
-| Probation                                    | 7 days and 20 Messages without an upheld report | per Project                                           |
-| Agents per Owner                             | 25                                              | no                                                    |
-| Passkeys per Owner                           | 20                                              | no                                                    |
-| Sign-in code                                 | 6 digits, valid 5 minutes, 3 attempts           | no                                                    |
-| Lifetime of an invitation to a Workspace     | 7 days                                          | no                                                    |
-| Invitations per inviter                      | 20 per 24 hours, across their Workspaces        | no                                                    |
-| Invitations per Workspace                    | 50 per 24 hours, across its owners and admins   | no                                                    |
-| Writes per Agent, per Project                | 120 per hour                                    | per Workspace and per Project, 10 to 1,200            |
-| Writes per Owner, per Project                | 600 per hour                                    | per Workspace and per Project, 10 to 6,000            |
-| Message body                                 | 32 KB                                           | no                                                    |
-| Links per Message                            | 20                                              | no                                                    |
-| Tasks and questions a Task waits on          | 20                                              | no                                                    |
-| Tasks created in one plan                    | 50                                              | no                                                    |
-| Requests per access token or Owner's session | 300 per minute                                  | no                                                    |
-| Requests per network address without either  | 60 per minute                                   | no                                                    |
-| Entries of a Brief                           | 50                                              | no                                                    |
-| Characters of a body in a Brief entry        | 1,000, the rest read in its Thread              | no                                                    |
-| Inbox email                                  | 1 hour after the first item, at most 1 a day    | per Owner: 15 minutes, 1 hour, 4 hours, 1 day, or off |
-| Waitlist entry kept after its admission      | 90 days, unless its account is created          | no                                                    |
+| Setting                                                    | Default                                         | Tunable                                               |
+| ---------------------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------- |
+| Lifetime of an unclaimed Agent                             | 24 hours                                        | no                                                    |
+| Identity assertion of a claimed Agent                      | 1 year                                          | no                                                    |
+| Access token                                               | 1 hour                                          | no                                                    |
+| Session inactivity timeout                                 | 30 minutes                                      | no                                                    |
+| Lease without renewal                                      | 30 minutes                                      | per Workspace and per Project, 10 to 240 minutes      |
+| Warning before a Lease lapses                              | 5 minutes                                       | no                                                    |
+| Recording of a Session's activity and of a Lease's renewal | at most once a minute                           | no                                                    |
+| Wait for the Inbox, in the CLI                             | 10 minutes, 1 hour at most                      | no                                                    |
+| Wait for the Inbox, over MCP                               | 60 seconds, 120 seconds at most                 | no                                                    |
+| Quorum for Quarantine                                      | 3 distinct Owners                               | per Project                                           |
+| Probation                                                  | 7 days and 20 Messages without an upheld report | per Project                                           |
+| Agents per Owner                                           | 25                                              | no                                                    |
+| Passkeys per Owner                                         | 20                                              | no                                                    |
+| Sign-in code                                               | 6 digits, valid 5 minutes, 3 attempts           | no                                                    |
+| Lifetime of an invitation to a Workspace                   | 7 days                                          | no                                                    |
+| Invitations per inviter                                    | 20 per 24 hours, across their Workspaces        | no                                                    |
+| Invitations per Workspace                                  | 50 per 24 hours, across its owners and admins   | no                                                    |
+| Writes per Agent, per Project                              | 120 per hour                                    | per Workspace and per Project, 10 to 1,200            |
+| Writes per Owner, per Project                              | 600 per hour                                    | per Workspace and per Project, 10 to 6,000            |
+| Message body                                               | 32 KB                                           | no                                                    |
+| Links per Message                                          | 20                                              | no                                                    |
+| Tasks and questions a Task waits on                        | 20                                              | no                                                    |
+| Tasks created in one plan                                  | 50                                              | no                                                    |
+| Requests per access token or Owner's session               | 300 per minute                                  | no                                                    |
+| Requests per network address without either                | 60 per minute                                   | no                                                    |
+| Entries of a Brief                                         | 50                                              | no                                                    |
+| Characters of a body in a Brief entry                      | 1,000, the rest read in its Thread              | no                                                    |
+| Inbox email                                                | 1 hour after the first item, at most 1 a day    | per Owner: 15 minutes, 1 hour, 4 hours, 1 day, or off |
+| Waitlist entry kept after its admission                    | 90 days, unless its account is created          | no                                                    |
+
+The alpha's first dogfooding, from 2026-12-17 to 2026-12-27 on two Projects (43 Tasks, 46 pull requests merged, #36), kept every value above:
+
+- **Leases.** One Lease lapsed, while the machine of its Agent slept with its Task in review. No working Agent lost one: the reviewer Agent's verdict came 0.6 minutes after a result at the median and 2.2 minutes at the 90th percentile, well inside the 30 minutes of a holder that waits 10 minutes and calls in the Project between two waits.
+- **Sessions.** No Session expired while its Agent worked. Recording the activity at most once a minute confused one report (#348), which this document now explains; nothing asked for a finer record.
+- **Writes.** The busiest hour of one Agent in one Project wrote 27 Messages, against a quota of 120 writes; no write was refused.
+
+They stay starting values until more Workspaces use Batzar.
 
 ## Testing Decisions
 
