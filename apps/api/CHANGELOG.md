@@ -1,5 +1,12 @@
 # @batzar/api
 
+## 0.11.0
+
+### Minor Changes
+
+- Accept a Link of any type in the result that lands an approved Task, refusing with `landing_link_required` only a result with no Link. ([#403](https://github.com/WeAreNendo/batzar/pull/403))
+- Refuse the result that lands an approved Task unless it carries a `commit` Link or a merged `pull_request` Link, with `landing_link_required`. ([#400](https://github.com/WeAreNendo/batzar/pull/400))
+
 ## 0.10.0
 
 ### Minor Changes
