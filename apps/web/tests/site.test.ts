@@ -165,7 +165,7 @@ const settledId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCR";
 const emptyProjectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
 /** The Message of a page under which the form to review sits. */
 function reviewedOn(html: string): string | undefined {
-  const before = html.slice(0, html.indexOf("<h3>Review its result</h3>"));
+  const before = html.slice(0, html.indexOf("<h3>Your review</h3>"));
   return [...before.matchAll(/<li id="(msg_[^"]+)"[^>]*>\s*<article/g)].at(-1)?.[1];
 }
 
@@ -205,8 +205,31 @@ function entriesOf(html: string): Array<string> {
   return [...html.matchAll(/<li id="wle_.*?<\/li>/gs)].map(([entry]) => spacedTextOf(entry));
 }
 
-/** A Task's Lease as a page says it: its holder, the time left, their Standing and its dates. */
-const heldByBuildBot = /Held by build-bot \d+ min an Agent same owner · expires .+?/;
+/** A Task's Lease as its page says it: its holder, and the time left. */
+const heldByBuildBot = /Held by build-bot ?, (?:\d+ (?:min|h|d)|less than a minute|0 min) left/;
+
+/** The facts of the card of a Task, by name, each as its page says it. */
+function factsOf(html: string): Record<string, string> {
+  const list = /<dl>(.*?)<\/dl>/s.exec(html)?.[1] ?? "";
+  return Object.fromEntries(
+    [...list.matchAll(/<dt[^>]*>(.*?)<\/dt>\s*<dd[^>]*>(.*?)<\/dd>/gs)].map((fact) => [
+      textOf(fact[1] ?? "").trim(),
+      // Not the choices of the priority, nor what only a browser without script shows.
+      textOf(
+        (fact[2] ?? "").replaceAll(
+          /<noscript>.*?<\/noscript>|<option (?![^>]*selected).*?<\/option>/gs,
+          "",
+        ),
+      ).trim(),
+    ]),
+  );
+}
+
+/** Whether the page shows the form that writes a Message open. */
+function composerOpen(html: string): boolean {
+  const before = html.slice(0, html.indexOf('<div id="write"'));
+  return /<details open[^>]*>(?!.*<details).*$/s.test(before);
+}
 
 /** A write the website sent the API: its method and path, and its JSON body if any. */
 interface Echoed {
@@ -1712,7 +1735,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     const text = spacedTextOf(html);
-    expect(text).toContain("build-bot decision");
+    expect(text).toMatch(/build-bot decision ?, /);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:00:00\.000Z"/);
     expect(text).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
     expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
@@ -1730,12 +1753,11 @@ describe("the sign-in area", () => {
     expect(html).not.toMatch(/href="javascript:/);
     // A Message an Owner wrote, then deleted.
     // The Owner shares no Workspace with the reader: no name, and no identifier either.
-    expect(text).toContain("an Owner outsider");
-    expect(text).toContain("outsider");
+    expect(text).toMatch(/An Owner \(outsider\) question ?, /);
     expect(spacedTextOf(html)).toMatch(/Message deleted .+/);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:13:00\.000Z"/);
-    // Beside the app shell's, one island: the form that writes a Message.
-    expect(islandsOf(html)).toEqual([...shellIslands, "MessageComposer"]);
+    // Beside the app shell's, the menu of the Owner's own Message and the form that writes one.
+    expect(islandsOf(html)).toEqual([...shellIslands, "MessageMenu", "MessageComposer"]);
   });
 
   test("answers 404 for a Project or a Thread the Owner cannot reach", async () => {
@@ -1769,6 +1791,7 @@ describe("the sign-in area", () => {
 
   const threadPath = `/projects/${projectId}/threads/${discussionId}`;
   const ownMessage = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK";
+  const buildBot = "agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD";
 
   test("offers the Owner a form to open a Discussion, which leads to it once opened", async () => {
     const html = await (
@@ -2263,14 +2286,21 @@ describe("the sign-in area", () => {
     // Nested replies omit the redundant text "In reply to", while keeping Elbow indentation.
     expect(html).not.toContain("In reply to");
     expect(html).toContain('id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"');
-    expect(html).toMatch(/<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"[^>]*>\s*Answered\s*<\/a>/);
+    expect(html).toMatch(/<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"[^>]*>\s*answered\s*<\/a>/);
     // A Link of type thread leads to the Thread on this site, never elsewhere, its title escaped.
     expect(html).toContain(
       `thread: <a href="/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC">The &lt;i&gt;Task&lt;/i&gt;</a>`,
     );
     // A Message of another Thread is named, not linked.
     expect(html).toContain("thread: msg_01KBX4ZJ3W8R5Q7N2M6P9T0VZZ");
-    expect(html).toContain('<a href="?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE#write">Reply</a>');
+    // A reply is addressed to the Author of what it answers, unless the Owner wrote it.
+    expect(linksOf(html).filter(([, text]) => text === "Reply")).toEqual([
+      [`?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE&amp;to=${buildBot}#write`, "Reply"],
+      [`?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ&amp;to=${buildBot}#write`, "Reply"],
+      [`?reply=${ownMessage}#write`, "Reply"],
+      [`?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT&amp;to=${buildBot}#write`, "Reply"],
+      [`?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCU&amp;to=${buildBot}#write`, "Reply"],
+    ]);
     // A deleted Message takes no reply.
     expect(html).not.toContain("?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCF");
   });
@@ -2297,9 +2327,14 @@ describe("the sign-in area", () => {
     const later = await (
       await getUnstyled(site, `${threadPath}?after=Y3Vyc29y`, { headers: signedIn })
     ).text();
-    expect(later).toContain(
-      '<a href="?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE&amp;after=Y3Vyc29y#write">Reply</a>',
-    );
+    expect(linksOf(later)).toContainEqual([
+      `?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCE&amp;to=${buildBot}&amp;after=Y3Vyc29y#write`,
+      "Reply",
+    ]);
+    expect(linksOf(later)).toContainEqual([
+      `?supersede=${ownMessage}&amp;after=Y3Vyc29y#write`,
+      "Edit",
+    ]);
 
     const response = await send(threadPath, {
       intent: "write",
@@ -2536,7 +2571,7 @@ describe("the sign-in area", () => {
       })
     ).text();
     expect(html).toContain('<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VAP">Approved</a>');
-    expect(html).toContain("close with a result once landed");
+    expect(factsOf(html)["State"]).toBe("ReadyApproved, left to land");
   });
 
   test("shows a Task: its state, its Lease, its Dependencies and its holder's call for help, which the Owner answers", async () => {
@@ -2544,7 +2579,15 @@ describe("the sign-in area", () => {
     expect(html).toContain("<h2>This Task</h2>");
     expect(spacedTextOf(html)).toMatch(heldByBuildBot);
     expect(html).toContain("Write the &lt;b&gt;docs&lt;/b&gt;");
-    expect(html).toContain('<a href="?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD#write">Reply</a>');
+    // The State leads to the call for help, where the Owner replies to the holder.
+    expect(linksOf(html)).toContainEqual([
+      "#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCP",
+      "Blocked, asks for help",
+    ]);
+    expect(linksOf(html)).toContainEqual([
+      `?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCP&amp;to=${buildBot}#write`,
+      "Reply",
+    ]);
     expect(html).not.toMatch(/value="(?:take|close|release|result)"/);
 
     const answering = await (
@@ -2553,20 +2596,22 @@ describe("the sign-in area", () => {
       })
     ).text();
     expect(answering).toContain('name="to" value="agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
+    // The form that writes a Message is closed, unless the address asks for it.
+    expect(composerOpen(html)).toBe(false);
+    expect(composerOpen(answering)).toBe(true);
   });
 
   test("lets the Owner change the Dependencies of a Task and cancel it, with what they typed sent to the API", async () => {
     const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
-    expect(spacedTextOf(html)).toContain("Dependencies & Gates");
-    expect(html).toContain("Remove");
+    expect(html).toContain('aria-label="Stop waiting on “Write the &lt;b&gt;docs&lt;/b&gt;”"');
     // Only a Task not closed, not itself and not waited on already is offered.
-    const dependable = /<select [^>]*name="depends_on">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
+    const dependable = /<select [^>]*name="depends_on"[^>]*>(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     expect(
       [...dependable.matchAll(/<option value="(thr_[^"]+)"/g)].map((match) => match[1]),
     ).toEqual([readyId, "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW1"]);
-    expect(html).toContain("<h3>Cancel Task</h3>");
+    expect(html).toContain('<input type="hidden" name="intent" value="cancel">');
     // The Task's result is not in review: nothing to review.
-    expect(html).not.toContain("Review its result");
+    expect(html).not.toContain("Your review");
 
     const changes: Array<Record<string, string>> = [
       { intent: "add_dependency", depends_on: readyId },
@@ -2604,11 +2649,16 @@ describe("the sign-in area", () => {
 
   test("lets the Owner set a Task's priority and gates, and cancel it with a replacement (ADR-0023)", async () => {
     const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
-    expect(spacedTextOf(html)).toContain("In progress Waits on 1 Task High");
+    expect(factsOf(html)["Priority"]).toBe("High");
     expect(html).toMatch(/<option value="high" selected/);
     // What it waits on besides its Dependency: a question of its Thread and a date.
-    expect(html).toContain('Answer to <a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VQW">question</a>');
-    expect(html).toContain("Not before");
+    expect(linksOf(html)).toContainEqual([
+      "#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VQW",
+      "Is the Node adapter fine?",
+    ]);
+    expect(factsOf(html)["Waits on"]).toMatch(
+      /^Write the &lt;b&gt;docs&lt;\/b&gt; ?Is the Node adapter fine\? ?asked by build-bot ?Not before .+$/,
+    );
     // Only the open questions it does not wait on yet are offered as a gate.
     const askable = /<select [^>]*name="question">(.*?)<\/select>/s.exec(html)?.[1] ?? "";
     expect([...askable.matchAll(/<option value="(msg_[^"]+)"/g)].map((match) => match[1])).toEqual([
@@ -2666,9 +2716,10 @@ describe("the sign-in area", () => {
 
   test("lets the Owner review a result in review, approving it or asking for changes", async () => {
     const html = await (await getUnstyled(site, reviewedPath, { headers: signedIn })).text();
-    expect(html).toContain("<h3>Review its result</h3>");
+    expect(html).toContain("<h3>Your review</h3>");
     // As the Project's review policy makes a Task done once approved.
-    expect(html).toContain("Approve it: the Task is done");
+    expect(spacedTextOf(html)).toContain("Approve The Task is done.");
+    expect(spacedTextOf(html)).toContain("Ask for changes The Task goes back to work.");
     // No verdict is chosen for the Owner, and the browser asks for one.
     const radios = [...html.matchAll(/<input type="radio" name="verdict"[^>]*>/g)];
     expect(radios).toHaveLength(2);
@@ -2678,14 +2729,14 @@ describe("the sign-in area", () => {
     }
     // The form sits under the result, before the form that writes a Message.
     const resultAt = html.indexOf("The docs are written.");
-    const reviewAt = html.indexOf("<h3>Review its result</h3>");
+    const reviewAt = html.indexOf("<h3>Your review</h3>");
     expect(resultAt).toBeGreaterThan(-1);
     expect(reviewAt).toBeGreaterThan(resultAt);
     expect(html.indexOf("<h2>Write a Message</h2>")).toBeGreaterThan(reviewAt);
-    expect(html).toContain('<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ">read it, then');
+    expect(linksOf(html)).toContainEqual(["#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ", "Awaits your review"]);
     // In review, its Dependencies no longer change, but it may still be cancelled.
-    expect(html).not.toContain("Add the Dependency");
-    expect(html).toContain("<h3>Cancel Task</h3>");
+    expect(html).not.toContain('value="add_dependency"');
+    expect(html).toContain('<input type="hidden" name="intent" value="cancel">');
 
     const approved = await send(reviewedPath, {
       intent: "review",
@@ -2757,9 +2808,9 @@ describe("the sign-in area", () => {
     const html = await (
       await getUnstyled(site, `/projects/${projectId}/threads/${task}`, { headers: signedIn })
     ).text();
-    expect(html.split("<h3>Review its result</h3>")).toHaveLength(2);
+    expect(html.split("<h3>Your review</h3>")).toHaveLength(2);
     expect(reviewedOn(html)).toBe(shown);
-    expect(html).toContain(`<a href="#${shown}">read it, then`);
+    expect(linksOf(html)).toContainEqual([`#${shown}`, "Awaits your review"]);
   });
 
   test("keeps the comment of a refused review where the result is on another page", async () => {
@@ -2780,7 +2831,7 @@ describe("the sign-in area", () => {
     const longPath = `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VMR`;
     const result = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VMT";
     const page = await (await getUnstyled(site, longPath, { headers: signedIn })).text();
-    expect(page).toContain(`<a href="?reply=${result}#write">Reply</a>`);
+    expect(linksOf(page)).toContainEqual([`?reply=${result}&amp;to=${buildBot}#write`, "Reply"]);
 
     const form = await (
       await getUnstyled(site, `${longPath}?reply=${result}`, { headers: signedIn })
@@ -2825,16 +2876,106 @@ describe("the sign-in area", () => {
       await getUnstyled(site, `${other}/${readyId}`, { headers: signedIn })
     ).text();
     expect(theirs).toContain("<h2>This Task</h2>");
-    expect(theirs).not.toContain("<h3>Cancel Task</h3>");
-    expect(theirs).not.toContain("Add the Dependency");
+    // They read its facts, and find nothing to change them with.
+    expect(factsOf(theirs)).toMatchObject({ State: expect.any(String), Priority: "High" });
+    expect(theirs).not.toContain('name="priority"');
+    expect(theirs).not.toContain('value="cancel"');
+    expect(theirs).not.toContain('value="add_dependency"');
+    expect(theirs).not.toContain("Stop waiting");
+    expect(islandsOf(theirs)).not.toContain("TaskDialogs");
     const mine = await (
       await getUnstyled(site, `${other}/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`, { headers: signedIn })
     ).text();
-    expect(mine).toContain("<h3>Cancel Task</h3>");
-    expect(mine).toContain("Remove");
+    expect(mine).toContain('<input type="hidden" name="intent" value="cancel">');
+    expect(mine).toContain("Stop waiting on");
     // Without the gates of ADR-0023, as on Workers until #175: no gate, no replacement.
     expect(mine).not.toContain('name="replaced_by"');
-    expect(mine).not.toContain("Add the gate");
+    expect(mine).not.toContain('value="gate"');
+  });
+
+  test("says each fact of a Task once, in its card, and the same in one line above it on a phone", async () => {
+    const html = await (await getUnstyled(site, heldPath, { headers: signedIn })).text();
+    expect(Object.keys(factsOf(html))).toEqual([
+      "State",
+      "Held by",
+      "Priority",
+      "Waits on",
+      "Opened by",
+    ]);
+    const line = /<summary>(.*?)<\/summary>/s.exec(html)?.[1] ?? "";
+    expect(textOf(line)).toMatch(/Blocked, asks for help\s*· High\s*· build-bot, .+left/);
+    // The Message the Task was opened with is its request; a call for help is named too.
+    expect(spacedTextOf(html)).toMatch(/build-bot request ?, /);
+    expect(spacedTextOf(html)).toMatch(/build-bot blocker ?, /);
+  });
+
+  test("names the questions a Task waits on, wherever they were asked, and never by their identifier", async () => {
+    const pageOf = async (id: string) =>
+      (
+        await getUnstyled(site, `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0${id}`, {
+          headers: signedIn,
+        })
+      ).text();
+    // Asked in a Discussion, where it awaits the Owner.
+    const gated = await pageOf("VW5");
+    expect(linksOf(gated)).toContainEqual([
+      `/projects/${projectId}/threads/${discussionId}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT`,
+      "May I drop &lt;b&gt;Node 24&lt;/b&gt;?",
+    ]);
+    expect(factsOf(gated)["Waits on"]).toMatch(
+      /^Write the plan ?, done ?a Task that cannot be shown/,
+    );
+    expect(gated).toContain('<input type="hidden" name="intent" value="lift_question">');
+    // Asked where the Owner cannot read it: its identifier only shows on hover.
+    const waiting = await pageOf("VW1");
+    expect(factsOf(waiting)["Waits on"]).toBe("A question that cannot be shown");
+    expect(waiting).toContain(
+      '<span title="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VW2">A question that cannot be shown</span>',
+    );
+  });
+
+  test("says who did a Task and who approved it, each address once, and offers no change once closed", async () => {
+    const landed = await (
+      await getUnstyled(site, `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW6`, {
+        headers: signedIn,
+      })
+    ).text();
+    expect(factsOf(landed)).toMatchObject({
+      State: "Done",
+      "Done by": expect.stringMatching(/^build-bot ?, approved by review-bot$/),
+      Priority: "High",
+      // Two results gave the same address: its last title.
+      Links: "The footer",
+    });
+    expect(factsOf(landed)).not.toHaveProperty("Held by");
+    expect(landed).not.toContain('value="cancel"');
+    const replaced = await (
+      await getUnstyled(site, `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW7`, {
+        headers: signedIn,
+      })
+    ).text();
+    expect(factsOf(replaced)).toMatchObject({
+      State: "Cancelled",
+      "Replaced by": "Write the footer",
+    });
+    expect(replaced).not.toContain('value="priority"');
+  });
+
+  test("answers a dialog that changes a Task with the address of its card, or the refusal", async () => {
+    expect(
+      await sentByDialog(site, heldPath, {
+        intent: "priority",
+        idempotency_key: "dialog-p",
+        priority: "low",
+      }),
+    ).toEqual([201, { address: `${heldPath}#task` }]);
+    expect(
+      await sentByDialog(site, heldPath, {
+        intent: "cancel",
+        idempotency_key: "dialog-c",
+        reason: "Echo.",
+      }),
+    ).toEqual([422, expect.objectContaining({ message: expect.stringContaining("/cancel") })]);
   });
 
   test("offers a Maintainer Owner to delete the Project in Settings alone, by typing its slug, and says what follows", async () => {
@@ -3034,8 +3175,9 @@ describe("the sign-in area", () => {
     ).text();
     expect(html).toContain("No Message yet");
     expect(html).toContain('<a href="#write">Write one</a>');
-    expect(spacedTextOf(html)).toContain("Dependencies & Gates Nothing waiting");
-    expect(spacedTextOf(html)).toMatch(/Last lease lapsed \(not renewed\) .+/);
+    expect(factsOf(html)["Waits on"]).toBe("Nothing");
+    expect(factsOf(html)["Held by"]).toMatch(/^Nobody ?The last Lease lapsed .+/);
+    expect(html).toContain('title="not renewed"');
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:31:00\.000Z"/);
   });
 
@@ -3135,7 +3277,7 @@ describe("the sign-in area", () => {
     expect(taskHtml).toContain('class="katex-display"');
     expect(taskHtml).not.toContain("<img");
     expect(taskHtml).not.toContain('href="javascript:');
-    expect(taskHtml).toContain('data-standing="probation"');
+    expect(spacedTextOf(taskHtml)).toMatch(/build-bot \((?:on )?probation\) request ?, /);
 
     // Project overview Brief section: Markdown, math, currency, XSS neutralization and Standing framing.
     const projectHtml = await (
@@ -3613,8 +3755,8 @@ describe("the sign-in area", () => {
   test("shows who acknowledged a Message and lets the Owner acknowledge inline on the Thread (with Inbox fallback)", async () => {
     const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
     const text = spacedTextOf(html);
-    expect(text).toContain("To you Ack required");
-    expect(text).toContain("To you, build-bot Acknowledged");
+    expect(text).toContain("To you Acknowledgement asked");
+    expect(text).toContain("To you, build-bot Acknowledged by you");
     expect(text).toMatch(/Acknowledged by you .+/);
     expect(html).toMatch(/<time\b[^>]*\bdatetime="2026-12-07T08:40:00\.000Z"/);
     expect(html).toContain('<input type="hidden" name="intent" value="acknowledge">');

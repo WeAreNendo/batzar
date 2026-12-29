@@ -86,6 +86,19 @@ export async function sendForm(
       { ok: false, status: 401, code: undefined, message: "Sign in again, then send it again." };
 }
 
+/**
+ * Leads to `address`, what a form wrote, which the page then reads again: when only its fragment
+ * differs from the address shown, the browser would read nothing.
+ */
+export function leadTo(address: string): void {
+  const next = new URL(address, window.location.href);
+  const { pathname, search } = window.location;
+  window.location.assign(next.href);
+  if (next.pathname === pathname && next.search === search) {
+    window.location.reload();
+  }
+}
+
 async function ask(path: string, init: RequestInit): Promise<Answer> {
   let response: Response;
   try {
