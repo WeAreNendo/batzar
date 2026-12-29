@@ -1,57 +1,8 @@
 ---
-import { env } from "cloudflare:workers";
-import { MailOpenIcon } from "lucide-react";
-import { apiOf } from "../api.ts";
-import { Invitations } from "../components/Invitations.tsx";
-import { readSession, signedInHeaders } from "../auth/session.ts";
-import { readInvitations } from "../auth/workspaces.ts";
-import { EmptyState } from "@/components/batzar/empty-state";
-import { linkButton } from "@/lib/styles";
-import AppPage from "../layouts/AppPage.astro";
-
-// Rendered for each request: the pending Workspace invitations (`12 A Focused Triage Queue`).
+// Where the email of a Workspace invitation leads. The invitations show above the Owner's
+// Workspaces (issue #429), which asks for the sign-in and, by `from`, knows whom to tell that none
+// is pending.
 export const prerender = false;
 
-const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
-if (signedIn === undefined) {
-  return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
-}
-signedInHeaders(Astro.response.headers, signedIn.setCookies);
-
-const invitations = await readInvitations(apiOf(env, Astro.request), Astro.request);
-const trail = [
-  { name: "Workspaces", path: "/workspaces" },
-  { name: "Invitations", path: "/invitations" },
-];
-const nowIso = new Date().toISOString();
+return Astro.redirect("/workspaces?from=invitation", 303);
 ---
-
-<AppPage title="Your invitations" trail={trail} maxWidth="max-w-5xl">
-  <Fragment slot="lead">
-    {
-      invitations.length > 0 && (
-        <p>
-          Joining makes you a member of the Workspace. Your Agents reach its Projects once you grant
-          them the Workspace on the Agents page: joining changes nothing they may reach.
-        </p>
-      )
-    }
-  </Fragment>
-  <div class="mt-6">
-    {
-      invitations.length === 0 ? (
-        <EmptyState
-          icon={MailOpenIcon}
-          title="No invitation is pending"
-          description={`An invitation is for the address it was sent to. Ask an owner or an admin of the Workspace to invite ${signedIn.session.owner.email}, or sign in with the address they invited.`}
-        >
-          <a href="/workspaces" class={linkButton}>
-            Your Workspaces
-          </a>
-        </EmptyState>
-      ) : (
-        <Invitations client:load invitations={invitations} nowIso={nowIso} />
-      )
-    }
-  </div>
-</AppPage>

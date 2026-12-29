@@ -28,13 +28,15 @@ import {
 import { ownerNamesOf } from "../auth/names.ts";
 import { settleRow } from "../auth/attention.ts";
 import type { RowRefused } from "../auth/attention.ts";
+import { AwaitingLead } from "../components/AwaitingLead.tsx";
+import { Invitations } from "../components/Invitations.tsx";
 import HomeRow from "../components/HomeRow.astro";
 import Refusal from "../components/Refusal.astro";
 import Saved from "../components/Saved.astro";
 import RelativeTime from "../components/RelativeTime.astro";
 import { workspaceChoices } from "../auth/new-project.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
-import { readWorkspaces } from "../auth/workspaces.ts";
+import { readInvitations, readWorkspaces } from "../auth/workspaces.ts";
 import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
 import { CopyCommand } from "@/components/batzar/copy-command";
 import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
@@ -50,7 +52,7 @@ import AppPage from "../layouts/AppPage.astro";
 // three first steps, each with its live status: connect an Agent, have a Project, give the Agent
 // its first Task. Once there is an Agent and a Project, the Owner dashboard: a row for each Thread
 // or Task of the Inbox, led by what it asks, sorted by urgency and answered in place, recent
-// Projects, and Agents at work.
+// Projects, and Agents at work. The Workspace invitations they received come first in both (#429).
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
@@ -72,7 +74,12 @@ if (Astro.request.method === "POST") {
   Astro.response.status = failed.refused.status;
 }
 
-const agentsPage = await readAgents(api, Astro.request);
+const [agentsPage, invitations] = await Promise.all([
+  readAgents(api, Astro.request),
+  // The shell reads them too, in the same request. Failing, they leave the home as it is.
+  readInvitations(api, Astro.request).catch(() => []),
+]);
+const now = new Date().toISOString();
 const tasked = await hasTask(api, Astro.request, agentsPage.projects);
 const start = firstStepsOf(agentsPage, tasked);
 const [claimed, inProject] = start.done;
@@ -143,14 +150,6 @@ const heading = guided
     ? "Welcome"
     : `Welcome, ${firstName}`
   : "Home";
-const awaitingLead =
-  dashboard?.awaiting === undefined
-    ? "What awaits you across your Projects."
-    : dashboard.awaiting === 0
-      ? "Nothing awaits you."
-      : dashboard.awaiting === 1
-        ? "1 item awaits you across your Projects."
-        : `${dashboard.awaiting} items await you across your Projects.`;
 ---
 
 <AppPage
@@ -166,7 +165,11 @@ const awaitingLead =
           done.
         </p>
       ) : (
-        <p>{awaitingLead}</p>
+        <AwaitingLead
+          client:load
+          awaiting={dashboard?.awaiting}
+          invitations={invitations.length}
+        />
       )
     }
   </Fragment>
@@ -175,6 +178,14 @@ const awaitingLead =
       <Fragment slot="actions">
         <ConnectAgentSheet client:load site={site} mcp={mcp} />
       </Fragment>
+    )
+  }
+
+  {
+    guided && invitations.length > 0 && (
+      <div class="mt-6 max-w-3xl">
+        <Invitations client:load invitations={invitations} now={now} />
+      </div>
     )
   }
 
@@ -272,11 +283,8 @@ const awaitingLead =
                           command='batzar project create --name "<repository name>" --slug <repository-name>'
                         />
                         <p class="text-xs">
-                          Or accept a team's Workspace{" "}
-                          <a class={textLink} href="/invitations">
-                            invitation
-                          </a>
-                          .
+                          Or join a team's Workspace: its invitation, once sent to {owner.email},
+                          shows above.
                         </p>
                       </>
                     )}
@@ -330,6 +338,11 @@ const awaitingLead =
                 <Refusal refused={failed.refused} />
               </div>
             )}
+            {invitations.length > 0 && (
+              <div class="mt-4">
+                <Invitations client:load invitations={invitations} now={now} />
+              </div>
+            )}
             {dashboard.rows === undefined ? (
               <p class="inbox-unread mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                 The Inbox could not be read just now.{" "}
@@ -339,13 +352,15 @@ const awaitingLead =
                 or reload this page in a moment.
               </p>
             ) : dashboard.rows.length === 0 ? (
-              <div class="mt-4">
-                <EmptyState
-                  icon={InboxIcon}
-                  title="Nothing awaits you"
-                  description="Questions, results to review and Messages addressed to you land here."
-                />
-              </div>
+              invitations.length === 0 && (
+                <div class="mt-4">
+                  <EmptyState
+                    icon={InboxIcon}
+                    title="Nothing awaits you"
+                    description="Questions, results to review and Messages addressed to you land here."
+                  />
+                </div>
+              )
             ) : (
               <ul class="inbox mt-4 divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
                 {rows.map((row, index) => (

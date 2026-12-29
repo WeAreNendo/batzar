@@ -1,3 +1,5 @@
+import { formatRelativeTime } from "./time.ts";
+
 function padTwo(value: number): string {
   return String(value).padStart(2, "0");
 }
@@ -19,24 +21,11 @@ export function pluralWord(count: number, singular: string, plural?: string): st
   return `${count} ${plural ?? `${singular}s`}`;
 }
 
-/** Formats the remaining days until `iso` relative to `now`. */
-export function formatRelativeDays(iso: string, now: Date): string {
-  const target = new Date(iso);
-  if (Number.isNaN(target.getTime())) {
-    return iso;
-  }
-  const diffMs = target.getTime() - now.getTime();
-  if (diffMs <= 0) {
-    return "Expired";
-  }
-  const days = Math.floor(diffMs / 86_400_000);
-  if (days === 0) {
-    return "Expires today";
-  }
-  if (days === 1) {
-    return "Expires in 1 day";
-  }
-  return `Expires in ${days} days`;
+/** When an invitation expires, in a sentence: `expires in 7 days`, or `expired`. */
+export function formatExpiry(iso: string, now: Date): string {
+  return new Date(iso).getTime() <= now.getTime()
+    ? "expired"
+    : `expires ${formatRelativeTime(iso, { now, prefix: "on" })}`;
 }
 
 /** Shortens long resource IDs (`agt_01…XXXX`) for inline display while keeping short IDs intact. */

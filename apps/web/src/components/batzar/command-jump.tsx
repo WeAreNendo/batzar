@@ -4,7 +4,6 @@ import {
   HouseIcon,
   InboxIcon,
   ListChecksIcon,
-  MailIcon,
   SearchIcon,
   UserIcon,
   UsersIcon,
@@ -125,7 +124,6 @@ export function CommandJump({
     { href: "/projects", label: "Projects", category: "Pages", Icon: FolderKanbanIcon },
     { href: "/agents", label: "Agents", category: "Pages", Icon: BotIcon },
     { href: "/workspaces", label: "Workspaces", category: "Pages", Icon: UsersIcon },
-    { href: "/invitations", label: "Invitations", category: "Pages", Icon: MailIcon },
     { href: "/account", label: "Your account", category: "Pages", Icon: UserIcon },
   ];
   if (operator) {

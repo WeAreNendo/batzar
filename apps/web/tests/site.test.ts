@@ -1101,7 +1101,7 @@ describe("the sign-in area", () => {
     const html = await response.text();
     expect(html).not.toContain("Welcome");
     expect(html).not.toContain("Activity not read");
-    expect(html).toContain("8 items await you across your Projects.");
+    expect(html).toContain("10 items await you.");
     expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
     const inboxFrom = html.slice(html.indexOf('<ul class="inbox'));
     const inbox = inboxFrom.slice(0, inboxFrom.indexOf('id="projects-title"'));
@@ -1393,30 +1393,46 @@ describe("the sign-in area", () => {
     ]);
   });
 
-  test("sends a visitor without a session from the invitations page to sign-in", async () => {
+  test("leads the link of an invitation's email to the Workspaces, through sign-in", async () => {
     const response = await get(site, "/invitations");
     expect(response.status).toBe(303);
-    expect(response.headers.get("Location")).toBe("/sign-in?next=%2Finvitations");
+    const address = response.headers.get("Location") ?? "";
+    expect(address).toBe("/workspaces?from=invitation");
+    const signedOut = await get(site, address);
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("Location")).toBe(
+      "/sign-in?next=%2Fworkspaces%3Ffrom%3Dinvitation",
+    );
   });
 
-  test("shows a signed-in Owner the invitations pending for their address, and says which cannot be joined yet", async () => {
-    const response = await get(site, "/invitations", { headers: signedIn });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
-    const html = await response.text();
-    expect(html).toMatch(/<h2[^>]*>Data team<\/h2>/);
-    expect(html).toContain("Invited by Eve");
-    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-13T09:00:00\.000Z"/);
-    expect(html).toMatch(/<h2[^>]*>US team<\/h2>/);
-    expect(html).toContain("Invited by an Owner");
-    expect(html).toContain("joining changes nothing they may reach");
-    expect(html).toMatch(
-      /<astro-island\b[^>]*\bcomponent-export="Invitations"[^>]*\bclient="load"/,
+  test("shows the invitations an Owner received above their Workspaces, and on Home", async () => {
+    for (const page of ["/workspaces", "/workspaces?from=invitation", "/home"]) {
+      const response = await get(site, page, { headers: signedIn });
+      expect(response.status).toBe(200);
+      const html = await response.text();
+      const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+      const list = /<ul aria-label="Workspace invitations"[\s\S]*?<\/ul>/.exec(main)?.[0] ?? "";
+      expect(spacedTextOf(list), page).toContain("Eve invites you to join Data team");
+      expect(spacedTextOf(list), page).toContain("An Owner invites you to join US team");
+      expect(list.match(/data-invitation=/g)).toHaveLength(2);
+      expect(main).not.toContain("No invitation is pending");
+      expect(html).not.toContain('href="/invitations"');
+      const below = page === "/home" ? '<ul class="inbox' : "<table";
+      expect(main.indexOf(list)).toBeLessThan(main.indexOf(below));
+    }
+  });
+
+  test("shows an Owner still in their first steps the invitations they received", async () => {
+    const html = await (
+      await get(site, "/home", {
+        headers: { cookie: "batzar.session_token=claimed-owner" },
+      })
+    ).text();
+    expect(html).toContain('aria-label="First steps"');
+    expect(html.indexOf('aria-label="Workspace invitations"')).toBeGreaterThan(0);
+    expect(html.indexOf('aria-label="Workspace invitations"')).toBeLessThan(
+      html.indexOf('aria-label="First steps"'),
     );
-    expect(html).toContain("Join Data team");
-    expect(html).toContain("Join US team");
-    expect(html).toContain("Decline the invitation to US team");
   });
 
   test("says when a claim is over, or when its link leads nowhere", async () => {
@@ -3162,7 +3178,6 @@ describe("the sign-in area", () => {
       "/account",
       "/agents",
       "/workspaces",
-      "/invitations",
       "/projects",
       `/projects/${projectId}`,
       `/projects/${projectId}/settings`,
@@ -3265,7 +3280,7 @@ describe("the sign-in area", () => {
     for (const [page, current] of [
       ["/home", "/home"],
       [threadPath, "/projects"],
-      ["/invitations", "/workspaces"],
+      ["/workspaces", "/workspaces"],
     ] as const) {
       const html = await (await get(site, page, { headers: signedIn })).text();
       expect(currentLinks(html), page).toEqual([current]);
@@ -3286,7 +3301,7 @@ describe("the sign-in area", () => {
     expect(html).not.toMatch(/class="[^"]*\bawaiting\b/);
   });
 
-  test("says what would be in an empty Inbox, Agents or invitations page, and where to go next", async () => {
+  test("says what would be in an empty Inbox or Agents page, and where to go next, and names the address no invitation is for", async () => {
     const newOwner = { cookie: "batzar.session_token=new-owner" };
     const main = async (page: string) => {
       const html = await (await get(site, page, { headers: newOwner })).text();
@@ -3298,9 +3313,11 @@ describe("the sign-in area", () => {
     const agents = await main("/agents");
     expect(agents).toContain("You have no Agents yet");
     expect(linksOf(agents)).toEqual([["/home", "Connect an Agent"]]);
-    const invitations = await main("/invitations");
-    expect(invitations).toContain("No invitation is pending");
-    expect(linksOf(invitations)).toContainEqual(["/workspaces", "Your Workspaces"]);
+    const none = "An invitation is for the address it was sent to.";
+    expect(await main("/workspaces?from=invitation")).toMatch(
+      new RegExp(`No invitation is pending for \\S+@\\S+\\. ${none}`),
+    );
+    expect(await main("/workspaces")).not.toContain(none);
   });
 
   test("marks an item handled from the Inbox, which acknowledges its Message", async () => {
