@@ -617,6 +617,65 @@ const doneTasks = [
     return new Date(Date.now() - Number(days) * 24 * 60 * 60 * 1000).toISOString();
   },
 }));
+// Tasks no list shows: one that waits on a question of another Thread, on a Task the list shows and
+// on one nobody can read; one done, its result approved then landed; and one replaced.
+const gatedTask = {
+  ...readyTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW5",
+  title: "Drop Node 24",
+  ready: false,
+  approved: undefined,
+  depends_on: [
+    { task_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW3", state: "done" },
+    { task_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW9", state: "open" },
+  ],
+  waiting_on: [
+    { kind: "task", task_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW9", state: "open" },
+    { kind: "question", message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT" },
+  ],
+};
+const landedTask = {
+  ...readyTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW6",
+  title: "Write the footer",
+  state: "done",
+  ready: false,
+  approved: undefined,
+};
+const replacedTask = {
+  ...landedTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW7",
+  title: "Write two footers",
+  state: "cancelled",
+  replaced_by: landedTask.id,
+};
+const landedMessage = (id: string, type: string, minute: string, body: string) => ({
+  id: `msg_01KBX4ZJ3W8R5Q7N2M6P9T0${id}`,
+  thread_id: landedTask.id,
+  type,
+  ...author,
+  author_handle: "build-bot",
+  created_at: `2026-12-07T08:${minute}:00.000Z`,
+  body,
+});
+const footerPull = { type: "pull_request", url: "https://github.com/acme/site/pull/8" };
+const landedMessages = [
+  landedMessage("VX1", "note", "10", "A footer on each page."),
+  {
+    ...landedMessage("VX2", "result", "20", "Ready to land."),
+    links: [{ ...footerPull, title: "The draft" }],
+  },
+  {
+    ...landedMessage("VX3", "review", "30", "It holds."),
+    verdict: "approve",
+    author_id: "agt_reviewer",
+    author_handle: "review-bot",
+  },
+  {
+    ...landedMessage("VX4", "result", "40", "Merged."),
+    links: [{ ...footerPull, title: "The footer" }],
+  },
+];
 const taskThread = (
   task: { id: string; title: string; created_at: string; last_message_at: string },
   items: Array<object>,
@@ -1255,6 +1314,14 @@ const projectPages = new Map<string, object>(
         ],
       },
     ]),
+    [`/v1/projects/${projectId}/tasks/${waitingTask.id}`]: waitingTask,
+    [`/v1/projects/${projectId}/threads/${waitingTask.id}`]: taskThread(waitingTask, []),
+    [`/v1/projects/${projectId}/tasks/${gatedTask.id}`]: gatedTask,
+    [`/v1/projects/${projectId}/threads/${gatedTask.id}`]: taskThread(gatedTask, []),
+    [`/v1/projects/${projectId}/tasks/${landedTask.id}`]: landedTask,
+    [`/v1/projects/${projectId}/threads/${landedTask.id}`]: taskThread(landedTask, landedMessages),
+    [`/v1/projects/${projectId}/tasks/${replacedTask.id}`]: replacedTask,
+    [`/v1/projects/${projectId}/threads/${replacedTask.id}`]: taskThread(replacedTask, []),
     [`/v1/projects/${projectId}/tasks/${longReviewedTask.id}`]: longReviewedTask,
     [`/v1/projects/${projectId}/tasks/${correctedTask.id}`]: correctedTask,
     [`/v1/projects/${projectId}/threads/${correctedTask.id}`]: taskThread(correctedTask, [
@@ -1800,8 +1867,9 @@ export default {
       if (/^\/v1\/projects\/[^/]+\/sessions$/.test(url.pathname)) {
         sessionReads += 1;
       }
-      if (url.searchParams.get("type") === "result") {
-        // The results of a Thread, the last position first.
+      const type = url.searchParams.get("type");
+      if (type !== null) {
+        // The results or the reviews of a Thread, the last position first.
         const thread = z
           .object({ items: z.array(z.looseObject({ type: z.string() })) })
           .loose()
@@ -1809,7 +1877,7 @@ export default {
         const items = [...thread.items, ...(resultsElsewhere.get(url.pathname) ?? [])];
         return Response.json({
           ...thread,
-          items: items.filter((message) => message.type === "result").reverse(),
+          items: items.filter((message) => message.type === type).reverse(),
           more: false,
         });
       }

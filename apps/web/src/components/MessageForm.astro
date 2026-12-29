@@ -1,17 +1,12 @@
 ---
-import type { Message } from "../auth/projects.ts";
-import { ownerMessageTypes } from "../auth/writes.ts";
 import type { MessageValues, WriteRefused } from "../auth/writes.ts";
-import MessageBody from "./MessageBody.astro";
 import Refusal from "./Refusal.astro";
 import Section from "./Section.astro";
-import { MessageTypeBadge } from "@/components/batzar/badges";
-import { DiscussionForm, MessageComposer } from "@/components/batzar/message-composer";
+import { DiscussionForm } from "@/components/batzar/message-composer";
 import type { Actor } from "@/lib/actors";
-import { textLink } from "@/lib/styles";
 
-// The form an Owner writes a Message of a Thread with, or opens a Discussion with when `opens` says
-// what its button does, under its heading and the refusal of what it sent.
+// The form an Owner opens a Discussion with, on a page of its own, under its heading and the refusal
+// of what it sent. A Thread has its own (Composer.astro).
 interface Props {
   heading: string;
   values: MessageValues;
@@ -19,79 +14,23 @@ interface Props {
   actors: ReadonlyArray<Actor>;
   /** The idempotency key the form sends, the same each time it is sent. */
   idempotencyKey: string;
-  /** Opens a Discussion, with a button that says this. */
-  opens?: string;
-  /** The Message of the Owner that this one corrects, if any. */
-  supersedes?: string | undefined;
-  /** That Message, when the page has it. */
-  superseded?: Message | undefined;
-  /** The Message of the Thread that this one replies to, if any. */
-  repliesTo?: string | undefined;
-  /** The types it offers, all an Owner writes unless narrowed. */
-  types?: ReadonlyArray<string>;
+  /** What its button says. */
+  opens: string;
+  /** The types of Message it offers. */
+  types: ReadonlyArray<string>;
   refused?: WriteRefused | undefined;
 }
-const {
-  heading,
-  values,
-  actors,
-  idempotencyKey,
-  opens,
-  supersedes,
-  superseded,
-  repliesTo,
-  types = ownerMessageTypes,
-  refused,
-} = Astro.props;
+const { heading, values, actors, idempotencyKey, opens, types, refused } = Astro.props;
 ---
 
 <Section id="write" title={heading}>
   {refused !== undefined && <Refusal refused={refused} />}
-  {
-    supersedes !== undefined && (
-      <p class="text-sm text-muted-foreground">
-        This Message corrects <a href={`#${supersedes}`} class={textLink}>an earlier one of yours</a>,
-        which readers then see as superseded.
-      </p>
-    )
-  }
-  {
-    superseded?.body !== undefined && (
-      <blockquote class="superseded grid min-w-0 gap-2 border-l-2 border-border pl-4">
-        <p><MessageTypeBadge type={superseded.type} /></p>
-        <MessageBody body={superseded.body} />
-      </blockquote>
-    )
-  }
-  {
-    repliesTo !== undefined && (
-      <p class="text-sm text-muted-foreground">
-        This Message replies to <a href={`#${repliesTo}`} class={textLink}>a Message of this Thread</a>.
-        Addressed to nobody, it goes to that Message's Author; from one it was addressed to, it
-        answers it.
-      </p>
-    )
-  }
-  {
-    opens === undefined ? (
-      <MessageComposer
-        client:load
-        values={values}
-        actors={actors}
-        idempotencyKey={idempotencyKey}
-        types={types}
-        supersedes={supersedes}
-        repliesTo={repliesTo}
-      />
-    ) : (
-      <DiscussionForm
-        client:load
-        values={values}
-        actors={actors}
-        idempotencyKey={idempotencyKey}
-        types={types}
-        submit={opens}
-      />
-    )
-  }
+  <DiscussionForm
+    client:load
+    values={values}
+    actors={actors}
+    idempotencyKey={idempotencyKey}
+    types={types}
+    submit={opens}
+  />
 </Section>

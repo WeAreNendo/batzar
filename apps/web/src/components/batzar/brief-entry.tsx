@@ -1,15 +1,9 @@
-import { MoreHorizontalIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ActionDialog } from "./action-dialog.tsx";
 import type { Outcome } from "./action-dialog.tsx";
-import { sendForm } from "@/auth/client";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { MoreMenu, SubmitItem, menuItem } from "./more-menu.tsx";
+import { leadTo, sendForm } from "@/auth/client";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
 /** A pinned entry of the Brief, as its menu and the dialog that replaces it name it. */
 export interface PinnedEntry {
@@ -32,8 +26,6 @@ export interface Choice {
  */
 let openReplace: ((entry: PinnedEntry) => void) | undefined;
 
-const itemClass = "pointer-coarse:min-h-11";
-
 /** What one does with a pinned entry: read its Thread and, for a Maintainer, replace or unpin it. */
 export function EntryMenu({
   entry,
@@ -49,41 +41,17 @@ export function EntryMenu({
   readonly unpins?: string | undefined;
 }) {
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="text-muted-foreground"
-            aria-label={`More actions for “${entry.title}”`}
-          />
-        }
-      >
-        <MoreHorizontalIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-44">
-        <DropdownMenuItem className={itemClass} render={<a href={thread} />}>
-          Open the Thread
+    <MoreMenu label={`More actions for “${entry.title}”`}>
+      <DropdownMenuItem className={menuItem} render={<a href={thread} />}>
+        Open the Thread
+      </DropdownMenuItem>
+      {replaces && (
+        <DropdownMenuItem className={menuItem} onClick={() => openReplace?.(entry)}>
+          Replace…
         </DropdownMenuItem>
-        {replaces && (
-          <DropdownMenuItem className={itemClass} onClick={() => openReplace?.(entry)}>
-            Replace…
-          </DropdownMenuItem>
-        )}
-        {unpins !== undefined && (
-          <DropdownMenuItem
-            className={itemClass}
-            onClick={() =>
-              document.querySelector<HTMLFormElement>(`form#${unpins}`)?.requestSubmit()
-            }
-          >
-            Unpin
-          </DropdownMenuItem>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
+      )}
+      {unpins !== undefined && <SubmitItem form={unpins}>Unpin</SubmitItem>}
+    </MoreMenu>
   );
 }
 
@@ -133,13 +101,7 @@ export function ReplaceDialog({
     if (!sent.ok) {
       return { error: sent.message };
     }
-    const next = new URL(sent.address, window.location.href);
-    const { pathname, search } = window.location;
-    window.location.assign(next.href);
-    if (next.pathname === pathname && next.search === search) {
-      // Only the fragment changed, which reads nothing again.
-      window.location.reload();
-    }
+    leadTo(sent.address);
     return undefined;
   }
 

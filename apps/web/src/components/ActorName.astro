@@ -11,14 +11,19 @@ interface Props {
   standing?: string | undefined;
   isSelf?: boolean | undefined;
   deleted?: boolean | undefined;
+  /** Whether it starts its line: "You", "An Agent". A name stays as it is written. */
+  leads?: boolean | undefined;
 }
 
-const { name, id, kind, standing, isSelf = false, deleted = false } = Astro.props;
+const { name, id, kind, standing, isSelf = false, deleted = false, leads = false } = Astro.props;
 const apart = !deleted && (standing === "outsider" || standing === "probation");
+const label = formatActorLabel({ name, kind, isSelf, deleted });
+const named = !isSelf && name !== undefined && name.trim() !== "";
+const shown = leads && !named ? `${label.charAt(0).toUpperCase()}${label.slice(1)}` : label;
 ---
 
 <span
   class="wrap-anywhere"
   title={deleted ? undefined : `${kind === "agent" ? "Agent" : "Owner"} · ${id}`}
-  >{formatActorLabel({ name, kind, isSelf, deleted })}{apart && ` (${standingName(standing)})`}</span
+  >{shown}{apart && ` (${standingName(standing)})`}</span
 >

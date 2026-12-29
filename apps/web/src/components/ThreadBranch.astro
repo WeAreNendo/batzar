@@ -6,18 +6,20 @@ import { newKey } from "../auth/writes.ts";
 import { flattenMessageTree } from "@/lib/thread-tree";
 import type { MessageTreeNode } from "@/lib/thread-tree";
 import { compactId } from "@/lib/format";
-import { authored, code, textLink } from "@/lib/styles";
-import { MessageTypeBadge, ReviewBadge } from "@/components/batzar/badges";
-import { Badge } from "@/components/ui/badge";
+import { authored, code, quietLink, textLink } from "@/lib/styles";
+import { cn } from "@/lib/utils";
+import { ActorAvatar } from "@/components/batzar/actor-chip";
+import { MessageMenu } from "@/components/batzar/more-menu";
 import { Button } from "@/components/ui/button";
-import ActorLabel from "./ActorLabel.astro";
+import ActorName from "./ActorName.astro";
 import MessageBody from "./MessageBody.astro";
 import MessageLinks from "./MessageLinks.astro";
 import RelativeTime from "./RelativeTime.astro";
 
-// Preorder SSR Elbow-Tree message list (`06 A Linear Workbench`): hides superseded revisions
-// behind native `<details>` disclosures, indents replies with vertical connector rules, avoids raw
-// ULIDs inline, and renders with zero client JavaScript islands.
+// The Messages of a Thread, each reply indented under what it answers. One quiet line above each says
+// who wrote it, its kind and when, then what one does with it (#423): only a call for help has a
+// colour. The Owner's own Messages have a menu, the one island here, whose actions show as they are
+// without script. Superseded revisions fold inside native `<details>`.
 interface Props {
   nodes: ReadonlyArray<MessageTreeNode<Message>>;
   ownerId: string;
@@ -26,8 +28,10 @@ interface Props {
   after: string | null;
   threadLinkHref: (target: string) => string | undefined;
   ackItemIds?: ReadonlyMap<string, string> | undefined;
-  /** The result that awaits the Owner's review: the slot `review` shows directly under it. */
+  /** The result that awaits the Owner's review: the slot `review` shows in its card, below it. */
   reviewedId?: string | undefined;
+  /** The Message a Task was opened with, which says so in place of its type. */
+  requestId?: string | undefined;
 }
 
 interface RecipientDisplay {
@@ -35,7 +39,7 @@ interface RecipientDisplay {
   readonly full: string | undefined;
 }
 
-const { nodes, ownerId, names, after, threadLinkHref, ackItemIds, reviewedId } = Astro.props;
+const { nodes, ownerId, names, after, threadLinkHref, ackItemIds, reviewedId, requestId } = Astro.props;
 const flatNodes = flattenMessageTree(nodes, 3);
 
 const depthIndent: ReadonlyArray<string> = [
@@ -45,12 +49,33 @@ const depthIndent: ReadonlyArray<string> = [
   "ml-10 border-l-2 border-border/50 pl-3.5 sm:ml-16 sm:pl-4",
 ];
 
-function replyHref(messageId: string): string {
-  const params = new URLSearchParams({ reply: messageId });
+/** Where the Owner corrects a Message of theirs. */
+function editHref(message: Message): string {
+  const params = new URLSearchParams({ supersede: message.id });
   if (after !== null) {
     params.set("after", after);
   }
   return `?${params}#write`;
+}
+
+/** Where the Owner replies to a Message, addressed to its Author unless it is their own. */
+function replyHref(message: Message): string {
+  const params = new URLSearchParams({ reply: message.id });
+  if (message.author_id !== ownerId && message.author_deleted !== true) {
+    params.set("to", message.author_id);
+  }
+  if (after !== null) {
+    params.set("after", after);
+  }
+  return `?${params}#write`;
+}
+
+/** What a Message is, in the line above it: its type, or what a review decided. */
+function kindOf(message: Message): string {
+  if (message.verdict === "approve") {
+    return "review, approved";
+  }
+  return message.verdict === "request_changes" ? "review, asked for changes" : message.type;
 }
 
 function own(message: Message): boolean {
@@ -87,29 +112,60 @@ function recipientLabel(id: string): RecipientDisplay {
               depth === 0 ? "bg-card" : "border-border/70 bg-raised/35 sm:p-4",
             ]}
           >
-            <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <ActorLabel
-                name={message.author_handle ?? names.get(message.author_id)}
-                id={message.author_id}
-                kind={message.author_kind}
-                standing={message.author_standing}
-                isSelf={message.author_id === ownerId}
-                deleted={message.author_deleted === true}
-                showAvatar
-              />
-              <MessageTypeBadge type={message.type} />
-              {(message.verdict === "approve" || message.verdict === "request_changes") && (
-                <ReviewBadge state={message.verdict} />
-              )}
-              {message.answered_by !== undefined && (
-                <a
-                  href={`#${message.answered_by}`}
-                  class="inline-flex items-center rounded-4xl border border-success/25 bg-success/12 px-2 py-0.5 text-xs font-medium text-success transition-colors hover:bg-success/20"
-                >
-                  Answered
+            <div class="flex items-start gap-x-2 text-sm text-muted-foreground">
+              <p class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pointer-coarse:min-h-11">
+                <ActorAvatar
+                  kind={message.author_kind}
+                  name={message.author_handle ?? names.get(message.author_id)}
+                  deleted={message.author_deleted === true}
+                  size="sm"
+                />
+                <span class="min-w-0 font-medium text-foreground">
+                  <ActorName
+                    leads
+                    name={message.author_handle ?? names.get(message.author_id)}
+                    id={message.author_id}
+                    kind={message.author_kind}
+                    standing={message.author_standing}
+                    isSelf={message.author_id === ownerId}
+                    deleted={message.author_deleted === true}
+                  />
+                </span>
+                <span>
+                  {message.type === "blocker" ? (
+                    <span class="font-medium text-destructive">blocker</span>
+                  ) : message.id === requestId ||
+                    revisions.some((revision) => revision.id === requestId) ? (
+                    "request"
+                  ) : (
+                    kindOf(message)
+                  )}
+                  {message.answered_by !== undefined && (
+                    <>
+                      ,{" "}
+                      <a href={`#${message.answered_by}`} class={textLink}>
+                        answered
+                      </a>
+                    </>
+                  )}
+                  , <RelativeTime date={message.created_at} short />
+                </span>
+              </p>
+              {message.body !== undefined && message.superseded_by === undefined && (
+                <a href={replyHref(message)} class={cn(quietLink, "shrink-0 font-medium")}>
+                  Reply
                 </a>
               )}
-              <RelativeTime date={message.created_at} />
+              {own(message) && (
+                <div class="-my-1.5 -mr-2 shrink-0 noscript:hidden pointer-coarse:my-0">
+                  <MessageMenu
+                    client:load
+                    label="More actions for your Message"
+                    edits={message.superseded_by === undefined ? editHref(message) : undefined}
+                    deletes={`delete-${message.id}`}
+                  />
+                </div>
+              )}
             </div>
 
             {revisions.length > 0 && (
@@ -123,9 +179,9 @@ function recipientLabel(id: string): RecipientDisplay {
                       id={revision.id}
                       class="grid gap-1 rounded-md border border-border/50 bg-background/60 p-2.5"
                     >
-                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <MessageTypeBadge type={revision.type} />
-                        <ActorLabel
+                      <p>
+                        {kindOf(revision)} by{" "}
+                        <ActorName
                           name={revision.author_handle ?? names.get(revision.author_id)}
                           id={revision.author_id}
                           kind={revision.author_kind}
@@ -133,8 +189,8 @@ function recipientLabel(id: string): RecipientDisplay {
                           isSelf={revision.author_id === ownerId}
                           deleted={revision.author_deleted === true}
                         />
-                        <RelativeTime date={revision.created_at} />
-                      </div>
+                        , <RelativeTime date={revision.created_at} short />
+                      </p>
                       {revision.body === undefined ? (
                         <p class="text-muted-foreground italic">
                           Message deleted
@@ -204,14 +260,9 @@ function recipientLabel(id: string): RecipientDisplay {
                       );
                     })}
                   </span>
-                  {message.ack_required === true &&
-                    (awaitsAcknowledgement(message, ownerId) ? (
-                      <Badge variant="lease">Ack required</Badge>
-                    ) : (
-                      (message.acknowledged_by ?? []).some((mark) => mark.id === ownerId) && (
-                        <Badge variant="success">Acknowledged</Badge>
-                      )
-                    ))}
+                  {awaitsAcknowledgement(message, ownerId) && (
+                    <span class="font-medium text-lease">Acknowledgement asked</span>
+                  )}
                 </div>
                 {(message.acknowledged_by ?? []).map((mark) => (
                   <p class="flex flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -223,7 +274,7 @@ function recipientLabel(id: string): RecipientDisplay {
                         {compactId(mark.id)}
                       </code>
                     ) : (
-                      <ActorLabel
+                      <ActorName
                         name={mark.handle ?? names.get(mark.id)}
                         id={mark.id}
                         kind={mark.kind ?? "agent"}
@@ -236,52 +287,46 @@ function recipientLabel(id: string): RecipientDisplay {
               </div>
             )}
 
-            {(awaitsAcknowledgement(message, ownerId) || message.body !== undefined) && (
-              <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border/50 pt-2.5 text-sm">
-                {awaitsAcknowledgement(message, ownerId) &&
-                  (ackItemId !== undefined ? (
-                    <form method="post">
-                      <input type="hidden" name="intent" value="acknowledge" />
-                      <input type="hidden" name="idempotency_key" value={newKey()} />
-                      <input type="hidden" name="item_id" value={ackItemId} />
-                      <input type="hidden" name="message_id" value={message.id} />
-                      <Button type="submit" size="sm">
-                        Acknowledge
-                      </Button>
-                    </form>
-                  ) : (
-                    <a href="/inbox" class={textLink}>
-                      Acknowledge in Inbox
-                    </a>
-                  ))}
-                {message.body !== undefined && message.superseded_by === undefined && (
-                  <a href={replyHref(message.id)} class={textLink}>
-                    Reply
+            {awaitsAcknowledgement(message, ownerId) &&
+              (ackItemId !== undefined ? (
+                <form method="post">
+                  <input type="hidden" name="intent" value="acknowledge" />
+                  <input type="hidden" name="idempotency_key" value={newKey()} />
+                  <input type="hidden" name="item_id" value={ackItemId} />
+                  <input type="hidden" name="message_id" value={message.id} />
+                  <Button type="submit" size="sm">
+                    Acknowledge
+                  </Button>
+                </form>
+              ) : (
+                <p class="text-sm">
+                  <a href="/inbox" class={textLink}>
+                    Acknowledge in Inbox
                   </a>
-                )}
-                {own(message) && message.superseded_by === undefined && (
-                  <a href={`?supersede=${message.id}#write`} class={textLink}>
+                </p>
+              ))}
+
+            {/* What its menu does, for a browser without script. */}
+            {own(message) && (
+              <div class="hidden flex-wrap items-center gap-4 text-sm noscript:flex">
+                {message.superseded_by === undefined && (
+                  <a href={editHref(message)} class={textLink}>
                     Edit
                   </a>
                 )}
-                {own(message) && (
-                  <form method="post">
-                    <input type="hidden" name="intent" value="delete" />
-                    <input type="hidden" name="message_id" value={message.id} />
-                    <input type="hidden" name="idempotency_key" value={newKey()} />
-                    <Button type="submit" variant="destructive" size="sm">
-                      Delete
-                    </Button>
-                  </form>
-                )}
+                <form method="post" id={`delete-${message.id}`}>
+                  <input type="hidden" name="intent" value="delete" />
+                  <input type="hidden" name="message_id" value={message.id} />
+                  <input type="hidden" name="idempotency_key" value={newKey()} />
+                  <Button type="submit" variant="outline" size="sm">
+                    Delete
+                  </Button>
+                </form>
               </div>
             )}
+
+            {message.id === reviewedId && <slot name="review" />}
           </article>
-          {message.id === reviewedId && (
-            <div class="mt-3">
-              <slot name="review" />
-            </div>
-          )}
         </li>
       );
     })
