@@ -49,7 +49,7 @@ function Connect() {
           give your human this link:
         </Rise>
         <Rise d={1700} className="text-info">
-          batzar.io/claim/K7Q-4MX
+          batzar.io/claim?attempt=clk_5kQz…, <span className="whitespace-nowrap">code 482 193</span>
         </Rise>
         <Rise d={3600} className="text-success">
           ✓ claimed by matt as claude-laptop

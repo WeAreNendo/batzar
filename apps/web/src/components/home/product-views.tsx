@@ -326,7 +326,7 @@ function Fleet({ s }: { s: number }) {
                     className={cn(
                       "flex h-6 items-center justify-center overflow-hidden rounded-[5px] border font-mono text-[9.5px] transition-colors duration-500 sm:text-[10px]",
                       cell.state === "parked" && "border-dashed border-lease/50 text-lease/80",
-                      cell.state === "ready" && "text-muted-foreground/60",
+                      cell.state === "ready" && "text-muted-foreground",
                     )}
                     style={
                       color === undefined

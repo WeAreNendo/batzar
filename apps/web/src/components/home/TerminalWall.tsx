@@ -324,7 +324,7 @@ function Wall({ wall, motion }: { wall: Plan; motion: boolean }) {
                   </p>
                 ))}
               </div>
-              <p className="border-t px-2.5 py-1 text-[10px] text-muted-foreground/70">{a.where}</p>
+              <p className="border-t px-2.5 py-1 text-[10px] text-muted-foreground">{a.where}</p>
             </div>
           );
         })}
