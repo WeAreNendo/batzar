@@ -1755,6 +1755,18 @@ export default {
           : error(404, "route_not_found", "No such route.");
       }
     }
+    if (url.pathname === "/auth/waitlist/address" && request.method === "GET") {
+      // Whom a provider's sign-in has just put on the Waitlist, by a cookie of their own.
+      return Response.json(
+        { email: cookie.includes("batzar.waitlisted=nora") ? "nora@studio.test" : null },
+        {
+          headers: {
+            "Set-Cookie":
+              "batzar.waitlisted=; Max-Age=0; Path=/waitlist/joined; HttpOnly; SameSite=Lax",
+          },
+        },
+      );
+    }
     if (url.pathname === "/auth/operator/waitlist" && request.method === "GET") {
       if (!cookie.includes("batzar.session_token=operator")) {
         return error(403, "operator_required", "Only an Operator reads the Waitlist.");

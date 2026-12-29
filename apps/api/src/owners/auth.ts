@@ -15,6 +15,7 @@ import { keyedHash } from "./signing.ts";
 import { ensurePersonalWorkspace } from "./workspaces.ts";
 import { mayCreateAccount } from "./waitlist.ts";
 import type { SignUpMethod } from "./waitlist.ts";
+import { carryWaitlistedAddress } from "./waitlisted-address.ts";
 import { isProviderId, socialProviders } from "./providers.ts";
 import {
   accountModel,
@@ -219,7 +220,13 @@ function createOwnerAuth(env: OwnerAuthBindings) {
             if (await mayCreateAccount(env, email, now)) {
               return undefined;
             }
-            await env.STORES.waitlist.holdSignUp(email, now, signUpMethod(context));
+            const method = signUpMethod(context);
+            await env.STORES.waitlist.holdSignUp(email, now, method);
+            // After a code, the website knows the address that was typed. After a provider, only
+            // this answer does.
+            if (method !== "code" && context !== null) {
+              await carryWaitlistedAddress(env, context, email, now);
+            }
             throw new APIError("FORBIDDEN", {
               message: "This address has no account, and joined the Waitlist.",
               code: waitlistedCode,
