@@ -4,7 +4,7 @@ import { CommandJump } from "@/components/batzar/command-jump";
 function CommandJumpPreview() {
   return (
     <div className="w-60 rounded-xl border border-sidebar-border bg-sidebar p-3 text-sidebar-foreground">
-      <CommandJump operator={true} loadDynamic={false} />
+      <CommandJump loadDynamic={false} />
     </div>
   );
 }
@@ -18,3 +18,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const SidebarTrigger: Story = {};
+
+export const PhoneTrigger: Story = {
+  render: () => <CommandJump phone loadDynamic={false} />,
+};

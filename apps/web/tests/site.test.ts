@@ -297,9 +297,16 @@ const useCaseSlugs = ["research", "one-repository", "fleet", "team", "open-sourc
 
 /**
  * The islands of the app shell: the sidebar's quick jump, account and theme menus, then a phone's
- * menu and theme menu.
+ * menu, search and theme menu.
  */
-const shellIslands = ["CommandJump", "AccountMenu", "ThemeToggle", "MobileNav", "ThemeToggle"];
+const shellIslands = [
+  "CommandJump",
+  "AccountMenu",
+  "ThemeToggle",
+  "MobileNav",
+  "CommandJump",
+  "ThemeToggle",
+];
 
 /** The names that the picker whose text field is `id` suggests, from the props of its island. */
 function suggestedBy(html: string, id: string): Array<string> {
@@ -861,6 +868,11 @@ describe("the sign-in area", () => {
     stopApi = api.stop;
     ({ site, stop: stopSite } = await startSite(undefined, api.origin));
   });
+
+  /** The searches the API was asked for so far. */
+  async function searched(): Promise<Array<string>> {
+    return z.array(z.string()).parse(await (await fetch(`${apiOrigin}/__stub/searches`)).json());
+  }
 
   async function brokenReadCount(): Promise<number> {
     const body = z
@@ -1999,6 +2011,95 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe(
       `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VNW`,
     );
+  });
+
+  test("searches one Project of the signed-in Owner, as JSON for the quick jump", async () => {
+    const before = (await searched()).length;
+    const path = `/projects/${projectId}/search`;
+    const response = await get(site, `${path}?q=${encodeURIComponent(" move ")}`, {
+      headers: signedIn,
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      tasks: [
+        {
+          id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC",
+          title: "Move to Astro",
+          // From the active Sessions of the Project: the API's hit does not say who holds it.
+          lease: { holder: "build-bot", expires_at: "2026-12-07T08:31:00.000Z" },
+        },
+        { id: expect.stringMatching(/^thr_/), title: "Move the docs" },
+      ],
+      discussions: [{ id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCB", title: "Why move?" }],
+      messages: [
+        {
+          id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VS1",
+          thread_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCB",
+          title: "Why move?",
+          type: "question",
+          author: "build-bot",
+          excerpt: "Shall we move <img src=x> on main?",
+          paged: false,
+        },
+        {
+          id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7",
+          thread_id: longId,
+          title: "A long talk",
+          type: "note",
+          author: "you",
+          excerpt: "I move it.",
+          paged: true,
+        },
+      ],
+      more: false,
+    });
+    // One search, of that Project only.
+    expect((await searched()).slice(before)).toEqual([
+      `/v1/projects/${projectId}/search?q=move&limit=50`,
+    ]);
+
+    const refusals = async (address: string, headers?: Record<string, string>) => {
+      const refused = await get(site, address, headers === undefined ? {} : { headers });
+      const body = z.object({ code: z.string(), message: z.string() }).parse(await refused.json());
+      return [refused.status, body.code, refused.headers.get("retry-after")];
+    };
+    expect(await refusals(`${path}?q=move`)).toEqual([401, "not_signed_in", null]);
+    // What the API would refuse is not asked of it, nor is anything for someone signed out.
+    for (const nothing of ["", "%20%2D", "a".repeat(501)]) {
+      expect(await refusals(`${path}?q=${nothing}`, signedIn)).toEqual([
+        400,
+        "invalid_search",
+        null,
+      ]);
+    }
+    expect(await searched()).toHaveLength(before + 1);
+    // A Project the Owner cannot read, one that is none, a limit reached and an API that fails.
+    expect(
+      await refusals("/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VZZ/search?q=move", signedIn),
+    ).toEqual([404, "project_not_found", null]);
+    expect(await refusals("/projects/nowhere/search?q=move", signedIn)).toEqual([
+      404,
+      "project_not_found",
+      null,
+    ]);
+    expect(
+      await refusals("/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/search?q=move", signedIn),
+    ).toEqual([429, "rate_limited", "60"]);
+    expect(
+      await refusals(`/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VD8/search?q=move`, signedIn),
+    ).toEqual([502, "search_failed", null]);
+  });
+
+  test("leads from a Message to the page of its long Thread that holds it", async () => {
+    const thread = `/projects/${projectId}/threads/${longId}`;
+    const late = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7";
+    const found = await get(site, `${thread}?message=${late}`, { headers: signedIn });
+    expect(found.status).toBe(303);
+    expect(found.headers.get("location")).toBe(`${thread}?after=cGFnZTI#${late}`);
+    // One that is not there leads to the Thread.
+    const missing = "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VZZ";
+    const none = await get(site, `${thread}?message=${missing}`, { headers: signedIn });
+    expect(none.headers.get("location")).toBe(`${thread}#${missing}`);
   });
 
   test("offers the export of a Project, passed on as the API streams it, and says why it is refused", async () => {

@@ -163,7 +163,12 @@ export function Agents({ page }: { page: AgentsPage }) {
               {active.map((agent) => {
                 const reach = reachOf(agent.scope, page);
                 return (
-                  <TableRow key={agent.id} data-agent={agent.id}>
+                  <TableRow
+                    key={agent.id}
+                    id={agent.id}
+                    data-agent={agent.id}
+                    className="scroll-mt-20 target:bg-accent"
+                  >
                     <TableCell className="px-4 py-2.5 whitespace-normal @2xl:px-5">
                       <button
                         type="button"

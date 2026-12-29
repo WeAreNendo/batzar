@@ -982,6 +982,54 @@ const addressedToOwner = [
 // to the Owner, read past its first page with the cursor `cGFnZTI`.
 const brokenId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VD8";
 const longId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6";
+/** What a search of the Project finds: two Tasks, a Discussion and Messages of several Authors. */
+const found = {
+  items: [
+    {
+      matched: "title",
+      excerpt: "**Move** to Astro",
+      thread: { ...discussion, id: taskId, kind: "task", title: "Move to Astro" },
+      ...author,
+    },
+    {
+      matched: "title",
+      excerpt: "**Move** the docs",
+      thread: { ...discussion, id: reviewedId, kind: "task", title: "Move the docs" },
+      ...author,
+    },
+    {
+      matched: "title",
+      excerpt: "Why **move**?",
+      thread: { ...discussion, title: "Why move?" },
+      ...author,
+    },
+    {
+      matched: "body",
+      excerpt: "Shall we **move** <img src=x> on `main`?",
+      thread: { ...discussion, title: "Why move?" },
+      message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VS1",
+      message_type: "question",
+      ...author,
+      author_id: "agt_stub",
+      author_kind: "agent",
+    },
+    {
+      matched: "body",
+      excerpt: "I **move** it.",
+      thread: { ...discussion, id: longId, title: "A long talk", message_count: 101 },
+      message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7",
+      message_type: "note",
+      ...author,
+      author_id: "own_stub",
+      author_kind: "owner",
+    },
+  ],
+  next_page: null,
+};
+
+/** The searches the API was asked for, as their path and query. */
+const searches: Array<string> = [];
+
 function longThread(after: string | null) {
   return {
     ...discussion,
@@ -1856,6 +1904,9 @@ export default {
     if (url.pathname === "/__stub/broken-reads" && request.method === "GET") {
       return Response.json({ count: brokenReads });
     }
+    if (url.pathname === "/__stub/searches" && request.method === "GET") {
+      return Response.json(searches);
+    }
     if (url.pathname === "/__stub/session-reads" && request.method === "GET") {
       return Response.json({ count: sessionReads });
     }
@@ -1911,6 +1962,15 @@ export default {
             "content-disposition": 'attachment; filename="website.batzar-export.jsonl"',
           },
         });
+      }
+      if (/^\/v1\/projects\/[^/]+\/search$/.test(url.pathname)) {
+        searches.push(`${url.pathname}${url.search}`);
+        if (url.pathname === `/v1/projects/${projectId}/search`) {
+          return Response.json(found);
+        }
+        return url.pathname === `/v1/projects/${otherId}/search`
+          ? error(429, "rate_limited", "Too many requests.", { "retry-after": "60" })
+          : Response.json({ code: "project_not_found" }, { status: 404 });
       }
       if (url.pathname === `/v1/projects/${otherId}/export`) {
         return error(429, "rate_limited", "This Project was exported 4 times in the last hour.", {
