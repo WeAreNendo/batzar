@@ -1,0 +1,32 @@
+---
+import { docsMenu, pageOf } from "../../docs.ts";
+
+// The groups of the menu of the Docs, with the current page underlined.
+interface Props {
+  path: string;
+}
+const { path } = Astro.props;
+---
+
+<nav aria-label="Docs" class="grid gap-7 text-sm">
+  {
+    docsMenu.map((group) => (
+      <div>
+        <p class="font-medium text-foreground">{group.title}</p>
+        <ul class="mt-2.5 grid gap-1 text-muted-foreground">
+          {group.links.map((link) => (
+            <li>
+              <a
+                href={link.href}
+                class="inline-block rounded-sm py-0.5 underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:text-foreground aria-[current=page]:underline pointer-coarse:py-2"
+                aria-current={pageOf(link) === path ? "page" : undefined}
+              >
+                {link.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))
+  }
+</nav>
