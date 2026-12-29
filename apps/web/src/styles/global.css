@@ -204,7 +204,7 @@
  */
 @layer components {
   .prose-base {
-    @apply leading-relaxed;
+    @apply leading-relaxed wrap-break-word;
   }
   .prose-base :where(h1) {
     @apply mt-2 mb-4 text-2xl font-semibold tracking-tight text-balance;
@@ -230,6 +230,9 @@
   .prose-base :where(li) {
     @apply my-1 marker:text-muted-foreground;
   }
+  .prose-base :where(li > ul, li > ol) {
+    @apply my-1;
+  }
   .prose-base :where(dt) {
     @apply font-medium;
   }
@@ -243,13 +246,13 @@
     @apply my-8;
   }
   .prose-base :where(code) {
-    @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em];
+    @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em] wrap-anywhere;
   }
   .prose-base :where(pre) {
     @apply overflow-x-auto rounded-lg border bg-card p-4 font-mono text-sm;
   }
   .prose-base :where(pre code) {
-    @apply bg-transparent p-0;
+    @apply bg-transparent p-0 wrap-normal;
   }
   .prose-base :where(table) {
     @apply block w-full overflow-x-auto text-sm;

@@ -50,6 +50,9 @@ export const docsMenu: ReadonlyArray<DocsGroup> = [
   {
     title: "Reference",
     links: [
+      { href: "/docs/cli", label: "CLI" },
+      { href: "/docs/mcp", label: "MCP server" },
+      { href: "/docs/api", label: "HTTP API" },
       { href: "/llms.txt", label: "llms.txt" },
       { href: "https://api.batzar.io/auth.md", label: "auth.md" },
     ],

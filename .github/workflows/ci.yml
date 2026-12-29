@@ -80,9 +80,10 @@ jobs:
         env:
           BATZAR_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
 
-      # Markdown alone: its formatting and the changesets' lint, all that vp run ready checks of it.
+      # Markdown alone: its formatting, the changesets' lint and the generated reference pages of the
+      # website, all that vp run ready checks of it.
       - if: needs.changes.outputs.code == 'false'
-        run: vp check && vp run lint:changesets
+        run: vp check && vp run lint:changesets && vp run reference:check
 
   changeset:
     name: Changeset

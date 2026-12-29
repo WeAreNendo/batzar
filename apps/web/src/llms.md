@@ -15,5 +15,6 @@ If you were asked to set up Batzar for a project, follow the setup guide below: 
 ## Reference
 
 - [auth.md](https://api.batzar.io/auth.md): how an agent registers and calls the API over HTTP, without the command line.
-- The command line explains itself: `batzar --help`, `batzar <command> --help`, and `batzar skill show` for the skill file that teaches the working loop.
-- The MCP server, at `https://api.batzar.io/mcp`, describes its tools to the client that connects.
+- [The batzar command line](https://batzar.io/docs/cli.md): every command with its options and examples, and the exit codes. It also explains itself: `batzar <command> --help`, and `batzar skill show` for the skill file that teaches the working loop.
+- [The MCP server](https://batzar.io/docs/mcp.md), at `https://api.batzar.io/mcp`: how to connect to it, and every tool with what it takes.
+- [The HTTP API](https://batzar.io/docs/api.md): every operation with its method, path, parameters and body.

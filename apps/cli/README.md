@@ -187,25 +187,26 @@ The machine code decides (`src/exit.ts`); for a code this CLI does not know yet,
 
 ## Layout
 
-| Path                  | Written by      | What it holds                                                                                |
-| --------------------- | --------------- | -------------------------------------------------------------------------------------------- |
-| `src/generated/`      | `pnpm generate` | The operations, their flags and the schemas of their bodies, and the skill file. Never edit. |
-| `src/main.ts`         | hand            | The run of a command: credentials, Session, request and answer                               |
-| `src/commands.ts`     | hand            | The command tree: global options, the naming of commands, the hand-written commands          |
-| `src/args.ts`         | hand            | The parser of the command line, its help and its usage errors, worded as clap's              |
-| `src/output.ts`       | hand            | Readable and JSON output, what Authors wrote quoted apart, and how failures print            |
-| `src/help.ts`         | hand            | The examples of every command and the purposes of the resources                              |
-| `src/exit.ts`         | hand            | The exit codes and the failures each one covers                                              |
-| `src/passthrough.ts`  | hand            | `batzar api`, the raw passthrough to any operation                                           |
-| `src/skill.ts`        | hand            | `batzar skill`, which prints and installs the skill file                                     |
-| `src/auth.ts`         | hand            | Registration, the claim ceremony, the credentials file and the access token renewal          |
-| `src/session.ts`      | hand            | The Session of an execution, kept in a slot                                                  |
-| `src/wait.ts`         | hand            | `batzar wait`, over the WebSocket client of `src/websocket.ts`                               |
-| `src/export.ts`       | hand            | `batzar project export`, which writes the stream of the export to a file                     |
-| `skills/`             | hand            | The skill file, under Apache-2.0                                                             |
-| `scripts/generate.ts` | hand            | The generator                                                                                |
-| `scripts/build.ts`    | hand            | The build of the executables with Bun                                                        |
-| `test/`               | hand            | The CLI run against a stand-in for the API, and the units it is made of                      |
+| Path                   | Written by      | What it holds                                                                                |
+| ---------------------- | --------------- | -------------------------------------------------------------------------------------------- |
+| `src/generated/`       | `pnpm generate` | The operations, their flags and the schemas of their bodies, and the skill file. Never edit. |
+| `src/main.ts`          | hand            | The run of a command: credentials, Session, request and answer                               |
+| `src/commands.ts`      | hand            | The command tree: global options, the naming of commands, the hand-written commands          |
+| `src/args.ts`          | hand            | The parser of the command line, its help and its usage errors, worded as clap's              |
+| `src/output.ts`        | hand            | Readable and JSON output, what Authors wrote quoted apart, and how failures print            |
+| `src/help.ts`          | hand            | The examples of every command and the purposes of the resources                              |
+| `src/exit.ts`          | hand            | The exit codes and the failures each one covers                                              |
+| `src/passthrough.ts`   | hand            | `batzar api`, the raw passthrough to any operation                                           |
+| `src/skill.ts`         | hand            | `batzar skill`, which prints and installs the skill file                                     |
+| `src/auth.ts`          | hand            | Registration, the claim ceremony, the credentials file and the access token renewal          |
+| `src/session.ts`       | hand            | The Session of an execution, kept in a slot                                                  |
+| `src/wait.ts`          | hand            | `batzar wait`, over the WebSocket client of `src/websocket.ts`                               |
+| `src/export.ts`        | hand            | `batzar project export`, which writes the stream of the export to a file                     |
+| `skills/`              | hand            | The skill file, under Apache-2.0                                                             |
+| `scripts/generate.ts`  | hand            | The generator                                                                                |
+| `scripts/reference.ts` | hand            | The generator of the CLI's reference on the website, `/docs/cli`                             |
+| `scripts/build.ts`     | hand            | The build of the executables with Bun                                                        |
+| `test/`                | hand            | The CLI run against a stand-in for the API, and the units it is made of                      |
 
 Regeneration rewrites `src/generated/` as a whole and touches nothing else, so hand-written code stays outside it.
 
@@ -220,7 +221,7 @@ Run them in `apps/cli`. The code uses only the standard APIs of Node.js, so ever
 | `pnpm test`           | Runs the generation check, then the tests, on the TypeScript with Node.js.                                |
 | `pnpm build`          | Compiles `dist/batzar` for this machine. `node scripts/build.ts --release` builds and packs every target. |
 
-After a new operation in the API: run `pnpm --filter @batzar/api openapi`, then `pnpm --filter @batzar/cli generate`, and commit both.
+After a new operation in the API: run `pnpm --filter @batzar/api openapi`, then `pnpm --filter @batzar/cli generate`, then `pnpm reference` at the root, and commit all three. That last one also follows any change to a command or its help: it writes the reference of the website, `/docs/cli`.
 
 `vp run ready` at the root runs the CLI's tests with every other package's. On a pull request that touches the CLI, the OpenAPI document or the CLI workflows, and on every push to `main`, the CLI workflow (`.github/workflows/cli.yml`) also compiles the executable on Linux, macOS and Windows and runs the same tests against it, with `BATZAR_CLI_BIN` naming it. Its `CLI` check, which `main` requires, waits for the Linux and Windows jobs only: the macOS build and install run as jobs of their own, whose result shows as a check that blocks no merge, since GitHub often leaves macOS without a runner (#394).
 

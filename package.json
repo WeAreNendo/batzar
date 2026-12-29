@@ -6,11 +6,13 @@
   "type": "module",
   "scripts": {
     "ready": "vp run ready:ci",
-    "ready:ci": "vp check && vp run lint:changesets && vp run -r typecheck && vp run -r test",
+    "ready:ci": "vp check && vp run lint:changesets && vp run reference:check && vp run -r typecheck && vp run -r test",
     "lint:changesets": "node scripts/lint-changesets.ts",
+    "reference": "node apps/cli/scripts/reference.ts && node apps/api/scripts/reference.ts",
+    "reference:check": "node apps/cli/scripts/reference.ts --check && node apps/api/scripts/reference.ts --check",
     "typecheck": "tsc --noEmit",
     "test": "vp test",
-    "version-packages": "changeset version",
+    "version-packages": "changeset version && pnpm reference",
     "release": "node scripts/release.ts"
   },
   "devDependencies": {
