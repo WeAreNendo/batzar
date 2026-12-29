@@ -1,0 +1,53 @@
+---
+import type { TaskRow } from "../auth/overview.ts";
+import { openDependencies } from "../auth/tasks.ts";
+import ActorName from "./ActorName.astro";
+import RelativeTime from "./RelativeTime.astro";
+import { remaining } from "@/components/batzar/badges";
+
+// Who holds a Task and how long its Lease lasts, or what a waiting Task waits for; a dash otherwise,
+// which a narrow table leaves out.
+interface Props {
+  row: TaskRow;
+  now: Date;
+}
+
+const { row, now } = Astro.props;
+const { task, word, lapsing } = row;
+const { lease, waiting_on: gates = [] } = task;
+const left = lease === undefined ? "" : remaining(new Date(lease.expires_at), now);
+
+const waits = word === "Waiting";
+const opens = waits ? gates.find((gate) => gate.kind === "date")?.at : undefined;
+const dependencies = waits ? openDependencies(task) : 0;
+const awaited = [
+  dependencies > 0 && (dependencies === 1 ? "1 Task" : `${dependencies} Tasks`),
+  waits && gates.some((gate) => gate.kind === "question") && "an answer",
+].filter((what) => what !== false);
+---
+
+{
+  lease !== undefined ? (
+    <span>
+      <ActorName
+        name={lease.agent_handle}
+        id={lease.agent_id}
+        kind={lease.agent_kind ?? "agent"}
+        standing={lease.agent_standing}
+      />
+      <span class="tabular-nums">{lapsing ? `, lapses in ${left}` : `, ${left} left`}</span>
+    </span>
+  ) : opens !== undefined || awaited.length > 0 ? (
+    <span>
+      {awaited.length > 0 && `Waits for ${awaited.join(" and ")}`}
+      {awaited.length > 0 && opens !== undefined && ", opens "}
+      {awaited.length === 0 && "Opens "}
+      {opens !== undefined && <RelativeTime date={opens} prefix="on" />}
+    </span>
+  ) : (
+    <span class="hidden @xl:inline">
+      <span aria-hidden="true">–</span>
+      <span class="sr-only">none</span>
+    </span>
+  )
+}

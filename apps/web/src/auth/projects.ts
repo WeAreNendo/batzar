@@ -95,6 +95,8 @@ export const Thread = z.object({
   last_message_at: z.string(),
 });
 
+export type Thread = z.infer<typeof Thread>;
+
 export const ThreadPage = z.object({ items: z.array(Thread), next_page: z.string().nullable() });
 
 export const Link = z.object({ type: z.string(), url: z.string(), title: z.string().optional() });
@@ -197,6 +199,8 @@ export const ActiveSession = z.object({
   last_activity_at: z.string(),
   leases: z.array(z.object({ task_id: z.string(), expires_at: z.string() })),
 });
+
+export type ActiveSession = z.infer<typeof ActiveSession>;
 
 export const SessionPage = z.object({
   items: z.array(ActiveSession),
