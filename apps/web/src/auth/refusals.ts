@@ -30,6 +30,9 @@ const codeRefusals = new Map([
   ["code_not_sent", "The code could not be sent. Try again in a moment."],
 ]);
 
+/** What the page says of a code that has outlived its time, typed or not. */
+export const codeExpired = "This code has expired. Send a new one.";
+
 /** The refusal to send a code. */
 export function codeRefusal(refused: Refused): string {
   return codeRefusals.get(refused.code ?? "") ?? refused.message;
@@ -43,7 +46,7 @@ export function wrongCodeRefusal(refused: Refused, expired: boolean): string {
   switch (refused.code) {
     case "invalid_code":
       return expired
-        ? "This code has expired. Ask for a new one."
+        ? codeExpired
         : "This code is wrong, or was used already. Check the last email from Batzar, then try again.";
     case "too_many_attempts":
       return refused.status === 429

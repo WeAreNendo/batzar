@@ -154,7 +154,7 @@ async function openSignIn(search = ""): Promise<void> {
 async function askForCode(search = ""): Promise<void> {
   await openSignIn(search);
   await pass();
-  await userEvent.click(button("Email me a code instead"));
+  await userEvent.click(button("Email me a code"));
   await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test");
   await userEvent.click(button("Send the code"));
 }
@@ -173,10 +173,12 @@ describe("the ways to sign in", () => {
     expect(ways.map((way) => way.textContent)).toEqual([
       "Continue with GitHub",
       "Continue with Google",
-      "Sign in with a passkey",
-      "Email me a code instead",
+      "Use a passkey",
+      "Email me a code",
     ]);
-    expect(screen.getByText("Checking this browser in the background…")).toBeTruthy();
+    // The check runs, and says nothing of it.
+    await waitFor(() => turnstile.options());
+    expect(screen.queryByText(/browser|Turnstile|person/)).toBeNull();
     for (const way of ways) {
       expect(way.getAttribute("aria-disabled")).not.toBe("true");
       expect(way.hasAttribute("disabled")).toBe(false);
@@ -192,17 +194,16 @@ describe("the ways to sign in", () => {
     replies.set("/auth/providers", { body: { providers: [] } });
     await openSignIn();
     expect(screen.getAllByRole("button").map((way) => way.textContent)).toEqual([
-      "Sign in with a passkey",
-      "Email me a code instead",
+      "Use a passkey",
+      "Email me a code",
     ]);
-    expect(screen.queryByText("already have an account")).toBeNull();
   });
 
   test("say so when the providers could not be read, and leave the others", async () => {
     replies.set("/auth/providers", "offline");
     await openSignIn();
     expect(screen.getByText(/GitHub and Google could not be loaded/)).toBeTruthy();
-    expect(button("Sign in with a passkey")).toBeTruthy();
+    expect(button("Use a passkey")).toBeTruthy();
   });
 });
 
@@ -283,7 +284,7 @@ describe("a sign-in with a provider", () => {
     cleanup();
     await openSignIn("?error=sign_in_cancelled");
     expect(window.location.search).toBe("?next=%2Fclaim%3Fattempt%3Dclk_1");
-    await userEvent.click(button("Sign in with a passkey"));
+    await userEvent.click(button("Use a passkey"));
     await waitFor(() => expect(left.at(-1)).toBe("/claim?attempt=clk_1"));
   });
 });
@@ -293,7 +294,7 @@ describe("a sign-in with a passkey", () => {
     const response = { id: "credential", authenticatorAttachment: "platform" };
     webauthn.prompt = () => Promise.resolve(response);
     await openSignIn();
-    await userEvent.click(button("Sign in with a passkey"));
+    await userEvent.click(button("Use a passkey"));
     await waitFor(() => expect(left).toEqual(["/home"]));
     expect(sentTo("/auth/passkey/verify")).toEqual([{ response }]);
     expect(localStorage.getItem("batzar-passkey-offered")).toBe("yes");
@@ -303,7 +304,7 @@ describe("a sign-in with a passkey", () => {
     webauthn.prompt = () =>
       Promise.resolve({ id: "credential", authenticatorAttachment: "cross-platform" });
     await openSignIn();
-    await userEvent.click(button("Sign in with a passkey"));
+    await userEvent.click(button("Use a passkey"));
     await waitFor(() => expect(left).toEqual(["/home"]));
     expect(localStorage.getItem("batzar-passkey-offered")).toBeNull();
   });
@@ -328,7 +329,7 @@ describe("a sign-in with a passkey", () => {
   ] as Array<[string, Reply, string]>)("is refused by %s", async (path, reply, message) => {
     replies.set(path, reply);
     await openSignIn();
-    await userEvent.click(button("Sign in with a passkey"));
+    await userEvent.click(button("Use a passkey"));
     expect(await alert()).toBe(message);
     expect(left).toEqual([]);
   });
@@ -336,10 +337,10 @@ describe("a sign-in with a passkey", () => {
   test("says when the prompt was closed, or the browser has no passkeys", async () => {
     webauthn.prompt = () => Promise.reject(new DOMException("Closed", "NotAllowedError"));
     await openSignIn();
-    await userEvent.click(button("Sign in with a passkey"));
+    await userEvent.click(button("Use a passkey"));
     expect(await alert()).toBe("The passkey prompt was closed or timed out.");
     webauthn.supported = false;
-    await userEvent.click(button("Sign in with a passkey"));
+    await userEvent.click(button("Use a passkey"));
     await waitFor(async () =>
       expect(await alert()).toBe("This browser cannot use passkeys. Sign in another way."),
     );
@@ -350,7 +351,7 @@ describe("a sign-in with an emailed code", () => {
   test("works from the keyboard alone, and offers a passkey the first time", async () => {
     await openSignIn();
     await pass();
-    button("Email me a code instead").focus();
+    button("Email me a code").focus();
     await userEvent.keyboard("{Enter}");
     const email = screen.getByLabelText("Email address");
     expect(document.activeElement).toBe(email);
@@ -382,9 +383,12 @@ describe("a sign-in with an emailed code", () => {
 
   test("waits for Turnstile, then sends the code by itself", async () => {
     await openSignIn();
-    await userEvent.click(button("Email me a code instead"));
+    await userEvent.click(button("Email me a code"));
     await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test{Enter}");
-    expect(button("Sending once the check passes…").getAttribute("aria-disabled")).toBe("true");
+    expect(button("Sending…").getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByRole("status").textContent).toBe(
+      "Checking this browser first: the emailed code waits for it, and goes on by itself.",
+    );
     expect(sentTo("/auth/code")).toEqual([]);
     await pass("late");
     expect(await screen.findByLabelText("Code")).toBeTruthy();
@@ -393,13 +397,13 @@ describe("a sign-in with an emailed code", () => {
 
   test("left while it waits for Turnstile, sends nothing and frees the other ways", async () => {
     await openSignIn();
-    await userEvent.click(button("Email me a code instead"));
+    await userEvent.click(button("Email me a code"));
     await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test{Enter}");
     await userEvent.click(button("All the ways to sign in"));
     await pass();
-    expect(document.activeElement).toBe(button("Email me a code instead"));
+    expect(document.activeElement).toBe(button("Email me a code"));
     expect(sentTo("/auth/code")).toEqual([]);
-    await userEvent.click(button("Sign in with a passkey"));
+    await userEvent.click(button("Use a passkey"));
     await waitFor(() => expect(left).toEqual(["/home"]));
   });
 
@@ -528,7 +532,35 @@ describe("a sign-in with an emailed code", () => {
     const sent = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(sent + 5 * 60_000);
     await typeCode();
-    expect(await alert()).toBe("This code has expired. Ask for a new one.");
+    expect(await alert()).toBe("This code has expired. Send a new one.");
+  });
+
+  test("says once that a code has expired, in place of how long it works", async () => {
+    replies.set("/auth/code", { body: { sent: true, expires_in: 120 } });
+    await askForCode();
+    await screen.findByLabelText("Code");
+    const note = document.getElementById("code-note");
+    expect(note?.textContent).toBe(
+      "We sent 6 digits to ada@example.test. They work for 2 minutes.",
+    );
+    expect(note?.getAttribute("aria-live")).toBe("polite");
+
+    const sent = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(sent + 2 * 60_000);
+    await waitFor(() => expect(note?.textContent).toBe("This code has expired. Send a new one."), {
+      timeout: 2000,
+    });
+    // Typed all the same, it is refused in the same words, which the page does not say twice.
+    replies.set("/auth/code/verify", refusal(400, "invalid_code"));
+    await typeCode();
+    expect(await alert()).toBe("This code has expired. Send a new one.");
+    expect(screen.getAllByText("This code has expired. Send a new one.")).toHaveLength(1);
+
+    clock.mockRestore();
+    await userEvent.click(button("Send a new code"));
+    await pass("token-2");
+    await screen.findByText(/A new code is on its way/);
+    expect(note?.textContent).toContain("They work for 2 minutes.");
   });
 
   test("sends another code from the same step, with a new token", async () => {
@@ -550,9 +582,10 @@ describe("Turnstile", () => {
     await openSignIn();
     await waitFor(() => turnstile.options());
     act(() => turnstile.options()["error-callback"]());
-    expect(screen.getByRole("status").textContent).toContain("Only the emailed code needs it.");
+    expect(screen.queryByText(/Only the emailed code/)).toBeNull();
     expect(button("Continue with GitHub").getAttribute("aria-disabled")).not.toBe("true");
-    await userEvent.click(button("Email me a code instead"));
+    await userEvent.click(button("Email me a code"));
+    expect(screen.getByRole("status").textContent).toContain("Only the emailed code needs it.");
     await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test{Enter}");
     act(() => turnstile.options()["error-callback"]());
     expect(await alert()).toBe(
@@ -566,7 +599,7 @@ describe("Turnstile", () => {
   test("that cannot load, or has no key, says so to whoever asks for a code", async () => {
     turnstile.loads = false;
     await openSignIn();
-    await userEvent.click(button("Email me a code instead"));
+    await userEvent.click(button("Email me a code"));
     await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test{Enter}");
     expect(await alert()).toBe(
       "The check that you are a person could not load. Try again, or sign in another way.",
@@ -585,9 +618,26 @@ describe("Turnstile", () => {
     );
   });
 
+  test("that wants an interaction shows it in the step of the code, not before", async () => {
+    await openSignIn();
+    await waitFor(() => turnstile.options());
+    const place = document.querySelector("[data-turnstile]");
+    act(() => turnstile.options()["before-interactive-callback"]());
+    expect(screen.queryByText(/Confirm below/)).toBeNull();
+    expect(place?.closest(".invisible")).toBeTruthy();
+    await userEvent.click(button("Email me a code"));
+    expect(screen.getByRole("status").textContent).toBe(
+      "Confirm below that you are a person. Only the emailed code waits for it.",
+    );
+    // The same place: Turnstile showed itself in it before the step opened.
+    expect(document.querySelector("[data-turnstile]")).toBe(place);
+    expect(place?.closest(".invisible")).toBeNull();
+  });
+
   test("that wants an interaction says where, and a token that expires is not used", async () => {
     await openSignIn();
     await pass("old");
+    await userEvent.click(button("Email me a code"));
     act(() => turnstile.options()["expired-callback"]());
     act(() => turnstile.options()["before-interactive-callback"]());
     expect(screen.getByRole("status").textContent).toBe(
@@ -595,7 +645,6 @@ describe("Turnstile", () => {
     );
     act(() => turnstile.options()["after-interactive-callback"]());
     await pass("fresh");
-    await userEvent.click(button("Email me a code instead"));
     await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test{Enter}");
     await screen.findByLabelText("Code");
     expect(sentTo("/auth/code")).toEqual([{ email: "ada@example.test", turnstile_token: "fresh" }]);
@@ -636,7 +685,10 @@ describe("leaving a note on the Waitlist after signing in", () => {
     await fill();
     await waitFor(() => expect(turnstile.options().action).toBe("waitlist"));
     await userEvent.click(button("Save note"));
-    expect(button("Saving once the check passes…")).toBeTruthy();
+    expect(button("Saving note…")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Checking this browser first: your note waits for it, and goes on by itself.",
+    );
     expect(sentTo("/auth/waitlist")).toEqual([]);
     await pass();
     expect(await screen.findByText("Saved for ada@example.test")).toBeTruthy();
@@ -759,13 +811,19 @@ describe("local development one-click sign-in", () => {
 });
 
 describe("Wave 4 returning entry, device label, and joined hub", () => {
-  test("highlights the last-used sign-in method from localStorage", async () => {
-    localStorage.setItem("batzar-last-sign-in", "passkey");
-    await openSignIn();
-    expect(screen.getByRole("button", { name: /Sign in with a passkey/ }).textContent).toContain(
-      "Last used",
-    );
-  });
+  test.each(["github", "google", "passkey", "code"])(
+    "says which way was used last (%s), on a button like the others",
+    async (method) => {
+      localStorage.setItem("batzar-last-sign-in", method);
+      await openSignIn();
+      const ways = screen.getAllByRole("button");
+      expect(ways).toHaveLength(4);
+      expect(new Set(ways.map((way) => way.className)).size).toBe(1);
+      expect(ways.filter((way) => way.textContent?.endsWith("Last used"))).toEqual([
+        ways[["github", "google", "passkey", "code"].indexOf(method)],
+      ]);
+    },
+  );
 
   test("forwards an optional device label when creating a passkey on offer", async () => {
     render(<PasskeyOffer next="/home" />);

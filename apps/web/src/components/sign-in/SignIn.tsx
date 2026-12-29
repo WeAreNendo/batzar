@@ -1,5 +1,5 @@
 import { ArrowLeftIcon, FingerprintIcon, MailIcon, UserRoundIcon } from "lucide-react";
-import type { ComponentType, FormEvent } from "react";
+import type { ComponentProps, ComponentType, FormEvent } from "react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { call } from "../../auth/client.ts";
 import {
@@ -11,6 +11,7 @@ import {
 import { signInWithPasskey } from "../../auth/passkeys.ts";
 import {
   checkRefusal,
+  codeExpired,
   codeRefusal,
   providerRefusal,
   providerReturn,
@@ -50,11 +51,11 @@ function saveLastMethod(method: SignInMethod): void {
   }
 }
 
-function formatCountdown(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins)}:${String(secs).padStart(2, "0")}`;
+/** How long a code works, in words: "5 minutes". */
+function durationOf(milliseconds: number): string {
+  const seconds = Math.round(milliseconds / 1000);
+  const [count, unit] = seconds < 60 ? [seconds, "second"] : [Math.floor(seconds / 60), "minute"];
+  return `${String(count)} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 /** The providers this page knows how to show, in its order (ADR-0032). */
@@ -68,8 +69,8 @@ type Provider = (typeof knownProviders)[number];
 type Step =
   | { name: "ways" }
   | { name: "email"; email: string }
-  // When the code stops working, by this browser's clock.
-  | { name: "code"; email: string; expiresAt: number };
+  // How long the code works, and when it stops, by this browser's clock.
+  | { name: "code"; email: string; lifetime: number; expiresAt: number };
 
 type LocalDevOwner = {
   readonly id: string;
@@ -154,6 +155,26 @@ function lifetimeOf(body: unknown): number {
   return seconds * 1000;
 }
 
+/** One way to sign in: all alike, the one used last on this browser with a word at its end. */
+function Way({
+  lastUsed,
+  children,
+  ...props
+}: Omit<ComponentProps<typeof Action>, "className" | "variant"> & { lastUsed: boolean }) {
+  return (
+    <Action
+      variant="outline"
+      className="justify-start max-[22.5rem]:gap-2 max-[22.5rem]:px-3"
+      {...props}
+    >
+      <span>{children}</span>
+      {lastUsed && props.working !== true && (
+        <span className="ml-auto text-xs font-normal text-muted-foreground">Last used</span>
+      )}
+    </Action>
+  );
+}
+
 /**
  * Sign-in and sign-up, in the order of ADR-0032: GitHub, Google, a passkey, then a code sent by
  * email as the way back. Only the code waits for Turnstile, and it may be asked for before the
@@ -165,7 +186,8 @@ export function SignIn() {
   const [error, setError] = useState<string | undefined>();
   const [notice, setNotice] = useState<string | undefined>();
   const lastMethod = useSyncExternalStore(subscribeClient, readLastMethod, () => undefined);
-  const [secondsLeft, setSecondsLeft] = useState(300);
+  // The code that ran out while the page waited for it, by when it stopped working.
+  const [lapsed, setLapsed] = useState<number | undefined>();
   // Undefined until the API has said which are offered.
   const [offered, setOffered] = useState<Array<Provider> | undefined>();
   const [localOwners, setLocalOwners] = useState<Array<LocalDevOwner>>([]);
@@ -218,10 +240,13 @@ export function SignIn() {
     if (codeExpiresAt === undefined) {
       return;
     }
-    const update = () =>
-      setSecondsLeft(Math.max(0, Math.ceil((codeExpiresAt - Date.now()) / 1000)));
-    update();
-    const timer = window.setInterval(update, 1000);
+    // Rather than one long timer, which a sleeping computer holds back.
+    const timer = window.setInterval(() => {
+      if (Date.now() >= codeExpiresAt) {
+        window.clearInterval(timer);
+        setLapsed(codeExpiresAt);
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [codeExpiresAt]);
 
@@ -314,8 +339,7 @@ export function SignIn() {
         return codeRefusal(sent);
       }
       const lifetime = lifetimeOf(sent.body);
-      setSecondsLeft(Math.max(0, Math.ceil(lifetime / 1000)));
-      show({ name: "code", email, expiresAt: Date.now() + lifetime });
+      show({ name: "code", email, lifetime, expiresAt: Date.now() + lifetime });
       setNotice(again ? "A new code is on its way. Only this one works now." : undefined);
       return undefined;
     });
@@ -353,12 +377,10 @@ export function SignIn() {
     });
   }
 
-  const sending = turnstile.check === "passed" ? "Sending…" : "Sending once the check passes…";
-
   return (
-    <div ref={root} data-island="sign-in" className="mt-7">
+    <div ref={root} data-island="sign-in">
       {step.name === "ways" ? (
-        <div className="grid gap-5">
+        <div className="mt-7 grid gap-5">
           <Refusal>{error}</Refusal>
           {localOwners.length > 0 ? (
             <div
@@ -396,85 +418,61 @@ export function SignIn() {
               })}
             </div>
           ) : null}
-          {offered === undefined || offered.length > 0 ? (
-            <div
-              className="grid gap-2"
-              aria-busy={offered === undefined || undefined}
-              data-providers
-            >
-              {offered === undefined
-                ? knownProviders.map(({ id }) => <Skeleton key={id} className="h-11 rounded-lg" />)
-                : offered.map((provider) => (
-                    <Action
-                      key={provider.id}
-                      variant={lastMethod === provider.id ? "default" : "outline"}
-                      className="justify-start"
-                      icon={<provider.Mark />}
-                      working={busy === provider.id}
-                      disabled={busy !== undefined}
-                      onClick={() => withProvider(provider)}
-                    >
-                      <span>
+          <div className="grid gap-2">
+            {offered === undefined || offered.length > 0 ? (
+              <div
+                className="grid gap-2"
+                aria-busy={offered === undefined || undefined}
+                data-providers
+              >
+                {offered === undefined
+                  ? knownProviders.map(({ id }) => (
+                      <Skeleton key={id} className="h-11 rounded-lg" />
+                    ))
+                  : offered.map((provider) => (
+                      <Way
+                        key={provider.id}
+                        icon={<provider.Mark />}
+                        lastUsed={lastMethod === provider.id}
+                        working={busy === provider.id}
+                        disabled={busy !== undefined}
+                        onClick={() => withProvider(provider)}
+                      >
                         {busy === provider.id
                           ? `Opening ${provider.name}…`
                           : `Continue with ${provider.name}`}
-                      </span>
-                      {lastMethod === provider.id && (
-                        <span className="ml-auto rounded-md border border-current/25 px-1.5 py-0.5 text-[11px] font-medium">
-                          Last used
-                        </span>
-                      )}
-                    </Action>
-                  ))}
-            </div>
-          ) : null}
-          {providersUnread ? (
-            <p className="text-sm text-muted-foreground">
-              Sign-in with GitHub and Google could not be loaded. Reload the page to see it.
-            </p>
-          ) : null}
-          {offered?.length === 0 ? null : (
-            <p className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-              or use device or email
-            </p>
-          )}
-          <Action
-            variant={lastMethod === "passkey" ? "default" : "secondary"}
-            className="justify-start"
-            icon={<FingerprintIcon />}
-            working={busy === "passkey"}
-            disabled={busy !== undefined}
-            onClick={withPasskey}
-          >
-            <span>
-              {busy === "passkey" ? "Waiting for your passkey…" : "Sign in with a passkey"}
-            </span>
-            {lastMethod === "passkey" && (
-              <span className="ml-auto rounded-md border border-current/25 px-1.5 py-0.5 text-[11px] font-medium">
-                Last used
-              </span>
-            )}
-          </Action>
-          <Action
-            variant={lastMethod === "code" ? "default" : "ghost"}
-            className={
-              lastMethod === "code" ? "justify-start" : "justify-start text-muted-foreground"
-            }
-            icon={<MailIcon />}
-            disabled={busy !== undefined}
-            onClick={() => show({ name: "email", email: "" })}
-            data-step-focus
-          >
-            <span>Email me a code instead</span>
-            {lastMethod === "code" && (
-              <span className="ml-auto rounded-md border border-current/25 px-1.5 py-0.5 text-[11px] font-medium">
-                Last used
-              </span>
-            )}
-          </Action>
+                      </Way>
+                    ))}
+              </div>
+            ) : null}
+            {providersUnread ? (
+              <p className="mb-2 text-sm text-muted-foreground">
+                Sign-in with GitHub and Google could not be loaded. Reload the page to see it.
+              </p>
+            ) : null}
+            <Way
+              icon={<FingerprintIcon />}
+              lastUsed={lastMethod === "passkey"}
+              working={busy === "passkey"}
+              disabled={busy !== undefined}
+              onClick={withPasskey}
+            >
+              {busy === "passkey" ? "Waiting for your passkey…" : "Use a passkey"}
+            </Way>
+            <Way
+              icon={<MailIcon />}
+              lastUsed={lastMethod === "code"}
+              disabled={busy !== undefined}
+              onClick={() => show({ name: "email", email: "" })}
+              data-step-focus
+            >
+              Email me a code
+            </Way>
+          </div>
         </div>
       ) : (
-        <div>
+        // Each of these steps has a title of its own, in place of the page's (`sign-in.astro`).
+        <div data-code-steps>
           <Button
             variant="ghost"
             className="-ml-2.5 text-muted-foreground"
@@ -491,7 +489,7 @@ export function SignIn() {
                 sendCode(String(new FormData(event.currentTarget).get("email") ?? "").trim());
               }}
             >
-              <h2 className="text-lg font-semibold tracking-tight">Email me a code</h2>
+              <h1 className="text-2xl font-semibold tracking-tight">Email me a code</h1>
               <FieldGroup className="mt-4">
                 <Refusal>{error}</Refusal>
                 <Field>
@@ -509,14 +507,13 @@ export function SignIn() {
                     aria-describedby="email-note"
                     data-step-focus
                   />
-                  <FieldDescription id="email-note">
-                    We send 6 digits, which work for 5 minutes. Your account is stored in the
-                    European Union.
-                  </FieldDescription>
                 </Field>
                 <Action type="submit" working={busy === "send"} disabled={busy !== undefined}>
-                  {busy === "send" ? sending : "Send the code"}
+                  {busy === "send" ? "Sending…" : "Send the code"}
                 </Action>
+                <FieldDescription id="email-note">
+                  We send 6 digits. Your account is stored in the European Union.
+                </FieldDescription>
               </FieldGroup>
             </form>
           ) : (
@@ -525,14 +522,23 @@ export function SignIn() {
               className="mt-4"
               onSubmit={(event) => verifyCode(event, step.email, step.expiresAt)}
             >
-              <h2 className="text-lg font-semibold tracking-tight">Check your email</h2>
-              <p className="mt-1 text-sm text-pretty text-muted-foreground">
-                A 6-digit code is on its way to{" "}
-                <span className="wrap-anywhere text-foreground">{step.email}</span>. It works for{" "}
-                <span className="tabular-nums text-foreground">
-                  {secondsLeft > 0 ? formatCountdown(secondsLeft) : "0:00"}
-                </span>{" "}
-                and 3 attempts.
+              <h1 className="text-2xl font-semibold tracking-tight">Check your email</h1>
+              {/* Read again when the code runs out, which changes it once. */}
+              <p
+                id="code-note"
+                aria-live="polite"
+                className="mt-1.5 text-sm text-pretty text-muted-foreground"
+              >
+                {lapsed !== step.expiresAt ? (
+                  <>
+                    We sent 6 digits to{" "}
+                    <span className="wrap-anywhere text-foreground">{step.email}</span>. They work
+                    for {durationOf(step.lifetime)}.
+                  </>
+                ) : (
+                  // The refusal of an expired code says the same, in its own place.
+                  error !== codeExpired && codeExpired
+                )}
               </p>
               <FieldGroup className="mt-4">
                 <Refusal>{error}</Refusal>
@@ -551,6 +557,7 @@ export function SignIn() {
                     pattern="\s*(\d\s*){6}"
                     title="The 6 digits of the code"
                     required
+                    aria-describedby="code-note"
                     className="h-12 text-center font-mono text-xl tracking-[0.4em] md:text-xl"
                     data-step-focus
                   />
@@ -566,11 +573,11 @@ export function SignIn() {
                     disabled={busy !== undefined}
                     onClick={() => sendCode(step.email)}
                   >
-                    {busy === "send" ? sending : "Send a new code"}
+                    {busy === "send" ? "Sending…" : "Send a new code"}
                   </Button>
                   <Button
                     variant="ghost"
-                    className="-mr-2.5 text-muted-foreground"
+                    className="-mx-2.5 text-muted-foreground"
                     onClick={() => leaveCode({ name: "email", email: step.email })}
                   >
                     Use another address
@@ -581,7 +588,12 @@ export function SignIn() {
           )}
         </div>
       )}
-      <TurnstileLine turnstile={turnstile} waitsFor="the emailed code" />
+      <TurnstileLine
+        turnstile={turnstile}
+        waitsFor="the emailed code"
+        waiting={busy === "send"}
+        shown={step.name !== "ways"}
+      />
     </div>
   );
 }

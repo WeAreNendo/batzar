@@ -829,7 +829,7 @@ describe("the sign-in area", () => {
     const html = await response.text();
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="SignIn"[^>]*\bclient="load"/);
     // The providers come from the API, above the two ways that are always there.
-    const ways = ["data-providers", "Sign in with a passkey", "Email me a code instead"];
+    const ways = ["data-providers", "Use a passkey", "Email me a code"];
     const places = ways.map((way) => html.indexOf(way));
     expect(places).not.toContain(-1);
     expect(places[0]).toBeLessThan(places[1] ?? 0);
@@ -837,6 +837,8 @@ describe("the sign-in area", () => {
     // One door: a newcomer requests access here, and no link leads to the Waitlist's old form.
     expect(html).toMatch(/<h1[^>]*>Sign in or request access<\/h1>/);
     expect(html).toContain("<title>Sign in or request access");
+    expect(spacedTextOf(html)).toContain("New here? Sign in the same way to join the Waitlist.");
+    expect(html).not.toContain("Turnstile");
     expect(html).not.toContain('href="/waitlist"');
   });
 

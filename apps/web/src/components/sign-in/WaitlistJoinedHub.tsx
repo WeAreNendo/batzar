@@ -212,11 +212,7 @@ export function WaitlistJoinedHub() {
             </Field>
             <div className="flex flex-wrap items-center gap-2">
               <Action type="submit" working={busy} disabled={busy} className="sm:w-auto sm:flex-1">
-                {busy
-                  ? turnstile.check === "passed"
-                    ? "Saving note…"
-                    : "Saving once the check passes…"
-                  : "Save note"}
+                {busy ? "Saving note…" : "Save note"}
               </Action>
               {busy ? (
                 <Button type="button" variant="outline" onClick={cancelWait}>
@@ -236,7 +232,7 @@ export function WaitlistJoinedHub() {
               )}
             </div>
           </FieldGroup>
-          <TurnstileLine turnstile={turnstile} waitsFor="saving your note" />
+          <TurnstileLine turnstile={turnstile} waitsFor="your note" waiting={busy} />
         </form>
       )}
     </div>
