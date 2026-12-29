@@ -144,12 +144,14 @@ export const doneSinceDays = 7;
 /** The most pages of 100 Tasks the overview and the Board read of each state. */
 export const boardPages = 10;
 
-/** The columns of the Board of a Project, in the order work goes through them. */
+/** The columns of the Board of a Project (#420). */
 export interface Board {
-  readonly ready: ReadonlyArray<Task>;
-  readonly leased: ReadonlyArray<Task>;
-  readonly review: ReadonlyArray<Task>;
-  readonly waiting: ReadonlyArray<Task>;
+  /** The ready Tasks, in the order Agents take them. */
+  readonly next: ReadonlyArray<Task>;
+  /** The open Tasks that cannot be taken yet. */
+  readonly waiting: ReadonlyArray<TaskRow>;
+  /** The Tasks under a Lease or in review, what asks for someone first. */
+  readonly atWork: ReadonlyArray<TaskRow>;
   readonly done: ReadonlyArray<Task>;
   /** Whether a Project has more Tasks than the Board reads. */
   readonly more: boolean;
@@ -173,20 +175,25 @@ export async function boardOf(
   now: Date,
 ): Promise<Board> {
   const since = new Date(now.getTime() - doneSinceDays * 24 * 60 * 60 * 1000).toISOString();
-  const [active, done] = await Promise.all([
+  const [ready, active, done] = await Promise.all([
+    // Asked for apart: the API lists them in the order they are taken, however many are open.
+    readTasks(api, request, projectId, { ready: "true" }, boardPages),
     activeTasksOf(api, request, projectId, boardPages),
     readTasks(api, request, projectId, { state: "done", changed_since: since }, boardPages),
   ]);
-  const inState = (state: Task["state"]) => active.tasks.filter((task) => task.state === state);
+  const next = new Set(ready.tasks.map(({ id }) => id));
+  const rows = taskRowsOf(
+    active.tasks.filter(({ id }) => !next.has(id)),
+    now,
+  );
   return {
-    ready: inOrderTaken(inState("open").filter((task) => task.ready)),
-    leased: inOrderTaken(inState("in_progress")),
-    review: inOrderTaken(inState("in_review")),
-    waiting: inOrderTaken(inState("open").filter((task) => !task.ready)),
+    next: inOrderTaken(ready.tasks),
+    waiting: rows.filter(({ word }) => word === "Waiting"),
+    atWork: rows.filter(({ word }) => word !== "Waiting" && word !== "Ready"),
     // An API that does not know `changed_since` yet lists every Task done.
     done: done.tasks
       .filter((task) => task.changed_at >= since)
       .toSorted((a, b) => b.changed_at.localeCompare(a.changed_at)),
-    more: active.more || done.more,
+    more: ready.more || active.more || done.more,
   };
 }

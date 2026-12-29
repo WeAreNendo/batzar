@@ -132,7 +132,9 @@ export function formatAbsoluteTime(iso: string, options?: AbsoluteTimeOptions): 
  * Upgrades all `<time data-relative-time>` nodes under `root` to localized text and hover tooltips
  * and refreshes every minute. Returns a cleanup callback to stop the timer.
  */
-export function hydrateRelativeTimes(root: ParentNode = document): () => void {
+export function hydrateRelativeTimes(
+  root: Pick<ParentNode, "querySelectorAll"> = document,
+): () => void {
   const update = () => {
     const now = new Date();
     const elements = root.querySelectorAll<HTMLTimeElement>("time[data-relative-time]");

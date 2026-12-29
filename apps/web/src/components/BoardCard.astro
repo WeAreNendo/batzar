@@ -1,0 +1,24 @@
+---
+import type { Task } from "../auth/projects.ts";
+import type { WriteRefused } from "../auth/writes.ts";
+import { rowLink } from "@/lib/styles";
+import Refusal from "./Refusal.astro";
+
+// A Task on the Board: its title, then one line of text (the default slot), and why the change its
+// Owner just asked for was refused, if it was.
+interface Props {
+  task: Task;
+  refused?: WriteRefused | undefined;
+}
+const { task, refused } = Astro.props;
+---
+
+<li class="relative grid gap-1 rounded-xl border bg-card px-4 py-3 text-sm text-card-foreground">
+  <a
+    id={`task-${task.id}`}
+    href={`/projects/${Astro.params.project ?? ""}/threads/${task.id}`}
+    class={rowLink}>{task.title}</a
+  >
+  <p class="text-muted-foreground"><slot /></p>
+  {refused !== undefined && <Refusal refused={refused} />}
+</li>

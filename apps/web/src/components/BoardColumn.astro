@@ -1,0 +1,17 @@
+---
+// A column of the Board of a Project: its title, how many Tasks it holds, then the Tasks.
+interface Props {
+  name: string;
+  title: string;
+  count: number;
+}
+const { name, title, count } = Astro.props;
+---
+
+<section class="grid min-w-0 gap-3" data-column={name} aria-labelledby={`${name}-title`}>
+  <h2 id={`${name}-title`} class="flex gap-2 text-[0.9375rem] font-semibold">
+    {title}
+    <span class="font-normal text-muted-foreground tabular-nums">{count}</span>
+  </h2>
+  <slot />
+</section>

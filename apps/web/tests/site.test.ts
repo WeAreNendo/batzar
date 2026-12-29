@@ -1583,32 +1583,84 @@ describe("the sign-in area", () => {
     expect(html).not.toContain("data-standing");
   });
 
-  test("shows a Board of the Tasks by state, with those done in the last 7 days", async () => {
+  test("shows a Board in three columns: what is next, at work and done this week", async () => {
     const response = await getUnstyled(site, `/projects/${projectId}/board`, { headers: signedIn });
     expect(response.status).toBe(200);
     const html = await response.text();
-    expect(islandsOf(html)).toEqual(shellIslands);
+    expect(islandsOf(html)).toEqual([...shellIslands, "ProjectDialogs"]);
     const columns = html
       .split(/(?=<section[^>]*data-column=)/)
       .slice(1)
       .map(spacedTextOf);
     expect(columns).toEqual([
-      expect.stringMatching(/^Ready 1 Pick a &lt;i&gt;host&lt;\/i&gt; .*Approved/),
-      expect.stringMatching(/^Leased 1 Move to Astro .*build-bot .*Calls for help/),
-      expect.stringMatching(/^In review 1 Write the &lt;b&gt;docs&lt;\/b&gt;/),
-      "Waiting 1 Choose a font Urgent Question gate",
-      expect.stringMatching(/^Done, last 7 days 1 Write the plan .*Done 2 days ago/),
+      expect.stringMatching(
+        /^Next 1 1 Pick a &lt;i&gt;host&lt;\/i&gt; Priority of .* Waiting Choose a font Waits for an answer$/,
+      ),
+      // The Task whose holder calls for help first, then the results to review.
+      expect.stringMatching(
+        /^At work 2 Move to Astro Blocked · build-bot ?, lapses in \d+ min Write the &lt;b&gt;docs&lt;\/b&gt; To review · build-bot/,
+      ),
+      expect.stringMatching(/^Done this week 1 Write the plan 2 days ago/),
     ]);
+    expect(html).not.toContain('data-slot="badge"');
+    expect(linksOf(html)).toContainEqual([`/projects/${projectId}/new-task`, "New Task"]);
     expect(linksOf(html)).toContainEqual([
       `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW1`,
       "Choose a font",
     ]);
-    const overview = await (
-      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+
+    const empty = await (
+      await getUnstyled(site, `/projects/${emptyProjectId}/board`, { headers: signedIn })
     ).text();
-    expect(linksOf(overview)).toContainEqual([`/projects/${projectId}/board`, "Board"]);
+    for (const said of [
+      "The Tasks an Agent can take now show here: create a Task to add one.",
+      "The Tasks an Agent holds and the results to review show here.",
+      "The Tasks done in the last 7 days show here.",
+    ]) {
+      expect(spacedTextOf(empty)).toContain(said);
+    }
     const missing = await getUnstyled(site, "/projects/not-an-id/board", { headers: signedIn });
     expect(missing.status).toBe(404);
+  });
+
+  test("changes the priority of a Task from the Board without a script, and says beside it why it was refused", async () => {
+    const page = `/projects/${projectId}/board`;
+    const html = await (await getUnstyled(site, page, { headers: signedIn })).text();
+    expect(html).toMatch(/<select[^>]*name="priority"[^>]*>/);
+    expect(html).toMatch(
+      /<noscript><button[^>]*type="submit"[^>]*>\s*Save\s*<\/button><\/noscript>/,
+    );
+
+    const sendPriority = (key: string) =>
+      send(page, {
+        intent: "priority",
+        task_id: settledId,
+        priority: "urgent",
+        idempotency_key: key,
+      });
+    const changed = await sendPriority("board-1");
+    expect(changed.status).toBe(303);
+    expect(changed.headers.get("Location")).toBe(`${page}#task-${settledId}`);
+
+    // The stand-in refuses the key `echo` with the request it got.
+    const refused = await sendPriority("echo");
+    expect(refused.status).toBe(422);
+    const next = /<ol[^>]*data-next.*?<\/ol>/s.exec(await refused.text())?.[0] ?? "";
+    expect(next).toContain('role="alert"');
+    expect(spacedTextOf(next)).toContain(
+      `PATCH /v1/projects/${projectId}/tasks/${settledId} {&quot;priority&quot;:&quot;urgent&quot;}`,
+    );
+  });
+
+  test("shows an Owner who may not change a priority no select, and the priority as text", async () => {
+    const html = await (
+      await getUnstyled(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/board", {
+        headers: signedIn,
+      })
+    ).text();
+    const next = /<ol[^>]*data-next.*?<\/ol>/s.exec(html)?.[0] ?? "";
+    expect(spacedTextOf(next)).toMatch(/^1 Pick a &lt;i&gt;host&lt;\/i&gt; Priority: High$/);
+    expect(html).not.toContain('name="priority"');
   });
 
   test("lists every Thread of a Project, of either kind or one, where the overview's old addresses lead", async () => {

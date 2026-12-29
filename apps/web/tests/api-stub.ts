@@ -312,18 +312,27 @@ const legacyAgentsPage = {
   ),
 };
 
-/** A list of Tasks or Threads, by state, by kind and in the order asked, as the API answers it. */
+/** A list of Tasks or Threads, by state, ready or not, by kind and in the order asked, as the API answers it. */
 function listOf(page: unknown, query: URLSearchParams) {
   const { items, ...rest } = z
     .object({
-      items: z.array(z.looseObject({ state: z.string().optional(), kind: z.string().optional() })),
+      items: z.array(
+        z.looseObject({
+          state: z.string().optional(),
+          kind: z.string().optional(),
+          ready: z.boolean().optional(),
+        }),
+      ),
     })
     .loose()
     .parse(page);
   const state = query.get("state");
   const kind = query.get("kind");
   const kept = items.filter(
-    (item) => (state === null || item.state === state) && (kind === null || item.kind === kind),
+    (item) =>
+      (state === null || item.state === state) &&
+      (kind === null || item.kind === kind) &&
+      (query.get("ready") !== "true" || item.ready === true),
   );
   return { ...rest, items: query.get("order") === "latest_first" ? kept.reverse() : kept };
 }

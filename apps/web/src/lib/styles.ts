@@ -38,3 +38,12 @@ export const authored = "text-sm/relaxed whitespace-pre-wrap wrap-anywhere";
 
 /** What an empty list says in its place: what belongs there and how to add it. */
 export const emptyRow = "rounded-xl border bg-card px-4 py-3 text-sm/relaxed text-muted-foreground";
+
+/** The word that says where a Task stands: only what asks for someone has a colour. */
+export const wordTone = {
+  Blocked: "font-semibold text-destructive",
+  "To review": "font-semibold text-info",
+  "At work": "text-foreground",
+  Ready: "text-foreground",
+  Waiting: "text-muted-foreground",
+};
