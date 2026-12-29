@@ -19,6 +19,8 @@ import type { MessageValues, WriteRefused } from "../../../auth/writes.ts";
 import MessageForm from "../../../components/MessageForm.astro";
 import NotFound from "../../../components/NotFound.astro";
 import AppPage from "../../../layouts/AppPage.astro";
+import { ownerMessageTypes } from "../../../auth/writes.ts";
+import { entryForm } from "@/lib/entry-form";
 
 // Rendered for each request: the form that opens a Discussion, for a browser without script. The
 // dialog of the Project's page sends its form here too, and is answered in JSON.
@@ -36,7 +38,9 @@ const form =
   Astro.request.method === "POST" && isIdentifier(id) ? await Astro.request.formData() : undefined;
 const idempotencyKey = form === undefined ? newKey() : keyOf(form);
 // Which type its first Message takes is the first thing the form asks: none is chosen for them.
-let values: MessageValues = { ...emptyValues, type: "" };
+// With `?for=brief`, it proposes an entry of the Brief.
+const proposes = Astro.url.searchParams.get("for") === "brief";
+let values: MessageValues = { ...emptyValues, type: proposes ? entryForm.type : "" };
 let refused: WriteRefused | undefined;
 if (form !== undefined) {
   const typed = valuesOf(form);
@@ -79,17 +83,20 @@ const actors =
     />
   ) : (
     <AppPage
-      title="New Discussion"
+      title={proposes ? entryForm.title : "New Discussion"}
       trail={[
         { name: "Projects", path: "/projects" },
         { name: project.name, path: `/projects/${project.id}` },
-        { name: "New Discussion", path: `/projects/${project.id}/new-discussion` },
+        proposes
+          ? { name: entryForm.title, path: `/projects/${project.id}/${entryForm.page}` }
+          : { name: "New Discussion", path: `/projects/${project.id}/new-discussion` },
       ]}
     >
       <div class="mt-6 max-w-2xl">
         <MessageForm
-          heading="Open a Discussion"
-          opens="Open the Discussion"
+          heading={proposes ? "A decision or a finding" : "Open a Discussion"}
+          opens={proposes ? entryForm.submit : "Open the Discussion"}
+          types={proposes ? entryForm.types : ownerMessageTypes}
           values={values}
           actors={actors}
           idempotencyKey={idempotencyKey}

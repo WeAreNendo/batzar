@@ -232,6 +232,17 @@ function openIn(html: string): Array<string> {
     .filter((row) => /^[^>]*\bdata-open/.test(row));
 }
 
+/** The rows of the proposals to decide on, in order. */
+function proposalsOf(html: string) {
+  return [...html.matchAll(/<details name="proposal"([^>]*)>(.*?)<\/details>/gs)].map(
+    ([, attributes = "", row = ""]) => ({
+      open: /\bopen\b/.test(attributes),
+      title: spacedTextOf(row.slice(0, row.indexOf("</summary>"))),
+      row,
+    }),
+  );
+}
+
 /** The rows of the Inbox's list. */
 /** The rows of the Projects table, in order. */
 function projectRows(html: string): Array<string> {
@@ -1951,7 +1962,7 @@ describe("the sign-in area", () => {
       [`/projects/${projectId}/settings`, "maintainer-id"],
       [`/projects/${projectId}/settings`, "review-designated"],
       [`/projects/${projectId}/new-discussion`, "write-to"],
-      [`/projects/${projectId}/brief`, "write-to"],
+      [`/projects/${projectId}/new-discussion?for=brief`, "write-to"],
       [threadPath, "write-to"],
     ] as const;
     for (const [path, field] of pages) {
@@ -1980,58 +1991,91 @@ describe("the sign-in area", () => {
     expect(html).not.toContain("agt_reviewer,");
   });
 
-  test("shows a Maintainer the Brief and its proposals, with forms to pin, replace and unpin", async () => {
+  test("shows a Maintainer the proposals to decide on, corrections first, then the pinned entries", async () => {
     const briefPage = `/projects/${projectId}/brief`;
     const project = await (
       await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
     ).text();
     expect(linksOf(project)).toContainEqual([briefPage, expect.stringContaining("Edit")]);
     const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
-    expect(html).toContain("<h1>Brief</h1>");
-    expect(html).toMatch(/<h2>\s*Pinned, 2 of 50\s*<\/h2>/);
-    expect(spacedTextOf(html)).toContain("by build-bot · pinned by build-bot");
-    expect(html).toContain("We ship &#x3C;em>Vite&#x3C;/em>.");
-    expect(html).not.toContain("<em>Vite</em>");
-    // The proposals, each with a pin form; a long one is cut at 1,000 characters.
-    expect(html).toContain("Rspack builds in half the time.");
-    expect(html).toContain('<input type="hidden" name="intent" value="pin">');
-    expect(html).toContain('name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB"');
-    expect(html).toContain("Read full message");
-    expect(html).not.toContain("Long. ".repeat(170));
+    expect(html).toContain("<h1>The &lt;b&gt;website&lt;/b&gt;</h1>");
+    expect(linksOf(html)).toContainEqual([
+      `/projects/${projectId}/new-discussion?for=brief`,
+      "Propose an entry",
+    ]);
+
+    // The correction comes first, though it is the second proposal, and it alone is open.
+    expect(html.indexOf('id="proposals"')).toBeLessThan(html.indexOf('id="entries"'));
+    expect(spacedTextOf(html)).toContain("To decide 3+");
+    const proposals = proposalsOf(html);
+    expect(proposals.map(({ open, title }) => [open, title.slice(0, 40)])).toEqual([
+      [
+        true,
+        "Correction We ship <em>Vite</em> 8. Long"
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .slice(0, 40),
+      ],
+      [false, "Finding Rspack builds in half the time."],
+      [false, "Finding One too many."],
+    ]);
     expect(html).toContain(`${briefPage}?page_token=bmV4dA`);
-    // The entry's correction comes first among what replaces it.
-    expect(html).toMatch(
-      /value="replace">[\s\S]*?<option value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR">Its correction, decision: We ship &lt;em&gt;Vite&lt;\/em&gt; 8\. Long\./,
+
+    // It shows what it changes in the entry, word by word, and replaces it.
+    const [correction, finding] = proposals;
+    expect(spacedTextOf(correction?.row ?? "")).toContain("Changes a decision by build-bot :");
+    expect(correction?.row).toMatch(
+      /data-word-diff>\s*We ship <del[^>]*>&lt;em&gt;Vite&lt;\/em&gt;\.<\/del><ins[^>]*>&lt;em&gt;Vite&lt;\/em&gt; 8\. Long\./,
     );
-    expect(html).toContain('<input type="hidden" name="intent" value="unpin">');
-    // Each proposal may be dismissed, without pinning it.
-    expect(html).toMatch(
-      /value="dismiss">[\s\S]*?name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB"[\s\S]*?Dismiss/,
-    );
-    // A correction not among the proposals shown is offered all the same.
-    expect(html).toContain(
-      '<option value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCV">Its correction, msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCV</option>',
-    );
-    // A correction waits in the queue as what it changes in the entry, word by word, and replaces it.
-    const queue = html.slice(html.indexOf('id="proposals"'));
-    expect(html.indexOf('id="entries"')).toBeLessThan(html.indexOf('id="proposals"'));
-    expect(html).toMatch(/<h2[^>]*>To decide, \d+\+<\/h2>/);
-    const correction = queue.slice(
-      queue.indexOf('id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR"'),
-      queue.indexOf("</li>", queue.indexOf('id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR"')),
-    );
-    expect(correction).toContain('href="#brf_01KBX4ZJ3W8R5Q7N2M6P9T0VCJ"');
-    expect(correction).toContain("Corrects a pinned entry");
-    expect(correction).toMatch(
-      /data-word-diff>We ship <del[^>]*>&lt;em&gt;Vite&lt;\/em&gt;\.<\/del><ins[^>]*>&lt;em&gt;Vite&lt;\/em&gt; 8\. Long\./,
-    );
-    expect(correction).toMatch(
+    expect(correction?.row).toMatch(
       /value="replace">[\s\S]*?name="entry_id" value="brf_01KBX4ZJ3W8R5Q7N2M6P9T0VCJ">[\s\S]*?name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR">[\s\S]*?Replace the entry/,
     );
-    expect(correction).toContain("Pin as a new entry");
-    // The entry it corrects leads to it.
-    expect(html).toContain('href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCR"');
-    // A proposal is written as a decision or a finding.
+    expect(correction?.row).toContain("Pin as a new entry");
+    // Each other one is pinned or dismissed, then leads to the next.
+    expect(finding?.row).toMatch(
+      /value="pin">[\s\S]*?name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK">[\s\S]*?name="next" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB">[\s\S]*?>\s*Pin\s*</,
+    );
+    expect(finding?.row).toMatch(
+      /value="dismiss">[\s\S]*?name="message_id" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"[\s\S]*?Dismiss/,
+    );
+    expect(finding?.row).not.toContain('value="replace"');
+    expect(linksOf(finding?.row ?? "")).toContainEqual([
+      `/projects/${projectId}/threads/${discussionId}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK`,
+      "Open the Thread",
+    ]);
+
+    // The pinned entries, each with a menu that names its correction, even one not listed.
+    const pinned = html.slice(html.indexOf('id="entries"'));
+    expect(spacedTextOf(pinned)).toContain("Pinned 2 of 50");
+    expect(spacedTextOf(pinned)).toContain("Decision by build-bot");
+    expect(pinned).toContain("We ship &#x3C;em>Vite&#x3C;/em>.");
+    expect(html).not.toContain("<em>Vite</em>");
+    expect(pinned).toContain('<input type="hidden" name="intent" value="unpin">');
+    expect(islandsOf(pinned).filter((island) => island === "EntryMenu")).toHaveLength(2);
+    expect(islandsOf(pinned)).toContain("ReplaceDialog");
+    expect(pinned).toContain("msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCV");
+  });
+
+  test("opens the proposal its address names, or the first", async () => {
+    const briefPage = `/projects/${projectId}/brief`;
+    for (const [asked, opened] of [
+      ["msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB", 2],
+      ["msg_01KBX4ZJ3W8R5Q7N2M6P9T0VZZ", 0],
+    ] as const) {
+      const html = await (
+        await getUnstyled(site, `${briefPage}?open=${asked}`, { headers: signedIn })
+      ).text();
+      expect(
+        proposalsOf(html).map(({ open }) => open),
+        asked,
+      ).toEqual([0, 1, 2].map((index) => index === opened));
+    }
+  });
+
+  test("proposes an entry of the Brief as a decision or a finding", async () => {
+    const page = `/projects/${projectId}/new-discussion?for=brief`;
+    const html = await (await getUnstyled(site, page, { headers: signedIn })).text();
+    expect(html).toMatch(/<h1>\s*Propose an entry\s*<\/h1>/);
     expect(typesOf(html)).toEqual({ offered: ["decision", "finding"], chosen: "decision" });
   });
 
@@ -2050,7 +2094,21 @@ describe("the sign-in area", () => {
         ...fields,
       });
       expect(response.status, fields["intent"]).toBe(303);
-      expect(response.headers.get("Location"), fields["intent"]).toBe(briefPage);
+      expect(response.headers.get("Location"), fields["intent"]).toBe(`${briefPage}#entries`);
+    }
+    // It leads to what its form names next: a proposal, which opens, or an entry; never elsewhere.
+    for (const [next, location] of [
+      [ownMessage, `${briefPage}?page_token=bmV4dA&open=${ownMessage}#${ownMessage}`],
+      [entry, `${briefPage}?page_token=bmV4dA#${entry}`],
+      ["//evil.test", `${briefPage}?page_token=bmV4dA#entries`],
+    ] as const) {
+      const response = await send(`${briefPage}?page_token=bmV4dA`, {
+        intent: "unpin",
+        idempotency_key: "brief-next",
+        entry_id: entry,
+        next,
+      });
+      expect(response.headers.get("Location"), next).toBe(location);
     }
     // Only identifiers go into a path: anything else is sent as `missing`, which the stand-in for
     // the API echoes.
@@ -2066,7 +2124,34 @@ describe("the sign-in area", () => {
     );
   });
 
-  test("says so when the Brief is full", async () => {
+  test("answers the dialog that replaces an entry with where to go, or why not", async () => {
+    const replace = async (message: string) =>
+      get(site, `/projects/${projectId}/brief`, {
+        method: "POST",
+        headers: {
+          ...signedIn,
+          accept: "application/json",
+          origin: new URL(await site.url).origin,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          intent: "replace",
+          idempotency_key: "brief-dialog",
+          entry_id: "brf_01KBX4ZJ3W8R5Q7N2M6P9T0VCJ",
+          message_id: message,
+        }).toString(),
+      });
+    const replaced = await replace(ownMessage);
+    expect(replaced.status).toBe(201);
+    expect(await replaced.json()).toEqual({
+      address: `/projects/${projectId}/brief#brf_01KBX4ZJ3W8R5Q7N2M6P9T0VNW`,
+    });
+    const refused = await replace("msg_01KBX4ZJ3W8R5Q7N2M6P9T0VFB");
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "brief_full" });
+  });
+
+  test("says so beside the proposal when the Brief is full", async () => {
     const response = await send(`/projects/${projectId}/brief`, {
       intent: "pin",
       idempotency_key: "brief-full",
@@ -2074,8 +2159,10 @@ describe("the sign-in area", () => {
     });
     expect(response.status).toBe(409);
     const html = await response.text();
-    expect(html).toContain('<div role="alert">');
-    expect(html).toContain("The Brief holds 50 entries already.");
+    const refused = proposalsOf(html).find(({ open }) => open);
+    expect(refused?.title).toBe("Finding One too many.");
+    expect(refused?.row).toContain('<div role="alert">');
+    expect(refused?.row).toContain("The Brief holds 50 entries already.");
   });
 
   test("offers an Owner who is no Maintainer the proposals but no pinning, and opens their proposal", async () => {
@@ -2084,16 +2171,20 @@ describe("the sign-in area", () => {
       await getUnstyled(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE", { headers: signedIn })
     ).text();
     expect(linksOf(project)).toContainEqual([
-      `${briefPage}#write`,
+      "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/new-discussion?for=brief",
       expect.stringContaining("Propose"),
     ]);
     const html = await (await getUnstyled(site, briefPage, { headers: signedIn })).text();
     expect(html).toContain("Rspack builds in half the time.");
-    expect(html).toContain("you propose.");
-    expect(html).toMatch(/<h2>\s*Pinned, 50 of 50\s*<\/h2>/);
+    expect(linksOf(html).map(([, text]) => text)).toContain("Propose an entry");
+    expect(spacedTextOf(html)).toContain("Pinned 50 of 50");
     expect(html).toContain("The Brief is full");
     expect(html).not.toMatch(/name="intent" value="(?:pin|replace|unpin|dismiss)"/);
-    expect(html).toContain("<h2>Propose a decision or a finding</h2>");
+    expect(proposalsOf(html)).toHaveLength(3);
+    expect(html).not.toMatch(
+      /<button[^>]*>\s*(?:Pin|Pin as a new entry|Dismiss|Replace the entry|Unpin)\s*</,
+    );
+    expect(islandsOf(html)).not.toContain("ReplaceDialog");
 
     const refused = await send(briefPage, {
       intent: "pin",
@@ -2109,13 +2200,16 @@ describe("the sign-in area", () => {
     });
     expect(notDismissed.status).toBe(403);
 
-    const proposed = await send(briefPage, {
-      intent: "write",
-      idempotency_key: "brief-propose",
-      title: "What we learnt",
-      type: "finding",
-      body: "The tests need the Workers runtime.",
-    });
+    const proposed = await send(
+      "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/new-discussion?for=brief",
+      {
+        intent: "write",
+        idempotency_key: "brief-propose",
+        title: "What we learnt",
+        type: "finding",
+        body: "The tests need the Workers runtime.",
+      },
+    );
     expect(proposed.status).toBe(303);
     expect(proposed.headers.get("Location")).toBe(
       "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VNW",
@@ -2890,7 +2984,7 @@ describe("the sign-in area", () => {
       ],
       [
         "The decisions and findings every Agent reads first belong here",
-        `/projects/${emptyProjectId}/brief#write`,
+        `/projects/${emptyProjectId}/new-discussion?for=brief`,
       ],
       ["The Agents at work in the Project show here", "/agents"],
     ] as const) {
@@ -2922,10 +3016,12 @@ describe("the sign-in area", () => {
     const html = await (
       await getUnstyled(site, `/projects/${emptyProjectId}/brief`, { headers: signedIn })
     ).text();
-    expect(html).toMatch(/<h2>\s*Pinned, 0 of 50\s*<\/h2>/);
-    expect(html).toContain("Nothing is pinned yet");
-    expect(html).toContain("No proposal is waiting");
-    expect(html.match(/<a href="#write">Propose one<\/a>/g)).toHaveLength(2);
+    expect(spacedTextOf(html)).toContain("Pinned 0 of 50");
+    expect(html).not.toContain("To decide");
+    expect(linksOf(html)).toContainEqual([
+      `/projects/${emptyProjectId}/new-discussion?for=brief`,
+      "propose one",
+    ]);
   });
 
   test("says what to do in a Thread without a Message, whose Task waits on nothing", async () => {
@@ -3057,13 +3153,15 @@ describe("the sign-in area", () => {
       await get(site, `/projects/${markdownProjectId}/brief`, { headers: signedIn })
     ).text();
     expect(briefHtml).toContain("<h3>Decision</h3>");
-    expect(briefHtml).toContain("<h3>Finding</h3>");
+    // The heading a proposal starts with is its title, and is not repeated.
+    expect(briefHtml).not.toContain("<h3>Finding</h3>");
+    expect(spacedTextOf(briefHtml)).toContain("Finding Finding build-bot");
     expect(briefHtml).toContain("Costs $5 and $10 with");
     expect(briefHtml).toContain('class="katex-display"');
-    expect(briefHtml).toContain("Read full message");
+    // A proposal is whole.
+    expect(briefHtml).toContain("a + ".repeat(400));
     expect(briefHtml).not.toContain("<script>alert(10)</script>");
-    expect(briefHtml).toContain('data-standing="outsider"');
-    expect(briefHtml).toContain('data-standing="same_workspace"');
+    expect(spacedTextOf(briefHtml)).toContain("Decision by build-bot (outsider)");
   });
 
   test("sends no delete to the API for a value that is not a Message identifier", async () => {

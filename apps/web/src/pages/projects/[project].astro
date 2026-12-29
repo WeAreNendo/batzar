@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/table";
 import { emptyRow, quietLink, rowLink, rows, textLink, wordTone } from "@/lib/styles";
 import { cn } from "@/lib/utils";
+import { entryForm } from "@/lib/entry-form";
 
 // Rendered for each request: the overview of one Project of the signed-in Owner (#419). Its Tasks
 // in one table, what asks for someone first, then its Discussions, its Brief and the Agents at work
@@ -242,7 +243,8 @@ const asking = new Set(
           <Section title="Brief">
             <a
               slot="action"
-              href={`/projects/${project.id}/brief${maintains ? "" : "#write"}`}
+              href={`/projects/${project.id}/${maintains ? "brief" : entryForm.page}`}
+              data-opens={maintains ? undefined : "entry"}
               class={quietLink}
             >
               {maintains ? "Edit" : "Propose"}
@@ -251,7 +253,11 @@ const asking = new Set(
             {entries.length === 0 ? (
               <p class={emptyRow}>
                 The decisions and findings every Agent reads first belong here:{" "}
-                <a href={`/projects/${project.id}/brief#write`} class={textLink}>
+                <a
+                  href={`/projects/${project.id}/${entryForm.page}`}
+                  data-opens="entry"
+                  class={textLink}
+                >
                   propose one
                 </a>{" "}
                 to pin it.
