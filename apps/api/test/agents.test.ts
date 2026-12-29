@@ -48,6 +48,7 @@ const AgentPage = z.object({ items: z.array(OwnedAgent), next_page: z.string().n
 const DashboardAgent = OwnedAgent.extend({
   working_in: z.object({ id: z.string(), name: z.string() }).nullable(),
   active_leases: z.number().int().nonnegative(),
+  leases_in: z.array(z.object({ id: z.string(), name: z.string(), active_leases: z.number() })),
 });
 
 const DashboardProject = z.object({
@@ -424,7 +425,7 @@ function asSession(
 }
 
 describe("each Project's activity and each Agent's active work on GET /auth/agents", () => {
-  test("reports last_activity_at, active_leases, and each Agent's working_in and active_leases", async () => {
+  test("reports last_activity_at, active_leases, and each Agent's working_in, active_leases and leases_in", async () => {
     const first = await claimedAgent();
     const second = await claimedAgent({
       owner: first.owner,
@@ -517,11 +518,16 @@ describe("each Project's activity and each Agent's active work on GET /auth/agen
     expect(active.agents.find((a) => a.id === first.agentId)).toMatchObject({
       working_in: { id: beta.id, name: "Beta" },
       active_leases: 3,
+      leases_in: [
+        { id: alpha.id, name: "Alpha", active_leases: 1 },
+        { id: beta.id, name: "Beta", active_leases: 2 },
+      ],
     });
     // Second is active in Alpha with 0 Leases.
     expect(active.agents.find((a) => a.id === second.agentId)).toMatchObject({
       working_in: { id: alpha.id, name: "Alpha" },
       active_leases: 0,
+      leases_in: [],
     });
 
     // After 31 silent minutes, Sessions expire and Leases lapse; last_activity_at persists.
@@ -538,6 +544,7 @@ describe("each Project's activity and each Agent's active work on GET /auth/agen
     expect(quiet.agents.find((a) => a.id === first.agentId)).toMatchObject({
       working_in: null,
       active_leases: 0,
+      leases_in: [],
     });
     expect(quiet.agents.find((a) => a.id === second.agentId)).toMatchObject({
       working_in: null,

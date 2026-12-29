@@ -19,36 +19,38 @@ import {
 import {
   askOf,
   awaitingOf,
-  awaitsAcknowledgement,
   byUrgency,
   rankItems,
   readInbox,
   rowsOf,
   showItems,
-  threadLink,
+  threadOf,
 } from "../auth/inbox.ts";
 import { ownerNamesOf } from "../auth/names.ts";
-import ActorLabel from "../components/ActorLabel.astro";
+import { settleRow } from "../auth/attention.ts";
+import type { RowRefused } from "../auth/attention.ts";
+import HomeRow from "../components/HomeRow.astro";
+import Refusal from "../components/Refusal.astro";
+import Saved from "../components/Saved.astro";
 import RelativeTime from "../components/RelativeTime.astro";
 import { workspaceChoices } from "../auth/new-project.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { readWorkspaces } from "../auth/workspaces.ts";
-import { newKey } from "../auth/writes.ts";
 import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
 import { CopyCommand } from "@/components/batzar/copy-command";
 import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { FirstStepsWatch } from "@/components/batzar/first-steps-watch";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { textLink } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 import AppPage from "../layouts/AppPage.astro";
 
 // Rendered for each request: the signed-in Owner's home (user story 112). While one is left, the
 // three first steps, each with its live status: connect an Agent, have a Project, give the Agent
-// its first Task. Once there is an Agent and a Project, the Owner dashboard: a row for each Thread or Task of the Inbox, led by
-// what it asks and sorted by urgency, recent
+// its first Task. Once there is an Agent and a Project, the Owner dashboard: a row for each Thread
+// or Task of the Inbox, led by what it asks, sorted by urgency and answered in place, recent
 // Projects, and Agents at work.
 export const prerender = false;
 
@@ -59,6 +61,17 @@ if (signedIn === undefined) {
 }
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const { owner } = signedIn.session;
+
+// What a row of the Inbox sent: an answer, an acknowledgement or "Mark handled" (#416).
+let failed: RowRefused | undefined;
+if (Astro.request.method === "POST") {
+  const done = await settleRow(api, Astro.request, await Astro.request.formData());
+  if ("goTo" in done) {
+    return Astro.redirect(done.goTo, 303);
+  }
+  failed = done;
+  Astro.response.status = failed.refused.status;
+}
 
 const agentsPage = await readAgents(api, Astro.request);
 const tasked = await hasTask(api, Astro.request, agentsPage.projects);
@@ -100,7 +113,7 @@ const dashboard = guided
       // error.
       readInbox(api, Astro.request)
         .then(async (items) => {
-          const ranked = rankItems(items ?? [], owner.id, rowsShown);
+          const ranked = rankItems(items ?? [], owner.id, rowsShown, failed?.thread);
           const shown = await showItems(api, Astro.request, ranked.items);
           return { rows: rowsOf(byUrgency(shown, owner.id)), more: ranked.more };
         })
@@ -114,6 +127,16 @@ const dashboard = guided
       projects: activeProjects(agentsPage.projects),
       agents: agentsAtWork(agentsPage.agents),
     }));
+const rows = dashboard?.rows ?? [];
+// The row that opens: the one whose write was refused, the one after the row just answered, or the
+// first when it is urgent.
+const answered = Astro.url.searchParams.get("answered") ?? undefined;
+const [firstRow] = rows;
+const failedRow = rows.find(({ first }) => threadOf(first.item) === failed?.thread);
+const openRow =
+  failedRow ??
+  rows.find(({ first }) => first.item.thread_id === answered) ??
+  (firstRow !== undefined && askOf(firstRow.first, owner.id).urgency < 2 ? firstRow : undefined);
 const firstName = owner.name.trim().split(/\s+/)[0] ?? "";
 const heading = guided
   ? firstName === ""
@@ -292,11 +315,21 @@ const awaitingLead =
               </h2>
               <a
                 href="/inbox"
-                class="inline-flex items-center gap-1 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+                class="inline-flex items-center gap-1 pointer-coarse:min-h-11 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 Open the Inbox <ArrowRightIcon className="size-3.5" />
               </a>
             </div>
+            {failed === undefined && answered !== undefined && (
+              <div class="mt-4">
+                <Saved>Your answer is sent.</Saved>
+              </div>
+            )}
+            {failed !== undefined && failedRow === undefined && (
+              <div class="mt-4">
+                <Refusal refused={failed.refused} />
+              </div>
+            )}
             {dashboard.rows === undefined ? (
               <p class="inbox-unread mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
                 The Inbox could not be read just now.{" "}
@@ -315,79 +348,24 @@ const awaitingLead =
               </div>
             ) : (
               <ul class="inbox mt-4 divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
-                {dashboard.rows.map(({ first, items }) => {
-                  const { item, project, title, message } = first;
-                  const ask = askOf(first, owner.id);
-                  const acknowledges = items.some(
-                    (each) =>
-                      each.message !== undefined && awaitsAcknowledgement(each.message, owner.id),
-                  );
-                  return (
-                    <li class="grid gap-3 px-4 py-3 hover:bg-accent/40 sm:grid-cols-[11.5rem_1fr_auto] sm:items-center">
-                      <a
-                        href={ask.href}
-                        class={cn(
-                          buttonVariants({
-                            variant: ask.urgency === 2 ? "outline" : "default",
-                            size: "sm",
-                          }),
-                          "justify-self-start sm:justify-self-stretch",
-                        )}
-                      >
-                        {ask.action}
-                      </a>
-                      <div class="min-w-0">
-                        <div class="flex min-w-0 items-center gap-2">
-                          <a
-                            href={threadLink(first)}
-                            class="truncate rounded-sm text-sm font-medium outline-none hover:underline underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
-                          >
-                            {title ?? item.thread_title ?? item.thread_id}
-                          </a>
-                          {items.length > 1 && (
-                            <Badge variant="outline" className="shrink-0 tabular-nums">
-                              {items.length} items
-                            </Badge>
-                          )}
-                        </div>
-                        <div class="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
-                          {item.sender_id !== undefined && item.sender_kind !== undefined && (
-                            <>
-                              <ActorLabel
-                                name={item.sender_handle ?? dashboard.names.get(item.sender_id)}
-                                id={item.sender_id}
-                                kind={item.sender_kind}
-                                standing={item.sender_standing}
-                                isSelf={item.sender_id === owner.id}
-                                deleted={message?.author_deleted === true}
-                                showAvatar
-                              />
-                              <span>·</span>
-                            </>
-                          )}
-                          <span>{project?.name ?? item.project_id}</span>
-                          <span>·</span>
-                          <RelativeTime date={item.created_at} />
-                        </div>
-                      </div>
-                      <form method="post" action="/inbox" class="justify-self-start">
-                        {items.map((each) => (
-                          <input type="hidden" name="item_id" value={each.item.id} />
-                        ))}
-                        <input type="hidden" name="idempotency_key" value={newKey()} />
-                        <input type="hidden" name="return_to" value="/home" />
-                        <Button type="submit" size="sm" variant="ghost">
-                          {acknowledges ? "Acknowledge and mark handled" : "Mark handled"}
-                        </Button>
-                      </form>
-                    </li>
-                  );
-                })}
+                {rows.map((row, index) => (
+                  <HomeRow
+                    row={row}
+                    ownerId={owner.id}
+                    names={dashboard.names}
+                    open={row === openRow}
+                    next={(rows[index + 1] ?? (index > 0 ? firstRow : undefined))?.first.item.thread_id}
+                    failed={row === failedRow ? failed : undefined}
+                  />
+                ))}
               </ul>
             )}
             {dashboard.more > 0 && (
               <p class="mt-3 text-sm text-muted-foreground">
-                <a class={textLink} href="/inbox">
+                <a
+                  class={cn(textLink, "pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center")}
+                  href="/inbox"
+                >
                   {dashboard.more} more in the Inbox
                 </a>
               </p>
@@ -454,7 +432,7 @@ const awaitingLead =
                 </a>
               </div>
               <ul class="agents mt-3 divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
-                {dashboard.agents.slice(0, rowsShown).map(({ agent, workingIn, leases }) => (
+                {dashboard.agents.slice(0, rowsShown).map(({ agent, workingIn, leases, leasesIn }) => (
                   <li class="grid gap-1 px-4 py-3 text-sm hover:bg-accent/40">
                     <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span
@@ -476,14 +454,29 @@ const awaitingLead =
                         )}
                       </span>
                     </div>
-                    {workingIn !== undefined && (
+                    {leases > 0 ? (
                       <p class="pl-6 text-xs text-muted-foreground">
-                        At work in{" "}
-                        <a class={textLink} href={`/projects/${workingIn.id}`}>
-                          {workingIn.name}
-                        </a>
-                        {leases > 0 && `, holding ${leases === 1 ? "1 Lease" : `${leases} Leases`}`}
+                        {leases === 1 ? "1 Lease" : `${leases} Leases`}
+                        {leasesIn.length === 1 &&
+                          leasesIn.map(({ id, name }) => (
+                            <>
+                              {" "}in{" "}
+                              <a class={textLink} href={`/projects/${id}`}>
+                                {name}
+                              </a>
+                            </>
+                          ))}
+                        {leasesIn.length > 1 && ` in ${leasesIn.length} Projects`}
                       </p>
+                    ) : (
+                      workingIn !== undefined && (
+                        <p class="pl-6 text-xs text-muted-foreground">
+                          At work in{" "}
+                          <a class={textLink} href={`/projects/${workingIn.id}`}>
+                            {workingIn.name}
+                          </a>
+                        </p>
+                      )
                     )}
                   </li>
                 ))}
@@ -494,3 +487,9 @@ const awaitingLead =
       )
   }
 </AppPage>
+
+<script>
+  import { expandRows } from "@/lib/expand-rows";
+
+  expandRows(document, { one: true });
+</script>

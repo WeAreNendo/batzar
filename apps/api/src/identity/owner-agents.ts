@@ -63,6 +63,11 @@ export function registerOwnerAgents(api: Api): void {
           ...ownedAgent(agent),
           working_in: work?.workingIn ?? null,
           active_leases: work?.activeLeases ?? 0,
+          leases_in: (work?.leasesIn ?? []).map(({ id, name, leases }) => ({
+            id,
+            name,
+            active_leases: leases,
+          })),
         };
       }),
       count: await countAgents(home, owner.ownerId),

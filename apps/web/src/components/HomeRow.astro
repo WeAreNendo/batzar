@@ -1,0 +1,219 @@
+---
+import { CheckIcon, ChevronDownIcon } from "lucide-react";
+import type { RowRefused } from "../auth/attention.ts";
+import { askOf, settlingOf, threadLink } from "../auth/inbox.ts";
+import type { InboxRow } from "../auth/inbox.ts";
+import type { Names } from "../auth/names.ts";
+import { isIdentifier } from "../auth/projects.ts";
+import ActorLabel from "./ActorLabel.astro";
+import HandleForm from "./HandleForm.astro";
+import InboxMessage from "./InboxMessage.astro";
+import MessageLinks from "./MessageLinks.astro";
+import Refusal from "./Refusal.astro";
+import RelativeTime from "./RelativeTime.astro";
+import ReplyFields from "./ReplyFields.astro";
+import { formatActorLabel } from "@/components/batzar/actor-chip";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+// A row of "Needs your attention" on Home: one Thread or Task, led by what it asks. Its title is a
+// link to the Thread, which `expandRows` makes expand the row instead, to read its Messages and
+// settle them in place. No verdict is given here: a result is reviewed on its Task. Without
+// JavaScript, the link leads on, and the buttons that mark the row handled show.
+interface Props {
+  row: InboxRow;
+  ownerId: string;
+  names: Names;
+  open: boolean;
+  /** The Thread of the row that opens once this one is answered. */
+  next: string | undefined;
+  /** What was sent from this row and did not go through. */
+  failed: RowRefused | undefined;
+}
+
+const { row, ownerId, names, open, next, failed } = Astro.props;
+const { first, items, messages } = row;
+const { item, project, title, message } = first;
+const ask = askOf(first, ownerId);
+const settling = settlingOf(row, ownerId);
+// Once the answer went out, only the rest of the row is left to settle.
+const answer = failed?.answered === true ? undefined : settling.answer;
+const { toAcknowledge, toHandle } = settling;
+const review = items.find((each) => each.item.kind === "review_requested");
+const blocked = items.find((each) => each.item.kind === "review_unmet");
+const leading = review ?? blocked ?? (settling.answer === undefined ? first : undefined);
+const lead = leading === undefined ? undefined : askOf(leading, ownerId);
+const leadsToThread = lead !== undefined && leading !== blocked;
+
+const answerForm = `answer-${item.id}`;
+const tone =
+  ask.word === "Unblock"
+    ? "text-destructive"
+    : ask.word === "Answer" || ask.word === "Review"
+      ? "text-info"
+      : "text-muted-foreground";
+const linkInProject = (target: string) =>
+  isIdentifier(target) && target.startsWith("thr_")
+    ? `/projects/${item.project_id}/threads/${target}`
+    : undefined;
+// The line of the row says who wrote and when: its Messages say it only when several wrote them.
+const signed = new Set(messages.map((each) => each.message.author_id)).size > 1;
+---
+
+<li id={item.id} data-row data-open={open ? "" : undefined} class="group/row">
+  <div
+    class="relative grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5 px-4 py-3 hover:bg-accent/40 pointer-coarse:min-h-11 sm:grid-cols-[6.5rem_1fr_auto]"
+  >
+    <span class:list={["text-xs font-medium sm:text-sm", tone]}>{ask.word}</span>
+    <p
+      class="col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:col-start-2 sm:row-start-1"
+    >
+      <a
+        href={threadLink(first)}
+        data-expand
+        class="text-sm font-medium wrap-anywhere outline-none after:absolute after:inset-0 hover:underline hover:underline-offset-4 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset"
+        >{title ?? item.thread_title ?? item.thread_id}</a
+      >
+      {
+        items.length > 1 && (
+          <Badge variant="outline" className="shrink-0 tabular-nums">
+            {items.length} items
+          </Badge>
+        )
+      }
+    </p>
+    <ChevronDownIcon
+      aria-hidden="true"
+      className="col-start-2 row-span-2 row-start-1 size-4 text-muted-foreground transition-transform group-data-open/row:rotate-180 motion-reduce:transition-none sm:col-start-3 sm:row-span-1 noscript:hidden"
+    />
+  </div>
+
+  <div
+    id={`${item.id}-panel`}
+    data-panel
+    class="hidden min-w-0 gap-3 px-4 pt-1 pb-3 group-data-open/row:grid"
+  >
+    <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      {
+        message !== undefined ? (
+          <ActorLabel
+            name={message.author_handle ?? names.get(message.author_id)}
+            id={message.author_id}
+            kind={message.author_kind}
+            standing={message.author_standing}
+            isSelf={message.author_id === ownerId}
+            deleted={message.author_deleted === true}
+            showAvatar
+          />
+        ) : (
+          item.sender_id !== undefined &&
+          item.sender_kind !== undefined && (
+            <ActorLabel
+              name={item.sender_handle ?? names.get(item.sender_id)}
+              id={item.sender_id}
+              kind={item.sender_kind}
+              standing={item.sender_standing}
+              isSelf={item.sender_id === ownerId}
+              showAvatar
+            />
+          )
+        )
+      }
+      <span aria-hidden="true">·</span>
+      <span class="wrap-anywhere">{project?.name ?? item.project_id}</span>
+      <span aria-hidden="true">·</span>
+      <RelativeTime date={message?.created_at ?? item.created_at} />
+    </p>
+    {failed !== undefined && <Refusal refused={failed.refused} />}
+    {
+      messages.map((each) => (
+        <InboxMessage message={each.message} ownerId={ownerId} names={names} signed={signed}>
+          {each.message.links !== undefined && each.message.links.length > 0 && (
+            <MessageLinks links={each.message.links} threadLinkHref={linkInProject} />
+          )}
+        </InboxMessage>
+      ))
+    }
+    {
+      answer !== undefined && (
+        <form method="post" id={answerForm}>
+          {answer.settles.map((each) => (
+            <input type="hidden" name="item_id" value={each.item.id} />
+          ))}
+          {next !== undefined && <input type="hidden" name="next" value={next} />}
+          <ReplyFields
+            to={answer.to}
+            intent={answer.asked ? "answer" : "acknowledge"}
+            label={`Your answer to ${formatActorLabel({
+              name: answer.to.message.author_handle ?? names.get(answer.to.message.author_id),
+              kind: answer.to.message.author_kind,
+              isSelf: answer.to.message.author_id === ownerId,
+              deleted: answer.to.message.author_deleted === true,
+            })}${answer.asked ? "" : " (optional)"}`}
+            required={answer.asked}
+            typed={failed}
+          />
+        </form>
+      )
+    }
+  </div>
+
+  <div
+    class="hidden flex-wrap items-center gap-2 px-4 pb-4 group-data-open/row:flex noscript:flex"
+  >
+    {
+      answer?.asked === true && (
+        <Button
+          type="submit"
+          form={answerForm}
+          size="sm"
+          className="hidden group-data-open/row:inline-flex"
+        >
+          Send the answer
+        </Button>
+      )
+    }
+    {
+      lead !== undefined && (
+        <a href={lead.href} class={cn(
+            buttonVariants({ size: "sm", variant: answer === undefined ? "default" : "outline" }),
+          )}>
+          {lead.action}
+        </a>
+      )
+    }
+    {
+      toAcknowledge.length > 0 &&
+        (answer?.asked === false ? (
+          <Button type="submit" form={answerForm} size="sm" variant="outline">
+            <CheckIcon data-icon="inline-start" />
+            Acknowledge
+          </Button>
+        ) : (
+          <HandleForm items={toAcknowledge}>
+            <CheckIcon data-icon="inline-start" />
+            Acknowledge
+          </HandleForm>
+        ))
+    }
+    {
+      toHandle.length > 0 && (
+        <HandleForm items={toHandle}>
+          <CheckIcon data-icon="inline-start" />
+          Mark handled
+        </HandleForm>
+      )
+    }
+    {
+      !leadsToThread && (
+        <a
+          href={threadLink(first)}
+          class={cn(buttonVariants({ size: "sm", variant: "ghost" }))}
+        >
+          Open the Thread
+        </a>
+      )
+    }
+  </div>
+</li>

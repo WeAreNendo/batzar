@@ -208,6 +208,34 @@ export function writeMessage(
   });
 }
 
+/** The identifier a form carried, as a path takes it: anything else names nothing. */
+export function identifierIn(value: unknown): string {
+  return typeof value === "string" && isIdentifier(value) ? value : "missing";
+}
+
+/**
+ * Marks the items `ids` of the Owner's Inbox handled, which acknowledges the Messages that ask for
+ * it: each a write of its own, with a key made from `key`. Answers why the API refused one, if it
+ * did.
+ */
+export async function handleItems(
+  api: Api,
+  request: Request,
+  ids: ReadonlyArray<string>,
+  key: string,
+): Promise<WriteRefused | undefined> {
+  const all = await Promise.all(
+    ids.map((id) =>
+      writeAsOwner(api, request, {
+        method: "POST",
+        path: `/auth/inbox/${id}/handle`,
+        key: ids.length > 1 ? `${key.slice(0, 200)}-${id}` : key,
+      }),
+    ),
+  );
+  return all.find((done) => !done.ok)?.refused;
+}
+
 /**
  * The values a form shows again after `refused`: what the Owner typed, unless the API found a
  * secret in it, which the page must not repeat.

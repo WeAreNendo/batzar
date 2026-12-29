@@ -17,6 +17,16 @@ export const OwnedAgent = z.object({
   working_in: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
   /** Currently held Leases across the Owner's Projects; optional while an older API answers. */
   active_leases: z.number().int().nonnegative().optional(),
+  /** The Projects those Leases are in; optional while an older API answers. */
+  leases_in: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        active_leases: z.number().int().nonnegative(),
+      }),
+    )
+    .optional(),
 });
 
 export type OwnedAgent = z.infer<typeof OwnedAgent>;

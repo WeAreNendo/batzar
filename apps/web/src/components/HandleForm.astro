@@ -1,0 +1,22 @@
+---
+import type { ShownItem } from "../auth/inbox.ts";
+import { newKey } from "../auth/writes.ts";
+import { Button } from "@/components/ui/button";
+
+// The button that marks items of the Inbox handled, all of one Thread, which acknowledges the
+// Messages that ask for it: its label (slot) says which it does.
+interface Props {
+  items: ReadonlyArray<ShownItem>;
+}
+
+const { items } = Astro.props;
+const item = items[0]?.item;
+---
+
+<form method="post">
+  {items.map((each) => <input type="hidden" name="item_id" value={each.item.id} />)}
+  <input type="hidden" name="project_id" value={item?.project_id} />
+  <input type="hidden" name="thread_id" value={item?.thread_id} />
+  <input type="hidden" name="idempotency_key" value={newKey()} />
+  <Button type="submit" size="sm" variant="outline"><slot /></Button>
+</form>

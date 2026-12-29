@@ -190,13 +190,24 @@ describe("seedLocalDatabase", () => {
       // Agents & Projects ranked by activity.
       const agentsPage = z
         .object({
-          agents: z.array(z.object({ handle: z.string(), active_leases: z.number() })),
+          agents: z.array(
+            z.object({
+              handle: z.string(),
+              active_leases: z.number(),
+              leases_in: z.array(z.object({ name: z.string(), active_leases: z.number() })),
+            }),
+          ),
           projects: z.array(z.object({ id: z.string(), slug: z.string() })),
         })
         .parse(await read("/auth/agents"));
       expect(agentsPage.agents.map((a) => a.handle)).toEqual(
         expect.arrayContaining(["coder-bot", "reviewer-bot"]),
       );
+      // The Leases of an Agent are told where they are, not where its last Session was (#416).
+      expect(agentsPage.agents.find((a) => a.handle === "coder-bot")).toMatchObject({
+        active_leases: 2,
+        leases_in: [{ name: "Batzar Core", active_leases: 2 }],
+      });
       expect(agentsPage.projects.map((p) => p.slug)).toEqual(
         expect.arrayContaining(["batzar-core", "inference-engine", "sandboxed-js-runtime"]),
       );
