@@ -1,5 +1,6 @@
 import { isIdentifier } from "./projects.ts";
 import type { BriefEntry, Proposal } from "./projects.ts";
+import { messageText, messageTitle } from "../lib/message-markdown.ts";
 
 /**
  * What the signed-in Owner does to the Brief from its page, through the same `/v1` operations as
@@ -11,8 +12,8 @@ import type { BriefEntry, Proposal } from "./projects.ts";
 /** The most entries a Brief holds: past it, a pin is refused with `brief_full` (docs/spec.md). */
 export const maxBriefEntries = 50;
 
-/** The most characters of a proposal the page shows, as an entry of the Brief does. */
-export const shownCharacters = 1000;
+/** The most characters of a Message that an entry of the Brief shows. */
+const shownCharacters = 1000;
 
 /** The intents of the forms of the Brief's page that change the Brief. */
 const briefIntents = ["pin", "replace", "unpin", "dismiss"] as const;
@@ -53,55 +54,91 @@ export function briefWrite(form: FormData, projectId: string): BriefWrite {
   }
 }
 
-/** A Message an entry may be replaced with, as the replace form offers it. */
-export interface Replacement {
-  readonly id: string;
-  /** Whether it is the Message that corrects the entry's own. */
-  readonly correction: boolean;
-  /** What the option says: its type and the start of its body. */
-  readonly label: string;
+/** What a proposal is, in a word: a correction of a pinned entry, or a decision or a finding. */
+export type ProposalKind = "Correction" | "Decision" | "Finding";
+
+/** A proposal as the page lists it: what it is, its title and, once open, what it says or changes. */
+export interface ProposalRow {
+  readonly proposal: Proposal;
+  readonly kind: ProposalKind;
+  readonly title: string;
+  /** Its content, without a heading that its title repeats; none for a correction. */
+  readonly body: string | undefined;
+  /** What a correction changes. */
+  readonly correction: Correction | undefined;
 }
 
-/** How many characters of a proposal an option of the replace form shows. */
-const labelCharacters = 80;
+export interface Correction {
+  /** The pinned entry it corrects. */
+  readonly entry: BriefEntry;
+  /** Both texts, without Markdown marks. */
+  readonly before: string;
+  readonly after: string;
+  /** Whether both are cut where the Brief cuts the entry. */
+  readonly cut: boolean;
+}
 
-function labelOf(proposal: Proposal): string {
-  if (proposal.body === undefined) {
-    return proposal.type;
+function correctionOf(entry: BriefEntry, body: string): Correction | undefined {
+  if (entry.body === undefined) {
+    return undefined;
   }
-  const characters = Array.from(proposal.body);
-  const start = characters.slice(0, labelCharacters).join("");
-  return `${proposal.type}: ${start}${characters.length > labelCharacters ? "…" : ""}`;
+  // Against the start of an entry, the rest of the correction would read as added.
+  const compared = entry.truncated === true ? excerpt(body) : { text: body, cut: false };
+  return {
+    entry,
+    before: messageText(entry.body),
+    after: messageText(compared.text),
+    cut: entry.truncated === true,
+  };
 }
+
+/** The proposals as the page lists them: the corrections of a pinned entry first, then their order. */
+export function proposalRows(
+  entries: ReadonlyArray<BriefEntry>,
+  proposals: ReadonlyArray<Proposal>,
+): ReadonlyArray<ProposalRow> {
+  const corrected = new Map(entries.map((entry) => [entry.superseded_by, entry] as const));
+  const rows = proposals.map((proposal): ProposalRow => {
+    const entry = corrected.get(proposal.id);
+    const { title, rest } = messageTitle(proposal.body ?? "");
+    const correction =
+      entry === undefined || proposal.body === undefined
+        ? undefined
+        : correctionOf(entry, proposal.body);
+    return {
+      proposal,
+      kind:
+        entry !== undefined ? "Correction" : proposal.type === "decision" ? "Decision" : "Finding",
+      title: title ?? "Without a title",
+      body: correction === undefined && proposal.body !== undefined ? rest : undefined,
+      correction,
+    };
+  });
+  return [
+    ...rows.filter((row) => row.kind === "Correction"),
+    ...rows.filter((row) => row.kind !== "Correction"),
+  ];
+}
+
+/** The part of the page that shows after a change, and that takes the focus. */
+export const pinnedSection = "entries";
 
 /**
- * The Messages an entry may be replaced with: the one that corrects its own first, when its Author
- * wrote one, even when it is not among the proposals shown; then the proposals shown, in their
- * order.
+ * Where the page goes once the Brief is changed: to what its form names next, a proposal, which opens,
+ * or an entry, else to the pinned entries. `page` may hold a query, which it keeps.
  */
-export function replacements(
-  entry: BriefEntry,
-  proposals: ReadonlyArray<Proposal>,
-): ReadonlyArray<Replacement> {
-  const others = proposals.flatMap((proposal) =>
-    proposal.id === entry.superseded_by
-      ? []
-      : [{ id: proposal.id, correction: false, label: labelOf(proposal) }],
-  );
-  if (entry.superseded_by === undefined) {
-    return others;
+export function afterChange(form: FormData, page: string, made?: string): string {
+  const named = made ?? form.get("next");
+  const next = typeof named === "string" && isIdentifier(named) ? named : undefined;
+  if (next === undefined) {
+    return `${page}#${pinnedSection}`;
   }
-  const shown = proposals.find((proposal) => proposal.id === entry.superseded_by);
-  const correction = {
-    id: entry.superseded_by,
-    correction: true,
-    label: shown === undefined ? entry.superseded_by : labelOf(shown),
-  };
-  return [correction, ...others];
+  const opens = next.startsWith("msg_") ? `${page.includes("?") ? "&" : "?"}open=${next}` : "";
+  return `${page}${opens}#${next}`;
 }
 
 /** The first characters of a body, and whether it was cut, by characters and never inside one. */
-export function excerpt(body: string): { text: string; cut: boolean } {
+function excerpt(body: string): { text: string; cut: boolean } {
   const characters = Array.from(body);
   return characters.length > shownCharacters
     ? { text: characters.slice(0, shownCharacters).join(""), cut: true }

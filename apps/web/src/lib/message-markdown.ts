@@ -551,3 +551,120 @@ export function renderMessageMarkdown(body: string): string {
   }
   return String(processor.processSync(body));
 }
+
+/** A node of a parsed body, as its text is read from it: Markdown, tables and math alike. */
+interface TextNode {
+  readonly type: string;
+  readonly value?: string;
+  readonly alt?: string | null;
+  readonly url?: string;
+  readonly checked?: boolean | null;
+  readonly ordered?: boolean | null;
+  readonly start?: number | null;
+  readonly children?: ReadonlyArray<TextNode>;
+}
+
+/** The text of a node's inline content; `addresses` says where its links lead. */
+function inlineText(node: TextNode, addresses: boolean): string {
+  if (node.type === "break") {
+    return "\n";
+  }
+  const own = node.value ?? node.alt;
+  const text =
+    typeof own === "string"
+      ? // A line of a paragraph that ends without a break runs on, as it renders.
+        node.type === "text"
+        ? own.replaceAll(/\s*\n\s*/g, " ")
+        : own
+      : (node.children ?? []).map((child) => inlineText(child, addresses)).join("");
+  return addresses && node.url !== undefined && node.url !== text && node.url !== `mailto:${text}`
+    ? `${text} (${node.url})`.trimStart()
+    : text;
+}
+
+function blockText(node: TextNode, addresses: boolean): string {
+  const children = node.children ?? [];
+  const blocks = (separator: string) =>
+    children
+      .map((child) => blockText(child, addresses))
+      .filter((text) => text !== "")
+      .join(separator);
+  switch (node.type) {
+    case "root":
+    case "blockquote":
+    case "footnoteDefinition":
+      return blocks("\n\n");
+    case "list":
+      return children
+        .map((item, index) => {
+          const mark =
+            typeof item.checked === "boolean"
+              ? item.checked
+                ? "☑"
+                : "☐"
+              : node.ordered === true
+                ? `${(node.start ?? 1) + index}.`
+                : "•";
+          return `${mark} ${blockText(item, addresses)}`.trimEnd();
+        })
+        .join("\n");
+    case "listItem":
+      return blocks("\n");
+    case "table":
+      return blocks("\n");
+    case "tableRow":
+      return children.map((cell) => inlineText(cell, addresses)).join(" · ");
+    case "thematicBreak":
+    case "definition":
+      return "";
+    default:
+      return inlineText(node, addresses);
+  }
+}
+
+/**
+ * The words of a Message body without its Markdown marks, a line for each block or item, to read or
+ * compare as plain text. A link keeps its address, so that a change of it shows.
+ */
+export function messageText(body: string): string {
+  return blockText(processor.parse(body), true);
+}
+
+/** A body and the title it gives its Message, none when it says nothing. */
+interface TitledBody {
+  readonly title: string | undefined;
+  readonly rest: string;
+}
+
+/** The most characters of a title taken from a body. */
+const titleCharacters = 120;
+
+/**
+ * A title for a Message, which has none of its own, as plain text: its first heading, else its first
+ * line. `rest` is the body to show under it, without a heading it starts with, which the title
+ * already says whole.
+ */
+export function messageTitle(body: string): TitledBody {
+  const root = processor.parse(body);
+  const heading = root.children.find((node) => node.type === "heading");
+  const words = (heading === undefined ? blockText(root, false) : inlineText(heading, false))
+    .split("\n")
+    .map((line) => line.replace(/^(?:[•☐☑] )+/, "").trim())
+    .find((line) => line !== "");
+  if (words === undefined) {
+    return { title: undefined, rest: body };
+  }
+  const characters = Array.from(words);
+  if (characters.length > titleCharacters) {
+    return { title: `${characters.slice(0, titleCharacters).join("").trimEnd()}…`, rest: body };
+  }
+  const end = heading?.position?.end.offset;
+  const said =
+    heading !== undefined &&
+    heading === root.children[0] &&
+    end !== undefined &&
+    // The address of a link would be lost.
+    inlineText(heading, true) === inlineText(heading, false) &&
+    body.slice(end).trim() !== "";
+  return { title: words, rest: said ? body.slice(end) : body };
+}
