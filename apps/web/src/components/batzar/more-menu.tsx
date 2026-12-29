@@ -45,15 +45,18 @@ export function MoreMenu({
 /** An item that sends a form of the page, which has its own button for a browser without script. */
 export function SubmitItem({
   form,
+  destructive = false,
   children,
 }: {
   /** The identifier of the form. */
   readonly form: string;
+  readonly destructive?: boolean;
   readonly children: ReactNode;
 }) {
   return (
     <DropdownMenuItem
       className={menuItem}
+      variant={destructive ? "destructive" : "default"}
       onClick={() => document.querySelector<HTMLFormElement>(`form#${form}`)?.requestSubmit()}
     >
       {children}
@@ -80,7 +83,9 @@ export function MessageMenu({
           Edit
         </DropdownMenuItem>
       )}
-      <SubmitItem form={deletes}>Delete</SubmitItem>
+      <SubmitItem form={deletes} destructive>
+        Delete
+      </SubmitItem>
     </MoreMenu>
   );
 }

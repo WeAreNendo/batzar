@@ -23,6 +23,8 @@ export interface ActorPickerProps {
   readonly invalid?: boolean;
   readonly describedBy?: string;
   readonly placeholder?: string;
+  /** Told of those chosen each time they change. */
+  readonly onChosen?: (chosen: ReadonlyArray<Actor>) => void;
 }
 
 function ActorMark({ actor }: { readonly actor: Actor }) {
@@ -50,6 +52,7 @@ export function ActorPicker({
   invalid = false,
   describedBy,
   placeholder = "Search by name",
+  onChosen,
 }: ActorPickerProps) {
   const [chosen, setChosen] = useState<Array<Actor>>(() =>
     identifiersIn(defaultValue).map((each) => actorOf(each, actors)),
@@ -70,7 +73,11 @@ export function ActorPicker({
     );
   }, [typed, required, chosen]);
 
-  const choose = (next: Array<Actor>) => setChosen(single ? next.slice(-1) : next);
+  const choose = (next: Array<Actor>) => {
+    const kept = single ? next.slice(-1) : next;
+    setChosen(kept);
+    onChosen?.(kept);
+  };
   /** Chooses those whose whole identifiers `text` is made of, if any. */
   const chooseIn = (text: string): boolean => {
     const ids = [...new Set(pastedActors(text))];

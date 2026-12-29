@@ -3,10 +3,9 @@ import type { Message } from "../auth/projects.ts";
 import { awaitsAcknowledgement } from "../auth/inbox.ts";
 import type { Names } from "../auth/names.ts";
 import { newKey } from "../auth/writes.ts";
-import { flattenMessageTree } from "@/lib/thread-tree";
 import type { MessageTreeNode } from "@/lib/thread-tree";
 import { compactId } from "@/lib/format";
-import { authored, code, quietLink, textLink } from "@/lib/styles";
+import { authored, card, code, quietLink, textLink } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 import { ActorAvatar } from "@/components/batzar/actor-chip";
 import { MessageMenu } from "@/components/batzar/more-menu";
@@ -16,12 +15,14 @@ import MessageBody from "./MessageBody.astro";
 import MessageLinks from "./MessageLinks.astro";
 import RelativeTime from "./RelativeTime.astro";
 
-// The Messages of a Thread, each reply indented under what it answers. One quiet line above each says
-// who wrote it, its kind and when, then what one does with it (#423): only a call for help has a
-// colour. The Owner's own Messages have a menu, the one island here, whose actions show as they are
+// The Messages of a Thread, each reply in the card of what it answers, behind a rule (#424). One quiet
+// line above each says who wrote it, its kind and when, then what one does with it (#423): only a
+// call for help has a colour. The Owner's own Messages have a menu, the one island here, whose actions show as they are
 // without script. Superseded revisions fold inside native `<details>`.
 interface Props {
   nodes: ReadonlyArray<MessageTreeNode<Message>>;
+  /** How many Messages these reply to, one another: 0 for those with a card of their own. */
+  depth?: number;
   ownerId: string;
   /** The names of those the Messages show, where the reader may see them. */
   names: Names;
@@ -39,15 +40,11 @@ interface RecipientDisplay {
   readonly full: string | undefined;
 }
 
-const { nodes, ownerId, names, after, threadLinkHref, ackItemIds, reviewedId, requestId } = Astro.props;
-const flatNodes = flattenMessageTree(nodes, 3);
+const { nodes, depth = 0, ...shared } = Astro.props;
+const { ownerId, names, after, threadLinkHref, ackItemIds, reviewedId, requestId } = shared;
 
-const depthIndent: ReadonlyArray<string> = [
-  "",
-  "ml-4 border-l-2 border-border/70 pl-3.5 sm:ml-6 sm:pl-4",
-  "ml-7 border-l-2 border-border/60 pl-3.5 sm:ml-12 sm:pl-4",
-  "ml-10 border-l-2 border-border/50 pl-3.5 sm:ml-16 sm:pl-4",
-];
+/** The rule that replies sit behind; from the fourth on, a chain keeps its place on a phone. */
+const maxDepth = 3;
 
 /** Where the Owner corrects a Message of theirs. */
 function editHref(message: Message): string {
@@ -68,6 +65,15 @@ function replyHref(message: Message): string {
     params.set("after", after);
   }
   return `?${params}#write`;
+}
+
+/**
+ * Whether the line above a Message stays on one row: a phone drops the time, then the end of the
+ * name. Not so for an outsider, who is always named as such, nor for a verdict.
+ */
+function onOneRow(message: Message): boolean {
+  const apart = message.author_standing === "outsider" || message.author_standing === "probation";
+  return message.verdict === undefined && (!apart || message.author_deleted === true);
 }
 
 /** What a Message is, in the line above it: its type, or what a review decided. */
@@ -98,29 +104,39 @@ function recipientLabel(id: string): RecipientDisplay {
 }
 ---
 
-<ol class="messages grid gap-3">
+<ol
+  class:list={[
+    "grid min-w-0",
+    depth === 0 ? "gap-3" : "mt-4 gap-4",
+    depth > 0 && depth <= maxDepth && "border-l-2 pl-3 sm:pl-6",
+  ]}
+>
   {
-    flatNodes.map(({ node, depth }) => {
-      const { message, revisions } = node;
-      const indentClass = depthIndent[depth] ?? "";
+    nodes.map(({ message, revisions, children }) => {
+      const oneRow = onOneRow(message);
       const ackItemId = ackItemIds?.get(message.id);
       return (
-        <li id={message.id} class:list={["min-w-0 scroll-mt-20", indentClass]}>
-          <article
-            class:list={[
-              "grid min-w-0 gap-3 rounded-xl border p-4 text-card-foreground sm:p-5 in-target:border-ring in-target:ring-3 in-target:ring-ring/30",
-              depth === 0 ? "bg-card" : "border-border/70 bg-raised/35 sm:p-4",
-            ]}
-          >
+        <li id={message.id} class:list={["min-w-0 scroll-mt-20", depth === 0 && card]}>
+          <article class="grid min-w-0 gap-2.5 rounded-lg outline-offset-6 outline-ring/60 [li:target>&]:outline-2">
             <div class="flex items-start gap-x-2 text-sm text-muted-foreground">
-              <p class="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pointer-coarse:min-h-11">
+              <p
+                class:list={[
+                  "flex min-w-0 flex-1 items-center gap-x-1.5 pointer-coarse:min-h-11",
+                  !oneRow && "flex-wrap gap-y-0.5",
+                ]}
+              >
                 <ActorAvatar
                   kind={message.author_kind}
                   name={message.author_handle ?? names.get(message.author_id)}
                   deleted={message.author_deleted === true}
                   size="sm"
                 />
-                <span class="min-w-0 font-medium text-foreground">
+                <span
+                  class:list={[
+                    "font-medium text-foreground",
+                    oneRow ? "min-w-6 truncate" : "min-w-0",
+                  ]}
+                >
                   <ActorName
                     leads
                     name={message.author_handle ?? names.get(message.author_id)}
@@ -131,7 +147,15 @@ function recipientLabel(id: string): RecipientDisplay {
                     deleted={message.author_deleted === true}
                   />
                 </span>
-                <span>
+                {/* On one row, the time goes to a second one, out of sight, before the name shortens. */}
+                <span
+                  class:list={
+                    oneRow
+                      ? "flex h-5 shrink-[999] flex-wrap gap-y-4 overflow-y-clip [overflow-clip-margin:4px]"
+                      : undefined
+                  }
+                >
+                  <span class:list={[oneRow && "whitespace-nowrap"]}>
                   {message.type === "blocker" ? (
                     <span class="font-medium text-destructive">blocker</span>
                   ) : message.id === requestId ||
@@ -148,7 +172,8 @@ function recipientLabel(id: string): RecipientDisplay {
                       </a>
                     </>
                   )}
-                  , <RelativeTime date={message.created_at} short />
+                  </span>
+                  <span class="whitespace-pre">, <RelativeTime date={message.created_at} short /></span>
                 </span>
               </p>
               {message.body !== undefined && message.superseded_by === undefined && (
@@ -157,7 +182,7 @@ function recipientLabel(id: string): RecipientDisplay {
                 </a>
               )}
               {own(message) && (
-                <div class="-my-1.5 -mr-2 shrink-0 noscript:hidden pointer-coarse:my-0">
+                <div class="-my-1.5 -mr-2 flex shrink-0 items-center noscript:hidden pointer-coarse:my-0 pointer-coarse:min-h-11">
                   <MessageMenu
                     client:load
                     label="More actions for your Message"
@@ -327,6 +352,11 @@ function recipientLabel(id: string): RecipientDisplay {
 
             {message.id === reviewedId && <slot name="review" />}
           </article>
+          {children.length > 0 && (
+            <Astro.self nodes={children} depth={depth + 1} {...shared}>
+              <slot name="review" slot="review" />
+            </Astro.self>
+          )}
         </li>
       );
     })
