@@ -496,15 +496,22 @@ export interface InboxRead {
 
 /**
  * Every item that awaits the signed-in Owner, `inboxPages` pages at most, or `undefined` when the
- * Inbox cannot be read.
+ * Inbox cannot be read; only those of the Project `projectId`, if one is given.
  */
-export async function readInbox(api: Api, request: Request): Promise<InboxRead | undefined> {
+export async function readInbox(
+  api: Api,
+  request: Request,
+  projectId?: string,
+): Promise<InboxRead | undefined> {
   const items: Array<InboxItem> = [];
   let token: string | null = null;
   for (let page = 0; page < inboxPages; page++) {
     const query = new URLSearchParams({ limit: "100" });
     if (token !== null) {
       query.set("page_token", token);
+    }
+    if (projectId !== undefined) {
+      query.set("project_id", projectId);
     }
     const read = await readAsOwner(api, request, `/auth/inbox?${query}`, InboxPage);
     if (read === undefined) {

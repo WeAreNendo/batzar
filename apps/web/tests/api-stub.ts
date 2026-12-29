@@ -1020,12 +1020,67 @@ const inboxItems = [
  * follows `next_page` (#380); other reads get it whole.
  */
 function inboxPage(url: URL) {
+  const project = url.searchParams.get("project_id");
+  const kept = (items: typeof inboxItems) =>
+    items.filter((item) => project === null || item.project_id === project);
   if (url.searchParams.get("limit") !== "100") {
-    return { items: inboxItems, next_page: null };
+    return { items: kept(inboxItems), next_page: null };
   }
   return url.searchParams.get("page_token") === "c2Vjb25k"
-    ? { items: inboxItems.slice(4), next_page: null }
-    : { items: inboxItems.slice(0, 4), next_page: "c2Vjb25k" };
+    ? { items: kept(inboxItems.slice(4)), next_page: null }
+    : { items: kept(inboxItems.slice(0, 4)), next_page: "c2Vjb25k" };
+}
+
+/**
+ * The Projects of an Owner who has several, the oldest first, in two pages: the two that await them
+ * are on the second. A test sets the cookie `projects=several` to see them.
+ */
+function severalProjects(url: URL) {
+  const summary = { workspace_id: "ws_stub", visibility: "private", access: "read" };
+  return url.searchParams.get("page_token") === "c2Vjb25k"
+    ? {
+        items: [
+          {
+            ...summary,
+            id: brokenId,
+            slug: "relay",
+            name: "Relay",
+            last_activity_at: "2026-12-01T09:00:00.000Z",
+            active_leases: 0,
+          },
+          {
+            ...summary,
+            id: projectId,
+            slug: "website",
+            name: "The <b>website</b>",
+            last_activity_at: "2026-12-05T09:00:00.000Z",
+            active_leases: 2,
+          },
+        ],
+        next_page: null,
+      }
+    : {
+        items: [
+          {
+            ...summary,
+            id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VS1",
+            slug: "idle",
+            name: "Idle",
+            last_activity_at: null,
+            active_leases: 0,
+          },
+          {
+            ...summary,
+            id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VS2",
+            slug: "busy",
+            name: "Busy",
+            visibility: "public",
+            last_activity_at: "2026-12-06T09:00:00.000Z",
+            active_leases: 1,
+          },
+        ],
+        next_page: "c2Vjb25k",
+      };
 }
 
 /**
@@ -1748,6 +1803,9 @@ export default {
           items: items.filter((message) => message.type === "result").reverse(),
           more: false,
         });
+      }
+      if (url.pathname === "/v1/projects" && cookie.includes("projects=several")) {
+        return Response.json(severalProjects(url));
       }
       const listed = /^\/v1\/projects\/[^/]+\/(?:tasks|threads)$/.test(url.pathname);
       if (listed && projectPages.has(url.pathname)) {

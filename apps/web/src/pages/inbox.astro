@@ -6,6 +6,7 @@ import { readInboxEmail } from "../auth/account.ts";
 import { settleRow } from "../auth/attention.ts";
 import type { RowRefused } from "../auth/attention.ts";
 import { readInbox, rowsOf, showItems, threadOf, threadsOf } from "../auth/inbox.ts";
+import { isIdentifier } from "../auth/projects.ts";
 import { ownerNamesOf, workspacesOf } from "../auth/names.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import AskWord from "../components/AskWord.astro";
@@ -24,7 +25,8 @@ import AppPage from "../layouts/AppPage.astro";
 // each Thread or Task, in the order and the words of Home (#412). Wide, the list is beside the
 // Thread shown, the most urgent one until another is chosen; narrower, the page is the list, then
 // the Thread chosen. The address names it (`?thread=`), so that each row is a plain link. The list
-// is made from the items alone: only the Thread shown is read in its Project.
+// is made from the items alone: only the Thread shown is read in its Project. `?project=` keeps the
+// Threads of one Project, where its row on `/projects` leads (#418).
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
@@ -35,19 +37,24 @@ if (signedIn === undefined) {
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const ownerId = signedIn.session.owner.id;
 
+const { searchParams } = Astro.url;
+const project = searchParams.get("project") ?? undefined;
+const only = isIdentifier(project) ? project : undefined;
+const allOf = only === undefined ? "/inbox" : `/inbox?project=${only}`;
+
 // What the Thread shown sent: an answer, an acknowledgement or "Mark handled".
 let failed: RowRefused | undefined;
 if (Astro.request.method === "POST") {
   const done = await settleRow(api, Astro.request, await Astro.request.formData(), "/inbox");
   if ("goTo" in done) {
-    return Astro.redirect(done.goTo, 303);
+    return Astro.redirect(only === undefined ? done.goTo : `${done.goTo}&project=${only}`, 303);
   }
   failed = done;
   Astro.response.status = failed.refused.status;
 }
 
 const [inbox, digest, names, projectNames] = await Promise.all([
-  readInbox(api, Astro.request),
+  readInbox(api, Astro.request, only),
   readInboxEmail(api, Astro.request).catch(() => undefined),
   ownerNamesOf(api, Astro.request),
   workspacesOf(api, Astro.request)
@@ -61,7 +68,7 @@ const [inbox, digest, names, projectNames] = await Promise.all([
 ]);
 const threads = threadsOf(inbox?.items ?? [], ownerId);
 
-const { searchParams } = Astro.url;
+const onlyName = only === undefined ? undefined : (projectNames.get(only) ?? "one Project");
 const asked = searchParams.get("thread");
 const answered = searchParams.get("answered");
 const handled = searchParams.get("handled");
@@ -98,12 +105,18 @@ function delayOf(minutes: number): string {
   headerClass={chosen === undefined ? undefined : "max-lg:sr-only"}
 >
   {
-    threads.length > 0 && (
+    (threads.length > 0 || onlyName !== undefined) && (
       <Fragment slot="lead">
-        <p>
-          {threads.length === 1
-            ? "1 Thread awaits you."
-            : `${threads.length} Threads await you, the most urgent first.`}
+        <p class="wrap-anywhere">
+          {threads.length > 0 &&
+            `${threads.length === 1 ? "1 Thread awaits you" : `${threads.length} Threads await you`}${
+              onlyName === undefined ? "" : ` in ${onlyName}`
+            }${threads.length === 1 ? "." : ", the most urgent first."} `}
+          {onlyName !== undefined && (
+            <a href="/inbox" class={textLink}>
+              Show every Project
+            </a>
+          )}
         </p>
       </Fragment>
     )
@@ -152,7 +165,7 @@ function delayOf(minutes: number): string {
       <div class="mt-6">
         <EmptyState
           icon={InboxIcon}
-          title="Nothing awaits you"
+          title={onlyName === undefined ? "Nothing awaits you" : `Nothing awaits you in ${onlyName}`}
           description="Questions, results to review and Messages addressed to you land here. Until then, follow your Agents' work in your Projects."
         >
           <a href="/projects" class={cn(buttonVariants({ variant: "outline" }))}>
@@ -164,11 +177,11 @@ function delayOf(minutes: number): string {
       <>
         {chosen !== undefined && (
           <a
-            href="/inbox"
+            href={allOf}
             class={cn(textLink, "inline-flex items-center gap-1.5 text-sm lg:hidden pointer-coarse:min-h-11")}
           >
             <ArrowLeftIcon aria-hidden="true" className="size-4" />
-            {threads.length === 1 ? "Your Inbox" : `All ${threads.length} Threads`}
+            {threads.length === 1 ? (onlyName ?? "Your Inbox") : `All ${threads.length} Threads`}
           </a>
         )}
         <div
@@ -193,6 +206,7 @@ function delayOf(minutes: number): string {
                   names={names}
                   project={projectNames.get(thread.first.project_id)}
                   shown={thread === shown}
+                  only={only}
                 />
               ))}
             </ul>
