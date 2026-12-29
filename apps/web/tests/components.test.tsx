@@ -852,6 +852,7 @@ describe("extracted Design System components", () => {
     expect(formatRelativeTime("2026-12-14T20:59:35.000Z", { now })).toBe("just now");
     expect(formatRelativeTime("2026-12-14T20:59:00.000Z", { now })).toBe("1 minute ago");
     expect(formatRelativeTime("2026-12-14T20:55:00.000Z", { now })).toBe("5 minutes ago");
+    expect(formatRelativeTime("2026-12-14T20:55:00.000Z", { now, short: true })).toBe("5 min ago");
     expect(formatRelativeTime("2026-12-14T20:00:00.000Z", { now })).toBe("1 hour ago");
     expect(formatRelativeTime("2026-12-14T18:00:00.000Z", { now })).toBe("3 hours ago");
     expect(formatRelativeTime("2026-12-13T21:00:00.000Z", { now })).toBe("yesterday");

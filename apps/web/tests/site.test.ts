@@ -233,6 +233,11 @@ function openIn(html: string): Array<string> {
 }
 
 /** The rows of the Inbox's list. */
+/** The rows of the Projects table, in order. */
+function projectRows(html: string): Array<string> {
+  return html.split("<tr").filter((row) => row.includes("data-project="));
+}
+
 function inboxRows(html: string): Array<string> {
   return html
     .slice(
@@ -1474,6 +1479,54 @@ describe("the sign-in area", () => {
     expect(html).toContain(`<a href="/projects/${projectId}">The &lt;b&gt;website&lt;/b&gt;</a>`);
     // The page needs no script of its own: its islands are the app shell's.
     expect(islandsOf(html)).toEqual([...shellIslands, "CreateProjectDialog"]);
+  });
+
+  test("puts the Projects that await the Owner first, whatever page of the API they are on, each with its Threads", async () => {
+    const html = await (
+      await getUnstyled(site, "/projects", {
+        headers: { cookie: "batzar.session_token=signed-in; projects=several" },
+      })
+    ).text();
+    expect(spacedTextOf(html)).toContain("The Projects that await you come first.");
+    expect(spacedTextOf(html)).toContain("Project Awaiting you At work Last activity");
+    const listed = projectRows(html);
+    // The most recently active first, in both groups.
+    expect(listed.map((row) => linksOf(row)[0]?.[1])).toEqual([
+      "The &lt;b&gt;website&lt;/b&gt;",
+      "Relay",
+      "Busy",
+      "Idle",
+    ]);
+    // Six items in four Threads: each counts once.
+    expect(linksOf(listed[0] ?? "")).toEqual([
+      [`/projects/${projectId}`, "The &lt;b&gt;website&lt;/b&gt;"],
+      [`/inbox?project=${projectId}`, expect.stringContaining("4 Threads")],
+    ]);
+    expect(spacedTextOf(listed[0] ?? "")).toMatch(/2 at work · .*4 await you 4 Threads .*2 Tasks/);
+    expect(spacedTextOf(listed[1] ?? "")).toMatch(/1 awaits you 1 Thread .*– none/);
+    // Nothing there: one link, a dash read as "none", and no count.
+    expect(linksOf(listed[3] ?? "")).toHaveLength(1);
+    expect(spacedTextOf(listed[3] ?? "")).toMatch(/No activity yet – none – none No activity yet/);
+    // Only a Project that is not private says what it is.
+    expect(spacedTextOf(listed[2] ?? "")).toContain("Ada&#39;s Workspace · Public");
+    expect(html).not.toContain("Private");
+  });
+
+  test("lists the Projects without who awaits when the Inbox cannot be read, and says so", async () => {
+    const response = await getUnstyled(site, "/projects", {
+      headers: { cookie: "batzar.session_token=signed-in; projects=several; inbox=down" },
+    });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(spacedTextOf(html)).toContain("What awaits you could not be read just now.");
+    expect(spacedTextOf(html)).toContain("Project At work Last activity");
+    const listed = projectRows(html);
+    expect(listed.map((row) => linksOf(row).map(([, name]) => name))).toEqual([
+      ["Busy"],
+      ["The &lt;b&gt;website&lt;/b&gt;"],
+      ["Relay"],
+      ["Idle"],
+    ]);
   });
 
   test("shows a Project: its Brief, its Tasks with their Lease, its active Sessions and its Discussions", async () => {
@@ -3010,6 +3063,37 @@ describe("the sign-in area", () => {
     // Nothing is chosen, so a narrow screen has no way back to offer.
     expect(html).not.toContain("All 6 Threads");
     expect(islandsOf(html)).toEqual(shellIslands);
+  });
+
+  test("keeps the Inbox to one Project when its address names it, from row to row and after a write", async () => {
+    const only = `/inbox?project=${projectId}`;
+    const html = await (await getUnstyled(site, only, { headers: signedIn })).text();
+    expect(spacedTextOf(html)).toContain("4 Threads await you in Website, the most urgent first.");
+    expect(linksOf(html)).toContainEqual(["/inbox", "Show every Project"]);
+    expect(inboxRows(html).map((row) => linksOf(row)[0]?.[0])).toEqual(
+      [reviewedId, discussionId, longId, "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC"].map(
+        (id) => `/inbox?project=${projectId}&amp;thread=${id}#thread`,
+      ),
+    );
+    const one = await (
+      await getUnstyled(site, `${only}&thread=${longId}`, { headers: signedIn })
+    ).text();
+    expect(titleShown(one)).toBe("A long talk");
+    expect(linksOf(one)).toContainEqual([only, "All 4 Threads"]);
+
+    const handled = await send(only, {
+      intent: "handle",
+      idempotency_key: "inbox-only-1",
+      item_id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCX",
+    });
+    expect(handled.headers.get("Location")).toBe(`/inbox?handled&project=${projectId}`);
+
+    const none = await (
+      await getUnstyled(site, "/inbox?project=prj_01KBX4ZJ3W8R5Q7N2M6P9T0VS1", {
+        headers: signedIn,
+      })
+    ).text();
+    expect(none).toContain("Nothing awaits you in one Project");
   });
 
   test("shows the Thread that the address of the Inbox names, with one answer, and the way back", async () => {

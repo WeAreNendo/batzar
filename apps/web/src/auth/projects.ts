@@ -43,6 +43,8 @@ export const ProjectSummary = z.object({
   active_leases: z.number().int().nonnegative().optional(),
 });
 
+export type ProjectSummary = z.infer<typeof ProjectSummary>;
+
 export const ProjectPage = z.object({
   items: z.array(ProjectSummary),
   next_page: z.string().nullable(),

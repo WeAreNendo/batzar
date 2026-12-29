@@ -16,9 +16,11 @@ interface Props {
   /** The name of its Project, where the Owner may read it. */
   project: string | undefined;
   shown: boolean;
+  /** The Project the Inbox is narrowed to, which the row keeps. */
+  only?: string | undefined;
 }
 
-const { thread, ownerId, names, project, shown } = Astro.props;
+const { thread, ownerId, names, project, shown, only } = Astro.props;
 const { first, items } = thread;
 const sender =
   first.sender_id === undefined || first.sender_kind === undefined
@@ -28,6 +30,7 @@ const sender =
         kind: first.sender_kind,
         isSelf: first.sender_id === ownerId,
       });
+const query = new URLSearchParams({ ...(only && { project: only }), thread: first.thread_id });
 const where = project ?? first.project_id;
 ---
 
@@ -48,7 +51,7 @@ const where = project ?? first.project_id;
   </p>
   <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
     <a
-      href={`/inbox?thread=${encodeURIComponent(first.thread_id)}#thread`}
+      href={`/inbox?${query}#thread`}
       class:list={[
         "text-sm font-medium wrap-anywhere outline-none after:absolute after:inset-0 hover:underline hover:underline-offset-4 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset",
         shown && "lg:font-semibold",

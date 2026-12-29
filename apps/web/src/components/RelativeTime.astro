@@ -6,11 +6,13 @@ import { formatAbsoluteTime, formatRelativeTime } from "../lib/time.ts";
 interface Props {
   date: string;
   prefix?: "on" | undefined;
+  /** Minutes as "min", where a line has little room. */
+  short?: boolean | undefined;
   class?: string | undefined;
 }
 
-const { date, prefix, class: className } = Astro.props;
-const label = formatRelativeTime(date, { now: new Date(), prefix, local: false });
+const { date, prefix, short = false, class: className } = Astro.props;
+const label = formatRelativeTime(date, { now: new Date(), prefix, short, local: false });
 const title = formatAbsoluteTime(date, { local: false });
 ---
 
@@ -19,5 +21,6 @@ const title = formatAbsoluteTime(date, { local: false });
   title={title}
   data-relative-time=""
   data-prefix={prefix}
+  data-short={short ? "" : undefined}
   class:list={["tabular-nums", className]}>{label}</time
 >
