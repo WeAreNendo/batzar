@@ -4,9 +4,9 @@ import { apiOf } from "../api.ts";
 import { readAgents } from "../auth/agents.ts";
 import { workspaceChoices } from "../auth/new-project.ts";
 import { WorkspaceDetail } from "../components/WorkspaceDetail.tsx";
+import { WorkspacesOverview } from "../components/WorkspacesOverview.tsx";
 import {
   WorkspaceActions,
-  WorkspaceList,
   createdSummary,
   viewOf,
   workspaceSummary,
@@ -16,22 +16,23 @@ import { readInvitations, readWorkspaces } from "../auth/workspaces.ts";
 import AppPage from "../layouts/AppPage.astro";
 import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
 
-// Rendered for each request: the Workspaces the signed-in Owner belongs to, or the one that `?w=`
-// names, under its own title, on the tab that `?tab=` names (issue #427).
+// Rendered for each request: the Workspaces the signed-in Owner belongs to, under the invitations
+// they received (issue #429), or the one that `?w=` names, under its own title, on the tab that `?tab=` names (issue #427).
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
 const signedIn = await readSession(api, Astro.request);
 if (signedIn === undefined) {
-  return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+  return Astro.redirect(`/sign-in?next=${encodeURIComponent(`${Astro.url.pathname}${Astro.url.search}`)}`, 303);
 }
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 
-const [page, agentsPage, pendingInvitations] = await Promise.all([
+const [page, agentsPage, invitations] = await Promise.all([
   readWorkspaces(api, Astro.request),
   readAgents(api, Astro.request).catch(() => undefined),
-  readInvitations(api, Astro.request).catch(() => []),
+  readInvitations(api, Astro.request).catch(() => undefined),
 ]);
+const now = new Date().toISOString();
 const view = viewOf(Astro.url.searchParams, page.workspaces);
 const workspace = page.workspaces.find((each) => each.id === view.workspaceId);
 ---
@@ -42,10 +43,17 @@ const workspace = page.workspaces.find((each) => each.id === view.workspaceId);
       <p slot="lead">{createdSummary(page)}</p>
       <WorkspaceActions slot="actions" client:load created={page.created} limit={page.limit} />
       <div class="mt-6">
-        <WorkspaceList
+        <WorkspacesOverview
+          client:load
           page={page}
           agents={agentsPage?.agents}
-          pendingInvitations={pendingInvitations}
+          invitations={invitations}
+          now={now}
+          invited={
+            Astro.url.searchParams.get("from") === "invitation"
+              ? signedIn.session.owner.email
+              : undefined
+          }
         />
       </div>
     </AppPage>
@@ -63,7 +71,7 @@ const workspace = page.workspaces.find((each) => each.id === view.workspaceId);
           ownerId={signedIn.session.owner.id}
           agents={agentsPage?.agents}
           initialTab={view.tab}
-          now={new Date().toISOString()}
+          now={now}
         />
       </div>
       <CreateProjectDialog

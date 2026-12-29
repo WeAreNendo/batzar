@@ -6,11 +6,13 @@ import type { LinkedProvider } from "../src/auth/account.ts";
 import type { AccountSession } from "../src/auth/session.ts";
 import type { ListedWorkspace, ReceivedInvitation } from "../src/auth/workspaces.ts";
 import { Account } from "../src/components/Account.tsx";
-import { AccountMenu } from "../src/components/batzar/app-nav.tsx";
+import { AccountMenu, NavList } from "../src/components/batzar/app-nav.tsx";
 import { AccountDeletion } from "../src/components/AccountDeletion.tsx";
+import { AwaitingLead } from "../src/components/AwaitingLead.tsx";
 import { InboxEmail } from "../src/components/InboxEmail.tsx";
 import { Invitations } from "../src/components/Invitations.tsx";
 import { WorkspaceDetail } from "../src/components/WorkspaceDetail.tsx";
+import { WorkspacesOverview } from "../src/components/WorkspacesOverview.tsx";
 import {
   WorkspaceActions,
   WorkspaceList,
@@ -260,9 +262,10 @@ function controlsOf(workspace: ListedWorkspace): Array<string | null> {
   return found;
 }
 
+const personal = { ...team, id: "ws_ada", slug: "ada", name: "Ada's", personal: true };
+
 describe("the Workspaces page", () => {
   test("lists each Workspace in a row that is one link, in plain text", () => {
-    const personal = { ...team, id: "ws_ada", slug: "ada", name: "Ada's", personal: true };
     render(
       <WorkspaceList
         page={{ workspaces: [team, { ...personal, invitations: [] }], created: 1, limit: 5 }}
@@ -538,7 +541,7 @@ describe("the Workspaces page", () => {
   test("withdraws a pending invitation", async () => {
     const user = userEvent.setup();
     showTeam("members");
-    expect(screen.getByText("Invited, expires in 6 days.")).toBeDefined();
+    expect(screen.getByText("Invited, expires in 7 days.")).toBeDefined();
     await user.click(button("Withdraw the invitation to grace@example.test"));
     const dialog = await inDialog();
     expect(sent).toEqual([]);
@@ -559,30 +562,133 @@ const invitation = (id: string, name: string): ReceivedInvitation => ({
   expires_at: "2026-12-13T09:00:00.000Z",
 });
 
-describe("the invitations page", () => {
-  test("declines one invitation, and joins another Workspace", async () => {
+/** The row of an invitation. */
+const rowOf = (id: string) => {
+  const row = document.querySelector<HTMLElement>(`[data-invitation="${id}"]`);
+  if (row === null) {
+    throw new Error(`No row for the invitation ${id}.`);
+  }
+  return row;
+};
+
+describe("the invitations received", () => {
+  const now = "2026-12-06T09:00:10.000Z";
+
+  test("joins one Workspace, then declines another, without a reload", async () => {
     const user = userEvent.setup();
-    render(<Invitations invitations={[invitation("data", "Data"), invitation("us", "US")]} />);
-    answer = refuse("This invitation expired.");
+    render(
+      <>
+        <NavList path="/home" awaiting={3} pendingInvitations={2} operator={false} />
+        <AwaitingLead awaiting={3} invitations={2} />
+        <Invitations
+          now={now}
+          invitations={[
+            invitation("data", "Data"),
+            { ...invitation("us", "US"), inviter_name: "" },
+          ]}
+        />
+      </>,
+    );
+    expect(rowOf("data").textContent).toContain(
+      "Eve invites you to join Data.You would be a Member. It expires in 7 days.",
+    );
+    expect(rowOf("us").textContent).toContain("An Owner invites you to join US.");
+    expect(screen.getByText("5 items await you.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Workspaces 2 pending invitations" })).toBeDefined();
+
+    await user.click(button("Join Data"));
+    const joined = within(rowOf("data"));
+    await waitFor(() =>
+      expect(joined.getByRole("status").textContent).toBe(
+        "You are now a Member of Data.Your Agents reach nothing there yet.",
+      ),
+    );
+    expect(document.activeElement).toBe(rowOf("data"));
+    const next = joined
+      .getAllByRole("link")
+      .map((link) => [link.textContent, link.getAttribute("href")]);
+    expect(next).toEqual([
+      ["Give an Agent access", "/agents"],
+      ["Open it", "/workspaces?w=data"],
+    ]);
+    expect(screen.getByText("4 items await you.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Workspaces 1 pending invitations" })).toBeDefined();
+
     await user.click(button("Decline the invitation to US"));
     const dialog = await inDialog();
-    await user.click(dialog.getByRole("button", { name: "Decline invitation" }));
-    expect((await dialog.findByRole("alert")).textContent).toBe("This invitation expired.");
-    await user.click(dialog.getByRole("button", { name: "Keep invitation" }));
+    expect(dialog.getByText("Decline this invitation?")).toBeDefined();
+    expect(dialog.getByText("To join US later, you will need a new one.")).toBeDefined();
+    await user.click(dialog.getByRole("button", { name: "Keep it" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(sent).toHaveLength(1);
+
+    await user.click(button("Decline the invitation to US"));
+    await user.click((await inDialog()).getByRole("button", { name: "Decline" }));
+    await waitFor(() =>
+      expect(within(rowOf("us")).getByRole("status").textContent).toBe(
+        "You declined the invitation to US.",
+      ),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(rowOf("us")));
+    expect(screen.getByText("3 items await you across your Projects.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Workspaces" })).toBeDefined();
+    expect(sent).toEqual([
+      { path: "/auth/invitations/data/accept", body: {} },
+      { path: "/auth/invitations/us/decline", body: {} },
+    ]);
+    expect(reload).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  test("says in its row why an invitation was not answered, and lets the Owner try again", async () => {
+    const user = userEvent.setup();
+    render(<Invitations now={now} invitations={[invitation("data", "Data")]} />);
+    answer = () =>
+      Response.json(
+        { code: "invitation_not_found", message: "No invitation.", hint: "Open the page." },
+        { status: 404 },
+      );
+    await user.click(button("Join Data"));
+    const row = within(rowOf("data"));
+    expect((await row.findByRole("alert")).textContent).toBe(
+      "This invitation is no longer pending: it was withdrawn or answered, or it expired.",
+    );
+    expect(document.activeElement).toBe(button("Join Data"));
+
+    answer = refuse("Not now.");
+    await user.click(button("Decline the invitation to Data"));
+    await user.click((await inDialog()).getByRole("button", { name: "Decline" }));
+    await waitFor(() => expect(row.getByRole("alert").textContent).toBe("Not now."));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     answer = () => Response.json({});
     await user.click(button("Join Data"));
-    expect(await screen.findByText("Joined Data")).toBeDefined();
-    expect(screen.getByRole("link", { name: "Grant to Agents" }).getAttribute("href")).toBe(
-      "/agents",
+    await waitFor(() => expect(row.getByRole("status").textContent).toContain("You are now"));
+    expect(row.queryByRole("alert")).toBeNull();
+  });
+
+  test("puts a Workspace just joined in the table", async () => {
+    const user = userEvent.setup();
+    const alone = { workspaces: [{ ...personal, invitations: [] }], created: 0, limit: 5 };
+    render(
+      <WorkspacesOverview
+        page={alone}
+        agents={[]}
+        invitations={[invitation("team", "Team")]}
+        now={now}
+      />,
     );
-    expect(screen.getByRole("link", { name: "Open Workspace" }).getAttribute("href")).toBe(
-      "/workspaces",
+    expect(document.querySelector('[data-workspace="ws_team"]')).toBeNull();
+    answer = () =>
+      Response.json({ ...alone, workspaces: [...alone.workspaces, { ...team, role: "member" }] });
+    await user.click(button("Join Team"));
+    await waitFor(() =>
+      expect(document.querySelector('[data-workspace="ws_team"]')).not.toBeNull(),
     );
-    expect(sent).toEqual([
-      { path: "/auth/invitations/us/decline", body: {} },
-      { path: "/auth/invitations/data/accept", body: {} },
+    expect(rowOf("team").textContent).toContain("You are now a Member of Team.");
+    expect(sent.map(({ path }) => path)).toEqual([
+      "/auth/invitations/team/accept",
+      "/auth/workspaces",
     ]);
   });
 });

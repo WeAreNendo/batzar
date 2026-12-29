@@ -5,7 +5,8 @@ import { usePoll } from "@/hooks/use-poll";
 /**
  * Keeps the first steps of Home true while the Owner acts elsewhere, such as in a terminal: asks which
  * are done (`/home/steps`) and reads the page again once that changes, unless the Owner has a panel
- * open, which says itself what it waits for.
+ * open, which says itself what it waits for, or just answered an invitation, whose row says what
+ * comes next.
  */
 export function FirstStepsWatch({ done }: { readonly done: ReadonlyArray<boolean> }) {
   const [watching, setWatching] = useState(true);
@@ -18,7 +19,7 @@ export function FirstStepsWatch({ done }: { readonly done: ReadonlyArray<boolean
     }
     if (
       JSON.stringify(answer.body) !== JSON.stringify({ done }) &&
-      document.querySelector('[role="dialog"]') === null
+      document.querySelector('[role="dialog"], [data-outcome]') === null
     ) {
       window.location.reload();
     }

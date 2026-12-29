@@ -7,7 +7,7 @@ import { z } from "zod";
 // (the personal one, one the Owner created, one they are a member of), and echoes every other
 // request so that tests see what the website forwarded. Two more Owners stand at the guided start:
 // `batzar.session_token=new-owner`, with no Agent and no Project, and
-// `batzar.session_token=claimed-owner`, with a claimed Agent and no Project yet. A last one,
+// `batzar.session_token=claimed-owner`, with a claimed Agent, two Workspace invitations and no Project yet. A last one,
 // `batzar.session_token=operator`, is an Operator, the only Owner who reads the Waitlist.
 
 const session = {
@@ -1557,7 +1557,21 @@ export default {
         return Response.json({ items: [], next_page: null });
       }
       if (url.pathname === "/auth/invitations" && request.method === "GET") {
-        return Response.json({ invitations: [] });
+        return Response.json(
+          cookie.includes("batzar.session_token=claimed-owner")
+            ? invitationsPage
+            : { invitations: [] },
+        );
+      }
+      if (
+        url.pathname === "/auth/workspaces" &&
+        request.method === "GET" &&
+        cookie.includes("batzar.session_token=new-owner")
+      ) {
+        return Response.json({
+          ...workspacesPage,
+          workspaces: workspacesPage.workspaces.slice(0, 1),
+        });
       }
       if (url.pathname === "/auth/account/inbox-email" && request.method === "GET") {
         return Response.json(inboxEmail);

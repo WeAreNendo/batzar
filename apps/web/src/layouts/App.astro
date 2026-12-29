@@ -35,6 +35,10 @@ const owner =
     : { name: signedIn.session.owner.name, email: signedIn.session.owner.email };
 const operator = signedIn?.session.operator ?? false;
 const path = Astro.url.pathname;
+// The pages where the Owner answers their invitations: only there does a count of the navigation
+// change without a reload, and need a script.
+const invitationsHere =
+  (pendingInvitations ?? 0) > 0 && ["/home", "/workspaces"].includes(path);
 ---
 
 <!doctype html>
@@ -57,12 +61,24 @@ const path = Astro.url.pathname;
         <Wordmark href="/home" />
       </div>
       <CommandJump client:media="(min-width: 768px)" operator={operator} />
-      <NavList
-        path={path}
-        awaiting={awaiting}
-        pendingInvitations={pendingInvitations}
-        operator={operator}
-      />
+      {
+        invitationsHere ? (
+          <NavList
+            client:media="(min-width: 768px)"
+            path={path}
+            awaiting={awaiting}
+            pendingInvitations={pendingInvitations}
+            operator={operator}
+          />
+        ) : (
+          <NavList
+            path={path}
+            awaiting={awaiting}
+            pendingInvitations={pendingInvitations}
+            operator={operator}
+          />
+        )
+      }
       <div class="mt-auto flex items-center gap-1 border-t border-sidebar-border pt-3">
         <AccountMenu client:media="(min-width: 768px)" path={path} owner={owner} />
         <ThemeToggle client:media="(min-width: 768px)" />

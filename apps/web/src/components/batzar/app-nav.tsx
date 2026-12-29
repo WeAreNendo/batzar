@@ -24,12 +24,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { useStillPending } from "@/lib/answered-invitations";
 import { cn } from "@/lib/utils";
 
 /**
  * The navigation of the app shell (ADR-0031, direction A): the Owner's pages, the count of items
- * awaiting them in their Inbox, and the menu of their account. The layout renders it in the sidebar without
- * JavaScript, that menu aside; on a phone, where the sidebar folds, `MobileNav` opens the same list in a sheet.
+ * awaiting them in their Inbox, and the menu of their account. The layout renders it in the sidebar
+ * without JavaScript, that menu aside and except where the Owner answers invitations, which its
+ * count follows; on a phone, where the sidebar folds, `MobileNav` opens the same list in a sheet.
  */
 
 interface Destination {
@@ -45,12 +47,7 @@ const destinations: ReadonlyArray<Destination> = [
   { href: "/inbox", label: "Inbox", Icon: InboxIcon, under: ["/inbox"] },
   { href: "/projects", label: "Projects", Icon: FolderKanbanIcon, under: ["/projects"] },
   { href: "/agents", label: "Agents", Icon: BotIcon, under: ["/agents", "/claim"] },
-  {
-    href: "/workspaces",
-    label: "Workspaces",
-    Icon: UsersIcon,
-    under: ["/workspaces", "/invitations"],
-  },
+  { href: "/workspaces", label: "Workspaces", Icon: UsersIcon, under: ["/workspaces"] },
 ];
 
 /** The Operators' pages (ADR-0033), which the navigation lists for an Operator only. */
@@ -81,6 +78,7 @@ const itemClass =
 
 /** The Owner's pages, the current one marked, with the Inbox's count, then an Operator's pages. */
 export function NavList({ path, awaiting, pendingInvitations, operator }: Omit<NavProps, "owner">) {
+  const invitations = useStillPending(pendingInvitations ?? 0);
   return (
     <nav aria-label="Main">
       <ul className="grid gap-0.5">
@@ -99,14 +97,12 @@ export function NavList({ path, awaiting, pendingInvitations, operator }: Omit<N
                   <span className="sr-only"> waiting</span>
                 </Badge>
               )}
-              {href === "/workspaces" &&
-                pendingInvitations !== undefined &&
-                pendingInvitations > 0 && (
-                  <Badge variant="secondary" className="ml-auto shrink-0 tabular-nums">
-                    {pendingInvitations}
-                    <span className="sr-only"> pending invitations</span>
-                  </Badge>
-                )}
+              {href === "/workspaces" && invitations > 0 && (
+                <Badge variant="secondary" className="ml-auto shrink-0 tabular-nums">
+                  {invitations}
+                  <span className="sr-only"> pending invitations</span>
+                </Badge>
+              )}
             </a>
           </li>
         ))}

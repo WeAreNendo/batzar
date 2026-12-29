@@ -1,12 +1,10 @@
-import { MailIcon, PlusIcon, UsersIcon } from "lucide-react";
+import { PlusIcon, UsersIcon } from "lucide-react";
 import type { OwnedAgent } from "../auth/agents.ts";
 import { change } from "../auth/client.ts";
 import { workspaceRoles } from "../auth/workspaces.ts";
-import type { ListedWorkspace, ReceivedInvitation, WorkspacesPage } from "../auth/workspaces.ts";
+import type { ListedWorkspace, WorkspacesPage } from "../auth/workspaces.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
-import { Callout } from "@/components/batzar/callout";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { buttonVariants } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -102,9 +100,9 @@ export function roleLabel(role: string): string {
   return workspaceRoles.find((known) => known.value === role)?.label ?? role;
 }
 
-/** A role in a sentence: "an owner", "a member". */
+/** A role in a sentence: "an owner", "a Member". */
 export function roleInWords(role: string): string {
-  return `${/^[aeiou]/.test(role) ? "an" : "a"} ${role}`;
+  return `${/^[aeiou]/i.test(role) ? "an" : "a"} ${role}`;
 }
 
 /** How many Members and Projects a team Workspace has. */
@@ -141,143 +139,111 @@ export function createdSummary({ created, limit }: Pick<WorkspacesPage, "created
     : `You created ${created} of the ${limit} you may create, besides your personal one.`;
 }
 
-/** What one does from the list: read the invitations received, and create a Workspace below the ceiling. */
+/** What one does from the list: create a Workspace, below the ceiling. */
 export function WorkspaceActions({ created, limit }: Pick<WorkspacesPage, "created" | "limit">) {
+  if (created >= limit) {
+    return null;
+  }
   return (
-    <div className="flex flex-wrap gap-2">
-      <a href="/invitations" className={cn(buttonVariants({ variant: "outline" }))}>
-        <MailIcon data-icon="inline-start" />
-        Your invitations
-      </a>
-      {created < limit && (
-        <ActionDialog
-          trigger={{
-            children: (
-              <>
-                <PlusIcon data-icon="inline-start" />
-                Create a Workspace
-              </>
-            ),
-            size: "default",
-          }}
-          title="Create a Workspace"
-          description="You are its first owner. Grant your Agents access to it on the Agents page."
-          submit="Create the Workspace"
-          onSubmit={(form) => outcomeOf(change("/auth/workspaces", namesOf(form)))}
-        >
-          <Field>
-            <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
-            <Input id="workspace-name" name="name" required maxLength={100} />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="workspace-slug">Slug, unique across Batzar</FieldLabel>
-            <Input
-              id="workspace-slug"
-              name="slug"
-              required
-              maxLength={30}
-              pattern={slugPattern}
-              title="Lowercase letters, digits and inner hyphens, at most 30 characters."
-              aria-describedby="workspace-slug-note"
-              autoCapitalize="none"
-              spellCheck={false}
-            />
-            <FieldDescription id="workspace-slug-note">
-              Lowercase letters, digits and inner hyphens, at most 30 characters.
-            </FieldDescription>
-          </Field>
-        </ActionDialog>
-      )}
-    </div>
+    <ActionDialog
+      trigger={{
+        children: (
+          <>
+            <PlusIcon data-icon="inline-start" />
+            Create a Workspace
+          </>
+        ),
+        size: "default",
+      }}
+      title="Create a Workspace"
+      description="You are its first owner. Grant your Agents access to it on the Agents page."
+      submit="Create the Workspace"
+      onSubmit={(form) => outcomeOf(change("/auth/workspaces", namesOf(form)))}
+    >
+      <Field>
+        <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
+        <Input id="workspace-name" name="name" required maxLength={100} />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="workspace-slug">Slug, unique across Batzar</FieldLabel>
+        <Input
+          id="workspace-slug"
+          name="slug"
+          required
+          maxLength={30}
+          pattern={slugPattern}
+          title="Lowercase letters, digits and inner hyphens, at most 30 characters."
+          aria-describedby="workspace-slug-note"
+          autoCapitalize="none"
+          spellCheck={false}
+        />
+        <FieldDescription id="workspace-slug-note">
+          Lowercase letters, digits and inner hyphens, at most 30 characters.
+        </FieldDescription>
+      </Field>
+    </ActionDialog>
   );
 }
 
 /**
  * The signed-in Owner's Workspaces (issue #427): an even table, whose rows each open a Workspace.
- * In a narrow place, a row is the name and one line. It needs no script.
+ * In a narrow place, a row is the name and one line.
  */
 export function WorkspaceList({
   page,
   agents,
-  pendingInvitations = [],
 }: {
   page: WorkspacesPage;
   /** The Owner's Agents, or nothing when the API could not say. */
   agents?: ReadonlyArray<OwnedAgent> | undefined;
-  pendingInvitations?: ReadonlyArray<ReceivedInvitation> | undefined;
 }) {
   const column = "hidden px-3 @2xl:table-cell";
-  return (
-    <div className="grid gap-6">
-      {pendingInvitations.length > 0 && (
-        <Callout
-          variant="info"
-          title={`You have ${pluralWord(pendingInvitations.length, "pending Workspace invitation")}`}
-          actions={
-            <a href="/invitations" className={cn(buttonVariants({ size: "sm" }))}>
-              Review invitations
-            </a>
-          }
-        >
-          Accepting a Workspace invitation adds membership; grant Agents access separately on
-          Agents.
-        </Callout>
-      )}
-      {page.workspaces.length === 0 ? (
-        <EmptyState
-          icon={UsersIcon}
-          title="You belong to no Workspace"
-          description="A Workspace holds the Projects its Members share. Create one, or accept an invitation to one."
-        />
-      ) : (
-        <div className="@container overflow-hidden rounded-xl border bg-card text-card-foreground">
-          <Table className="table-fixed">
-            <TableHeader className="hidden @2xl:table-header-group">
-              <TableRow className="hover:bg-transparent [&_th]:font-normal [&_th]:text-muted-foreground">
-                <TableHead className="px-5">Name</TableHead>
-                <TableHead className="w-28 px-3">Your role</TableHead>
-                <TableHead className="w-36 px-3">Members</TableHead>
-                <TableHead className="w-24 px-3">Projects</TableHead>
-                {agents !== undefined && <TableHead className="w-32 px-3">Your Agents</TableHead>}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {page.workspaces.map((workspace) => (
-                <TableRow key={workspace.id} data-workspace={workspace.id} className="relative">
-                  <TableCell className="px-4 py-3.5 whitespace-normal @2xl:px-5">
-                    <a
-                      href={addressOf(
-                        { workspaceId: workspace.id, tab: "overview" },
-                        page.workspaces,
-                      )}
-                      className={cn(rowLink, "text-base font-semibold @2xl:text-sm")}
-                    >
-                      {workspace.name}
-                    </a>
-                    <p className="mt-0.5 text-muted-foreground @2xl:hidden">
-                      {rowSummary(workspace)}
-                    </p>
-                  </TableCell>
-                  <TableCell className={column}>
-                    {workspace.personal ? "Personal" : roleLabel(workspace.role)}
-                  </TableCell>
-                  <TableCell className={cn(column, "tabular-nums")}>
-                    {membersOf(workspace)}
-                  </TableCell>
-                  <TableCell className={cn(column, "tabular-nums")}>
-                    {workspace.projects.length}
-                  </TableCell>
-                  {agents !== undefined && (
-                    <TableCell className={cn(column, "tabular-nums")}>
-                      {agentsIn(workspace, agents).length}
-                    </TableCell>
-                  )}
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      )}
+  return page.workspaces.length === 0 ? (
+    <EmptyState
+      icon={UsersIcon}
+      title="You belong to no Workspace"
+      description="A Workspace holds the Projects its Members share. Create one, or accept an invitation to one."
+    />
+  ) : (
+    <div className="@container overflow-hidden rounded-xl border bg-card text-card-foreground">
+      <Table className="table-fixed">
+        <TableHeader className="hidden @2xl:table-header-group">
+          <TableRow className="hover:bg-transparent [&_th]:font-normal [&_th]:text-muted-foreground">
+            <TableHead className="px-5">Name</TableHead>
+            <TableHead className="w-28 px-3">Your role</TableHead>
+            <TableHead className="w-36 px-3">Members</TableHead>
+            <TableHead className="w-24 px-3">Projects</TableHead>
+            {agents !== undefined && <TableHead className="w-32 px-3">Your Agents</TableHead>}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {page.workspaces.map((workspace) => (
+            <TableRow key={workspace.id} data-workspace={workspace.id} className="relative">
+              <TableCell className="px-4 py-3.5 whitespace-normal @2xl:px-5">
+                <a
+                  href={addressOf({ workspaceId: workspace.id, tab: "overview" }, page.workspaces)}
+                  className={cn(rowLink, "text-base font-semibold @2xl:text-sm")}
+                >
+                  {workspace.name}
+                </a>
+                <p className="mt-0.5 text-muted-foreground @2xl:hidden">{rowSummary(workspace)}</p>
+              </TableCell>
+              <TableCell className={column}>
+                {workspace.personal ? "Personal" : roleLabel(workspace.role)}
+              </TableCell>
+              <TableCell className={cn(column, "tabular-nums")}>{membersOf(workspace)}</TableCell>
+              <TableCell className={cn(column, "tabular-nums")}>
+                {workspace.projects.length}
+              </TableCell>
+              {agents !== undefined && (
+                <TableCell className={cn(column, "tabular-nums")}>
+                  {agentsIn(workspace, agents).length}
+                </TableCell>
+              )}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </div>
   );
 }

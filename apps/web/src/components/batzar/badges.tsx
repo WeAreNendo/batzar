@@ -147,29 +147,6 @@ export function PriorityBadge({ priority }: { priority: TaskPriority }) {
   );
 }
 
-/** An Owner's role inside a Workspace. */
-export function WorkspaceRoleBadge({ role }: { role: string }) {
-  if (role === "owner") {
-    return (
-      <Badge variant="secondary" data-role={role}>
-        Owner
-      </Badge>
-    );
-  }
-  if (role === "member") {
-    return (
-      <Badge variant="outline" data-role={role}>
-        Member
-      </Badge>
-    );
-  }
-  return (
-    <Badge variant="outline" data-role={role}>
-      {role}
-    </Badge>
-  );
-}
-
 const accessLevels = {
   write: { variant: "info", label: "Read & write" },
   read: { variant: "secondary", label: "Read only" },

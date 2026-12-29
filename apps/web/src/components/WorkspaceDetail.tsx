@@ -41,7 +41,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/c
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { formatRelativeDays, pluralWord } from "@/lib/format";
+import { formatExpiry, pluralWord } from "@/lib/format";
 import { rowLink, rows, textLink } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 
@@ -74,7 +74,7 @@ async function invite(workspaceId: string, email: string): Promise<Outcome> {
   if (emailNotSent(answer.body)) {
     return {
       notice:
-        "The invitation is saved, but its email could not go out today. Tell them to sign in at /invitations with the address you invited, where they will find it.",
+        "The invitation is saved, but its email could not go out today. Tell them to sign in with the address you invited: it awaits them there.",
     };
   }
   window.location.reload();
@@ -340,7 +340,7 @@ function PendingRow({
       <div className="min-w-0 flex-1 basis-40">
         <p className="wrap-anywhere">{email}</p>
         <p className="text-muted-foreground">
-          {`Invited, ${formatRelativeDays(invitation.expires_at, now).toLowerCase()}.`}
+          {`Invited, ${formatExpiry(invitation.expires_at, now)}.`}
         </p>
       </div>
       <ActionDialog
@@ -389,7 +389,7 @@ function MembersTab({
               size: "default",
             }}
             title={`Invite an Owner to ${workspace.name}`}
-            description="The invitation is valid for a week. They accept it on their invitations page, signed in or signed up with this address, and join as a member. Their Agents reach the Workspace once they grant it to them on their Agents page."
+            description="The invitation is valid for a week. They accept it on Batzar, signed in or signed up with this address, and join as a member. Their Agents reach the Workspace once they grant it to them on their Agents page."
             submit="Send the invitation"
             onSubmit={(form) => invite(workspace.id, text(form, "email"))}
           >

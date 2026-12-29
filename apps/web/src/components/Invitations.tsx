@@ -1,147 +1,184 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { call } from "../auth/client.ts";
+import type { Refused } from "../auth/client.ts";
 import type { ReceivedInvitation } from "../auth/workspaces.ts";
-import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
-import { WorkspaceRoleBadge } from "@/components/batzar/badges";
+import { addressOf, roleInWords, roleLabel } from "./Workspaces.tsx";
+import { ActionDialog } from "@/components/batzar/action-dialog";
 import { BusyButton } from "@/components/batzar/busy-button";
-import { Callout } from "@/components/batzar/callout";
-import { RelativeTime } from "@/components/batzar/relative-time";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
-import { card } from "@/lib/styles";
-import { formatRelativeDays } from "@/lib/format";
+import { invitationAnswered } from "@/lib/answered-invitations";
+import { formatExpiry } from "@/lib/format";
+import { rows } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 
+/** Why an answer did not go through, in the words of the row. */
+function reasonOf(refused: Refused): string {
+  return refused.code === "invitation_not_found"
+    ? "This invitation is no longer pending: it was withdrawn or answered, or it expired."
+    : refused.message;
+}
+
+/** One invitation: who invites, where, with which role and until when, then what became of it. */
+function InvitationRow({
+  invitation,
+  now,
+  onJoined,
+}: {
+  invitation: ReceivedInvitation;
+  now: Date;
+  onJoined: (() => void) | undefined;
+}) {
+  const { id, workspace, role, inviter_name, expires_at } = invitation;
+  const [outcome, setOutcome] = useState<"joined" | "declined">();
+  const [joining, setJoining] = useState(false);
+  const [refusal, setRefusal] = useState<string>();
+  const row = useRef<HTMLLIElement>(null);
+
+  // The button that had the focus is gone: the row keeps it.
+  useEffect(() => {
+    if (outcome !== undefined) {
+      row.current?.focus();
+    }
+  }, [outcome]);
+
+  async function send(verb: "accept" | "decline"): Promise<void> {
+    setRefusal(undefined);
+    const answered = await call(`/auth/invitations/${id}/${verb}`, {});
+    if (!answered.ok) {
+      setRefusal(reasonOf(answered));
+      return;
+    }
+    setOutcome(verb === "accept" ? "joined" : "declined");
+    invitationAnswered();
+    if (verb === "accept") {
+      onJoined?.();
+    }
+  }
+
+  async function join(): Promise<void> {
+    setJoining(true);
+    await send("accept");
+    setJoining(false);
+  }
+
+  const name = <strong className="font-semibold">{workspace.name}</strong>;
+  return (
+    <li
+      ref={row}
+      tabIndex={-1}
+      data-invitation={id}
+      data-outcome={outcome}
+      className="flex flex-col gap-3.5 p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset sm:flex-row sm:items-center sm:gap-5 sm:px-5"
+    >
+      <div className="min-w-0 flex-1 text-sm/relaxed wrap-anywhere">
+        {outcome === undefined && (
+          <Lines
+            detail={`You would be ${roleInWords(roleLabel(role))}. It ${formatExpiry(expires_at, now)}.`}
+          >
+            {inviter_name === "" ? "An Owner" : inviter_name} invites you to join {name}.
+          </Lines>
+        )}
+        <div role="status">
+          {outcome === "joined" && (
+            <Lines detail="Your Agents reach nothing there yet.">
+              You are now {roleInWords(roleLabel(role))} of {name}.
+            </Lines>
+          )}
+          {outcome === "declined" && (
+            <p className="text-muted-foreground">
+              You declined the invitation to {workspace.name}.
+            </p>
+          )}
+        </div>
+        {refusal !== undefined && (
+          <p role="alert" className="mt-1.5 text-destructive">
+            {refusal}
+          </p>
+        )}
+      </div>
+      {outcome === undefined && (
+        <div className="flex flex-wrap gap-2">
+          <BusyButton
+            type="button"
+            busy={joining}
+            aria-label={`Join ${workspace.name}`}
+            onClick={() => void join()}
+          >
+            Join
+          </BusyButton>
+          <ActionDialog
+            trigger={{
+              children: "Decline",
+              size: "default",
+              disabled: joining,
+              "aria-label": `Decline the invitation to ${workspace.name}`,
+            }}
+            title="Decline this invitation?"
+            description={`To join ${workspace.name} later, you will need a new one.`}
+            submit="Decline"
+            cancel="Keep it"
+            // A refusal closes the dialog too: the row says why.
+            onSubmit={async () => {
+              await send("decline");
+              return undefined;
+            }}
+            onDone={() => undefined}
+          />
+        </div>
+      )}
+      {outcome === "joined" && (
+        <div className="flex flex-wrap gap-2">
+          <a href="/agents" className={cn(buttonVariants())}>
+            Give an Agent access
+          </a>
+          <a
+            href={addressOf({ workspaceId: workspace.id, tab: "overview" }, [workspace])}
+            className={cn(buttonVariants({ variant: "outline" }))}
+          >
+            Open it
+          </a>
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** What a row says, and the muted line under it. */
+function Lines({ children, detail }: { children: ReactNode; detail: string }) {
+  return (
+    <>
+      <p>{children}</p>
+      <p className="text-muted-foreground">{detail}</p>
+    </>
+  );
+}
+
 /**
- * Pending Workspace invitations (`12 A Focused Triage Queue`): joining transitions the card inline
- * to an immediate bridge linking `/agents` and `/workspaces`; declining uses a confirmation dialog
- * that keeps errors visible on refusal.
+ * The Workspace invitations that await the Owner (issue #429), a row for each, the same above their
+ * Workspaces and on Home: answered in place, one after the other.
  */
 export function Invitations({
   invitations,
-  nowIso,
+  now,
+  onJoined,
 }: {
-  invitations: Array<ReceivedInvitation>;
-  nowIso?: string | undefined;
+  invitations: ReadonlyArray<ReceivedInvitation>;
+  /** When the page was read, so that the server and the browser say the same. */
+  now: string;
+  /** Called once the Owner is a Member of another Workspace. */
+  onJoined?: () => void;
 }) {
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [acceptedIds, setAcceptedIds] = useState<ReadonlyArray<string>>([]);
-  const [acceptErrors, setAcceptErrors] = useState<Readonly<Record<string, string>>>({});
-  const [now] = useState<Date>(() => (nowIso !== undefined ? new Date(nowIso) : new Date()));
-
-  async function accept(id: string): Promise<void> {
-    setBusyId(id);
-    setAcceptErrors((prev) =>
-      Object.fromEntries(Object.entries(prev).filter(([entryId]) => entryId !== id)),
-    );
-    const answered = await call(`/auth/invitations/${id}/accept`, {});
-    setBusyId(null);
-    if (answered.ok) {
-      setAcceptedIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
-      return;
-    }
-    setAcceptErrors((prev) => ({ ...prev, [id]: answered.message }));
-  }
-
   return (
-    <ul data-island="invitations" className="invitations grid gap-4">
-      {invitations.map(({ id, workspace, inviter_name, role, created_at, expires_at }) => {
-        if (acceptedIds.includes(id)) {
-          return (
-            <li key={id} data-invitation={id}>
-              <Callout
-                variant="success"
-                title={`Joined ${workspace.name}`}
-                actions={
-                  <>
-                    <a href="/agents" className={cn(buttonVariants({ size: "sm" }))}>
-                      Grant to Agents
-                    </a>
-                    <a
-                      href="/workspaces"
-                      className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-                    >
-                      Open Workspace
-                    </a>
-                  </>
-                }
-              >
-                Your Agents still reach nothing in this Workspace until you explicitly grant it on
-                the Agents page.
-              </Callout>
-            </li>
-          );
-        }
-
-        const rel = formatRelativeDays(expires_at, now);
-        const expiresSoon =
-          rel === "Expired" || rel === "Expires today" || rel === "Expires in 1 day";
-        const acceptError = acceptErrors[id];
-
-        return (
-          <li key={id} data-invitation={id} className={card}>
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0 flex-1 grid gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base font-semibold wrap-anywhere">{workspace.name}</h2>
-                  <span className="font-mono text-xs wrap-anywhere text-muted-foreground">
-                    {workspace.slug}
-                  </span>
-                  <WorkspaceRoleBadge role={role} />
-                  <Badge variant={expiresSoon ? "lease" : "outline"}>{rel}</Badge>
-                </div>
-                <p className="text-sm wrap-anywhere">
-                  {`Invited by ${inviter_name === "" ? "an Owner" : inviter_name}`}
-                </p>
-                <p className="text-xs text-muted-foreground tabular-nums">
-                  Sent <RelativeTime date={created_at} /> · expires{" "}
-                  <RelativeTime date={expires_at} />
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <BusyButton
-                  type="button"
-                  busy={busyId === id}
-                  disabled={busyId !== null && busyId !== id}
-                  onClick={() => void accept(id)}
-                  className="h-auto min-h-8 max-w-full py-1 whitespace-normal wrap-anywhere"
-                >
-                  {`Join ${workspace.name}`}
-                </BusyButton>
-                <ActionDialog
-                  trigger={{
-                    children: "Decline",
-                    size: "default",
-                    disabled: busyId !== null,
-                    "aria-label": `Decline the invitation to ${workspace.name}`,
-                  }}
-                  title={`Decline the invitation to ${workspace.name}?`}
-                  description="You will need a new invitation from a Workspace owner or admin to join later."
-                  submit="Decline invitation"
-                  cancel="Keep invitation"
-                  destructive
-                  onSubmit={() =>
-                    outcomeOf(
-                      call(`/auth/invitations/${id}/decline`, {}).then((answered) => {
-                        if (answered.ok) {
-                          window.location.assign("/invitations");
-                          return undefined;
-                        }
-                        return answered.message;
-                      }),
-                    )
-                  }
-                />
-              </div>
-            </div>
-            {acceptError !== undefined && (
-              <p role="alert" className="mt-3 text-xs text-destructive">
-                {acceptError}
-              </p>
-            )}
-          </li>
-        );
-      })}
+    <ul aria-label="Workspace invitations" className={rows}>
+      {invitations.map((invitation) => (
+        <InvitationRow
+          key={invitation.id}
+          invitation={invitation}
+          now={new Date(now)}
+          onJoined={onJoined}
+        />
+      ))}
     </ul>
   );
 }
