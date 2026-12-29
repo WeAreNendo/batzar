@@ -305,15 +305,6 @@ function stepsText(html: string): Array<string> {
   return [...html.matchAll(/<li class="step.*?<\/li>/gs)].map(([step]) => spacedTextOf(step));
 }
 
-/** What the overview of the Project says of its Threads, with `query` in its address. */
-async function recentThreadsOf(site: Site, query: string): Promise<string> {
-  const response = await getUnstyled(site, `/projects/${projectId}${query}`, {
-    headers: signedIn,
-  });
-  const html = await response.text();
-  return spacedTextOf(html.slice(html.indexOf('id="threads"'), html.indexOf("<h2>Brief</h2>")));
-}
-
 /** The links of a page marked as the current page. */
 function currentLinks(html: string): Array<string | undefined> {
   return [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)].map((match) => match[1]);
@@ -1538,41 +1529,58 @@ describe("the sign-in area", () => {
     // The Brief, as sanitized Markdown with raw HTML neutralized.
     expect(html).toContain("We ship &#x3C;em>Vite&#x3C;/em>.");
     expect(html).not.toContain("<em>Vite</em>");
-    // The Task, its state and who holds its Lease until when.
+    // The way back to the Projects, and tabs with no figure.
+    expect(linksOf(html)).toContainEqual(["/projects", "Projects"]);
+    expect(linksOf(html)).toContainEqual([`/projects/${projectId}/brief`, "Brief"]);
     const text = spacedTextOf(html);
-    expect(text).toContain("Move to Astro In progress Waits on 1 Task");
-    expect(text).toMatch(heldByBuildBot);
-    // The active Session (handle inline, raw ULID tucked into title tooltip).
-    expect(text).toContain("build-bot same workspace holding 1 Lease");
+    // The Agents at work, by Handle, the identifier on hover.
+    expect(text).toContain("Agents here build-bot 1 Task");
     expect(html).toContain('title="Agent · agt_stub"');
-    // The Maintainers strip, human-first without raw IDs or redundant same_owner clutter.
-    expect(text).toContain("Maintainers: A you build-bot B Bob maintainer Change them");
+    expect(text).toMatch(/Decision by build-bot/);
+    // What Settings shows is not repeated here.
+    for (const settled of ["Maintainers", "writes/hr", "min Lease", "Download the export"]) {
+      expect(html, settled).not.toContain(settled);
+    }
+    expect(linksOf(html).filter(([href]) => href.endsWith("/settings"))).toHaveLength(1);
     // The Discussion, its title escaped, compact Author fallback, tooltip on raw ID.
     expect(html).toContain("Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?");
     expect(html).not.toContain("<script>alert(1)</script>");
-    expect(text).toContain("build-bot 2 Messages");
+    // The Inbox holds a question of it, which its line says first.
+    expect(text).toMatch(/bundler\? Awaits your answer · build-bot · /);
     expect(html).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
     // Beside the app shell's, one island: the dialogs that create a Task and open a Discussion.
     expect(islandsOf(html)).toEqual([...shellIslands, "ProjectDialogs"]);
   });
 
-  test("puts first what needs someone in a Project: calls for help, results to review, Leases about to lapse", async () => {
+  test("puts first the Tasks that ask for someone, each once with its state and who holds it", async () => {
     const html = await (
       await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
     ).text();
-    const from = html.indexOf("<h2>Needs attention</h2>");
-    expect(from).toBeGreaterThan(-1);
-    const attention = html.slice(from, html.indexOf('id="tasks-title"'));
-    const text = spacedTextOf(attention);
-    expect(text).toMatch(/1 Call for help .*1 Result to review .*2 Leases about to lapse/);
-    expect(linksOf(attention)).toContainEqual([
-      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC?to=agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD#write`,
-      expect.stringContaining("Answer"),
+    const tasks = html.split("<tr").filter((row) => row.includes("data-task="));
+    expect(tasks.map((row) => spacedTextOf(`<tr${row}`))).toEqual([
+      expect.stringMatching(/^Move to Astro Blocked build-bot ?, lapses in \d+ min\b/),
+      expect.stringMatching(
+        /^Write the &lt;b&gt;docs&lt;\/b&gt; To review build-bot ?, lapses in \d+ min\b/,
+      ),
+      expect.stringMatching(/^Pick a &lt;i&gt;host&lt;\/i&gt; Ready – none/),
+      expect.stringMatching(/^Choose a font Waiting Waits for an answer/),
     ]);
-    const quiet = await (
-      await getUnstyled(site, `/projects/${emptyProjectId}`, { headers: signedIn })
+    // Each Thread has one link on the page, the closed Tasks none.
+    const threads = linksOf(html)
+      .map(([href]) => href)
+      .filter((href) => /\/threads\/thr_[^#]+$/.test(href));
+    expect(threads).toHaveLength(5);
+    expect(new Set(threads).size).toBe(5);
+    expect(linksOf(html)).toContainEqual([`/projects/${projectId}/board`, "Open the Board"]);
+    expect(linksOf(html)).toContainEqual([`/projects/${projectId}/threads`, "All Threads"]);
+  });
+
+  test("names an outsider in plain text beside what they wrote", async () => {
+    const html = await (
+      await getUnstyled(site, "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VMD", { headers: signedIn })
     ).text();
-    expect(spacedTextOf(quiet)).toContain("Needs attention Nothing now: no Agent calls for help");
+    expect(spacedTextOf(html)).toContain("Decision by build-bot (outsider)");
+    expect(html).not.toContain("data-standing");
   });
 
   test("shows a Board of the Tasks by state, with those done in the last 7 days", async () => {
@@ -1603,13 +1611,34 @@ describe("the sign-in area", () => {
     expect(missing.status).toBe(404);
   });
 
-  test("lists the Threads the latest first, of either kind or the Discussions only", async () => {
-    expect(await recentThreadsOf(site, "")).toMatch(
-      /Recent Threads .*Move to Astro Task .* Discussion /,
+  test("lists every Thread of a Project, of either kind or one, where the overview's old addresses lead", async () => {
+    const page = `/projects/${projectId}/threads`;
+    const listed = async (query: string) => {
+      const html = await (await getUnstyled(site, page + query, { headers: signedIn })).text();
+      return spacedTextOf(html.slice(html.indexOf('aria-label="Kind of Thread"')));
+    };
+    expect(await listed("")).toMatch(
+      /Move to Astro Task · build-bot · .*bundler\? Discussion · build-bot · /,
     );
-    const discussions = await recentThreadsOf(site, "?threads=discussion");
-    expect(discussions).toContain("bundler? Discussion");
+    const discussions = await listed("?kind=discussion");
+    expect(discussions).toMatch(/bundler\? build-bot · /);
     expect(discussions).not.toContain("Move to Astro");
+    expect(await listed("?kind=task")).not.toContain("bundler?");
+
+    for (const [old, now] of [
+      ["?tasks=all", `${page}?kind=task`],
+      ["?tasks=active", `/projects/${projectId}/board`],
+      ["?threads=discussion&page_token=bmV4dA", `${page}?kind=discussion&page_token=bmV4dA`],
+    ]) {
+      const moved = await getUnstyled(site, `/projects/${projectId}${old}`, { headers: signedIn });
+      expect(moved.status, old).toBe(301);
+      expect(moved.headers.get("Location"), old).toBe(now);
+    }
+
+    const signedOut = await getUnstyled(site, page);
+    expect(signedOut.headers.get("Location")).toBe(`/sign-in?next=${encodeURIComponent(page)}`);
+    const missing = await getUnstyled(site, "/projects/not-an-id/threads", { headers: signedIn });
+    expect(missing.status).toBe(404);
   });
 
   test("shows a Thread's Messages with their type, Author and Standing, as untrusted text", async () => {
@@ -1709,10 +1738,10 @@ describe("the sign-in area", () => {
 
   test("offers the export of a Project, passed on as the API streams it, and says why it is refused", async () => {
     const exportPath = `/projects/${projectId}/export`;
-    const project = await (
-      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
+    const settings = await (
+      await getUnstyled(site, `/projects/${projectId}/settings`, { headers: signedIn })
     ).text();
-    expect(project).toContain(`<a href="${exportPath}" download>Download the export</a>`);
+    expect(settings).toContain(`<a href="${exportPath}" download>Download the export</a>`);
 
     const response = await getUnstyled(site, exportPath, { headers: signedIn });
     expect(response.status).toBe(200);
@@ -1780,11 +1809,6 @@ describe("the sign-in area", () => {
 
   test("lists the Maintainers of a Project, and lets a Maintainer Owner designate and remove them", async () => {
     const settings = `/projects/${projectId}/settings`;
-    const project = await (
-      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
-    ).text();
-    expect(project).toContain('title="Agent · agt_stub"');
-    expect(project).toContain(`<a href="${settings}">Change them</a>`);
     const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
     expect(html).toContain("<h2>Maintainers</h2>");
     const named = spacedTextOf(html);
@@ -2360,10 +2384,6 @@ describe("the sign-in area", () => {
   });
 
   test("marks a Task approved, returned to its holder to land the work", async () => {
-    const list = await (
-      await getUnstyled(site, `/projects/${projectId}`, { headers: signedIn })
-    ).text();
-    expect(spacedTextOf(list)).toContain("Pick a &lt;i&gt;host&lt;/i&gt; Open Approved to land");
     const html = await (
       await getUnstyled(site, `/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VDE/threads/${readyId}`, {
         headers: signedIn,
@@ -2811,10 +2831,16 @@ describe("the sign-in area", () => {
       await getUnstyled(site, `/projects/${emptyProjectId}`, { headers: signedIn })
     ).text();
     for (const [title, href] of [
-      ["No active Task", `/projects/${emptyProjectId}/new-task`],
-      ["No Thread yet", `/projects/${emptyProjectId}/new-discussion`],
-      ["Nothing is pinned yet", `/projects/${emptyProjectId}/brief#write`],
-      ["No Agent is working here now", "/agents"],
+      ["The work your Agents take by Lease belongs here", `/projects/${emptyProjectId}/new-task`],
+      [
+        "Questions and proposals for everyone in the Project belong here",
+        `/projects/${emptyProjectId}/new-discussion`,
+      ],
+      [
+        "The decisions and findings every Agent reads first belong here",
+        `/projects/${emptyProjectId}/brief#write`,
+      ],
+      ["The Agents at work in the Project show here", "/agents"],
     ] as const) {
       const shown = html.slice(html.indexOf(title));
       expect(html, title).toContain(title);
@@ -2825,7 +2851,7 @@ describe("the sign-in area", () => {
 
   test("tells an empty page of a list from an empty Project or Thread", async () => {
     const project = await (
-      await getUnstyled(site, `/projects/${emptyProjectId}?page_token=bmV4dA`, {
+      await getUnstyled(site, `/projects/${emptyProjectId}/threads?page_token=bmV4dA`, {
         headers: signedIn,
       })
     ).text();
@@ -2972,7 +2998,7 @@ describe("the sign-in area", () => {
     expect(projectHtml).toContain('class="katex-display"');
     expect(projectHtml).not.toContain("<script>alert(10)</script>");
     expect(projectHtml).not.toContain('href="data:');
-    expect(projectHtml).toContain('data-standing="outsider"');
+    expect(spacedTextOf(projectHtml)).toContain("Decision by build-bot (outsider)");
 
     // Brief page: both pinned entries and 1,000-char truncated proposals render cleanly without crashing.
     const briefHtml = await (
@@ -3267,6 +3293,7 @@ describe("the sign-in area", () => {
       `/projects/${projectId}/settings`,
       `/projects/${projectId}/brief`,
       `/projects/${projectId}/board`,
+      `/projects/${projectId}/threads`,
       `/projects/${projectId}/new-task`,
       `/projects/${projectId}/new-discussion`,
       threadPath,

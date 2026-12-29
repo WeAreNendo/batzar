@@ -168,12 +168,7 @@ const threadLink = (threadId: string, messageId: string) =>
         </p>
       </Fragment>
       <Fragment slot="subnav">
-        <ProjectSubnav
-          projectId={project.id}
-          active="brief"
-          briefCount={entries.length}
-          proposalCount={proposed.length}
-        />
+        <ProjectSubnav projectId={project.id} active="brief" />
       </Fragment>
 
       <div class="mt-6 grid gap-10">

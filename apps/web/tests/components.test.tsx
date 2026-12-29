@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { runInNewContext } from "node:vm";
 import { useState } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InboxIcon } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -766,7 +766,7 @@ describe("extracted Design System components", () => {
         <CodeInput aria-label="Verification code" defaultValue="123456" />
         <ActorChip id="agt_01JFX000000000000000000201" kind="agent" standing="same_owner" />
         <ActorChip kind="owner" deleted />
-        <ProjectSubnav projectId="prj_1" active="brief" briefCount={4} proposalCount={2} />
+        <ProjectSubnav projectId="prj_1" active="brief" />
       </>,
     );
     expect(screen.getByRole("status").textContent).toContain("Active Lease");
@@ -779,6 +779,12 @@ describe("extracted Design System components", () => {
     ).toBe("6");
     const projectNav = screen.getByRole("navigation", { name: "Project" });
     expect(projectNav.querySelectorAll('a[aria-current="page"]')).toHaveLength(0);
+    // No figure beside a tab.
+    expect(
+      within(projectNav)
+        .getAllByRole("link")
+        .map((tab) => tab.textContent),
+    ).toEqual(["Overview", "Board", "Brief", "Settings"]);
     expect(screen.getByRole("link", { name: /Brief/ }).getAttribute("aria-current")).toBe(
       "location",
     );

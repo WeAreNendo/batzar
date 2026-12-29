@@ -13,6 +13,10 @@ export const linkButton = cn(buttonVariants({ variant: "outline" }));
 export const textLink =
   "rounded-sm font-medium underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50";
 
+/** A link beside a heading or under a text, no louder than what is around it. */
+export const quietLink =
+  "inline-flex items-center rounded-sm text-muted-foreground outline-none hover:text-foreground hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11";
+
 /** The link of a row, which the whole row follows: the row is `relative`. */
 export const rowLink =
   "font-medium wrap-anywhere outline-none after:absolute after:inset-0 hover:underline hover:underline-offset-4 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset";
@@ -31,3 +35,6 @@ export const rows = "divide-y overflow-hidden rounded-xl border bg-card text-car
 
 /** What an Author wrote, as plain text with its line breaks. */
 export const authored = "text-sm/relaxed whitespace-pre-wrap wrap-anywhere";
+
+/** What an empty list says in its place: what belongs there and how to add it. */
+export const emptyRow = "rounded-xl border bg-card px-4 py-3 text-sm/relaxed text-muted-foreground";

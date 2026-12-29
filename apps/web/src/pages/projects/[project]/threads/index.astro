@@ -1,0 +1,136 @@
+---
+import { env } from "cloudflare:workers";
+import { apiOf } from "../../../../api.ts";
+import { ownerNamesOf } from "../../../../auth/names.ts";
+import { Project, ThreadPage, isIdentifier, readAsOwner } from "../../../../auth/projects.ts";
+import { readSession, signedInHeaders } from "../../../../auth/session.ts";
+import NotFound from "../../../../components/NotFound.astro";
+import ThreadRow from "../../../../components/ThreadRow.astro";
+import AppPage from "../../../../layouts/AppPage.astro";
+import { ProjectSubnav } from "@/components/batzar/project-subnav";
+import { emptyRow, linkButton, rows } from "@/lib/styles";
+import { cn } from "@/lib/utils";
+
+// Rendered for each request: every Thread of one Project of the signed-in Owner, the latest first,
+// where its overview shows a few (#419). It is where a closed Task or an old Discussion is found.
+export const prerender = false;
+
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
+if (signedIn === undefined) {
+  return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
+}
+signedInHeaders(Astro.response.headers, signedIn.setCookies);
+
+const id = Astro.params.project;
+const project = isIdentifier(id)
+  ? await readAsOwner(api, Astro.request, `/v1/projects/${id}`, Project)
+  : undefined;
+if (project === undefined) {
+  Astro.response.status = 404;
+}
+
+const kinds = [
+  { kind: undefined, label: "All" },
+  { kind: "task", label: "Tasks" },
+  { kind: "discussion", label: "Discussions" },
+];
+const asked = Astro.url.searchParams.get("kind");
+const kind = kinds.find((choice) => choice.kind === asked)?.kind;
+const token = Astro.url.searchParams.get("page_token");
+
+/** This page for one kind of Thread, from `pageToken` on. */
+function pageOf(only: string | undefined, pageToken?: string): string {
+  const query = new URLSearchParams({
+    ...(only !== undefined && { kind: only }),
+    ...(pageToken !== undefined && { page_token: pageToken }),
+  }).toString();
+  return `/projects/${id ?? ""}/threads${query === "" ? "" : `?${query}`}`;
+}
+
+const query = new URLSearchParams({
+  limit: "50",
+  order: "latest_first",
+  ...(kind !== undefined && { kind }),
+  ...(token !== null && { page_token: token }),
+});
+const [threads, names] =
+  project === undefined
+    ? [undefined, undefined]
+    : await Promise.all([
+        readAsOwner(api, Astro.request, `/v1/projects/${project.id}/threads?${query}`, ThreadPage),
+        ownerNamesOf(api, Astro.request),
+      ]);
+---
+
+{
+  project === undefined ? (
+    <NotFound
+      title="No such Project"
+      description="This address leads to no Project of your Workspaces."
+    />
+  ) : (
+    <AppPage
+      title={`Threads of ${project.name}`}
+      heading="Threads"
+      maxWidth="max-w-6xl"
+      trail={[
+        { name: "Projects", path: "/projects" },
+        { name: project.name, path: `/projects/${project.id}` },
+        { name: "Threads", path: `/projects/${project.id}/threads` },
+      ]}
+    >
+      <Fragment slot="lead">
+        <p>Every Task, closed ones too, and every Discussion, the latest opened first.</p>
+      </Fragment>
+      <Fragment slot="subnav">
+        <ProjectSubnav projectId={project.id} active="overview" />
+      </Fragment>
+
+      <div class="mt-6 grid gap-4">
+        <nav aria-label="Kind of Thread" class="flex flex-wrap gap-1 text-sm">
+          {kinds.map((choice) => (
+            <a
+              href={pageOf(choice.kind)}
+              aria-current={choice.kind === kind ? "true" : undefined}
+              class={cn(
+                "inline-flex items-center rounded-md px-2.5 py-1 font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11",
+                choice.kind === kind
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {choice.label}
+            </a>
+          ))}
+        </nav>
+        {threads === undefined || threads.items.length === 0 ? (
+          <p class={emptyRow}>
+            {token === null
+              ? "Nothing yet: create a Task or open a Discussion from the overview of the Project."
+              : "No Thread on this page."}
+          </p>
+        ) : (
+          <ul class={rows}>
+            {threads.items.map((thread) => (
+              <ThreadRow
+                thread={thread}
+                projectId={project.id}
+                ownerId={signedIn.session.owner.id}
+                names={names ?? new Map()}
+                showKind={kind === undefined}
+              />
+            ))}
+          </ul>
+        )}
+        {threads?.next_page != null && (
+          <p>
+            <a href={pageOf(kind, threads.next_page)} class={linkButton}>
+              Earlier Threads
+            </a>
+          </p>
+        )}
+      </div>
+    </AppPage>
+  )
+}

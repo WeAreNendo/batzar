@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import type { Api } from "../api.ts";
 import { TaskPage, priorities, readAsOwner } from "./projects.ts";
-import type { Task } from "./projects.ts";
+import type { ActiveSession, Task } from "./projects.ts";
 
 /**
  * What the overview of a Project reads and puts first. The API lists Tasks oldest first, 100 a page
@@ -71,33 +71,78 @@ export async function activeTasksOf(
 /** How long before it lapses the API warns the holder of a Lease (`leaseWarning`). */
 const lapsesSoonMs = 5 * 60 * 1000;
 
-/** What needs someone in a Project, the most pressing first. */
-export interface Attention {
-  /** The Tasks whose holder calls for help. */
-  readonly help: ReadonlyArray<Task>;
-  /** The Tasks whose result awaits a review. */
-  readonly review: ReadonlyArray<Task>;
-  /** The Tasks whose Lease lapses within minutes unless its holder calls. */
-  readonly lapsing: ReadonlyArray<Task>;
+/** Where a Task not closed stands, in the words of a Project's overview (issue #419). */
+export type TaskWord = "Blocked" | "To review" | "At work" | "Ready" | "Waiting";
+
+/** A row of the Tasks of an overview. */
+export interface TaskRow {
+  readonly task: Task;
+  readonly word: TaskWord;
+  /** Whether its Lease lapses within minutes unless its holder calls. */
+  readonly lapsing: boolean;
 }
 
-export function attentionOf(tasks: ReadonlyArray<Task>, now: Date): Attention {
-  return {
-    help: tasks.filter((task) => task.call_for_help !== undefined),
-    review: tasks.filter((task) => task.state === "in_review"),
-    lapsing: tasks.filter(
-      (task) =>
+function wordOf(task: Task): TaskWord {
+  if (task.call_for_help !== undefined) {
+    return "Blocked";
+  }
+  if (task.state === "in_review") {
+    return "To review";
+  }
+  if (task.state === "in_progress") {
+    return "At work";
+  }
+  return task.ready ? "Ready" : "Waiting";
+}
+
+/** Groups of rows, the first ones first: a Lease about to lapse comes before the others at work. */
+const wordRanks: Record<TaskWord, number> = {
+  Blocked: 0,
+  "To review": 1,
+  "At work": 3,
+  Ready: 4,
+  Waiting: 5,
+};
+
+/**
+ * The Tasks of an overview, what asks for someone first: Blocked, To review, a Lease about to lapse,
+ * then At work, Ready and Waiting. Each group is in the order its Tasks are taken.
+ */
+export function taskRowsOf(tasks: ReadonlyArray<Task>, now: Date): Array<TaskRow> {
+  const rank = ({ word, lapsing }: TaskRow) =>
+    word === "At work" && lapsing ? 2 : wordRanks[word];
+  return inOrderTaken(tasks)
+    .map((task) => ({
+      task,
+      word: wordOf(task),
+      lapsing:
         task.lease !== undefined &&
         Date.parse(task.lease.expires_at) - now.getTime() <= lapsesSoonMs,
-    ),
-  };
+    }))
+    .toSorted((a, b) => rank(a) - rank(b));
+}
+
+/** An Agent at work in a Project, with how many Tasks it holds over all its Sessions there. */
+export interface AgentHere {
+  readonly session: ActiveSession;
+  readonly tasks: number;
+}
+
+/** Each Agent with an active Session once, in the order of `sessions`. */
+export function agentsHere(sessions: ReadonlyArray<ActiveSession>): Array<AgentHere> {
+  return [...Map.groupBy(sessions, ({ agent_id }) => agent_id).values()].flatMap((own) => {
+    const [session] = own;
+    return session === undefined
+      ? []
+      : [{ session, tasks: own.reduce((held, { leases }) => held + leases.length, 0) }];
+  });
 }
 
 /** How far back the Board shows the Tasks done. */
 export const doneSinceDays = 7;
 
-/** The most pages of 100 Tasks the Board reads of each state. */
-const boardPages = 10;
+/** The most pages of 100 Tasks the overview and the Board read of each state. */
+export const boardPages = 10;
 
 /** The columns of the Board of a Project, in the order work goes through them. */
 export interface Board {
