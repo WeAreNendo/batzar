@@ -9,6 +9,7 @@ import { ActionDialog } from "../src/components/batzar/action-dialog.tsx";
 import { ActorChip, formatActorLabel } from "../src/components/batzar/actor-chip.tsx";
 import { ActorPicker } from "../src/components/batzar/actor-picker.tsx";
 import { DiscussionForm, MessageComposer } from "../src/components/batzar/message-composer.tsx";
+import { TaskForm } from "../src/components/batzar/task-fields.tsx";
 import { BusyButton } from "../src/components/batzar/busy-button.tsx";
 import { Callout } from "../src/components/batzar/callout.tsx";
 import { CodeInput } from "../src/components/batzar/code-input.tsx";
@@ -1027,19 +1028,93 @@ describe("the forms that write a Message", () => {
     expect(document.activeElement?.textContent).toBe("Write a Message");
   });
 
-  test("a Discussion's asks first what to do, and waits for it", async () => {
+  test("a Discussion's asks for a kind first, and says so beside the row when sent without", async () => {
     const user = userEvent.setup();
     render(
-      <DiscussionForm {...props} values={{ ...values, type: "" }} submit="Open the Discussion" />,
+      <DiscussionForm
+        {...props}
+        values={{ ...values, type: "" }}
+        submit="Open the Discussion"
+        cancels="/projects/prj_1"
+      />,
     );
-    const intents = screen.getByRole("group", { name: "What do you want to do?" });
-    expect(intents.querySelectorAll("input:checked")).toHaveLength(0);
+    const kinds = screen.getByRole("group", { name: "Kind" });
+    expect(kinds.querySelectorAll("input:checked")).toHaveLength(0);
     await user.type(screen.getByLabelText("Title"), "Which host?");
     await user.type(screen.getByLabelText("Message"), "Workers or Pages?");
-    expect(document.querySelector("form")?.checkValidity()).toBe(false);
-    await user.click(screen.getByRole("radio", { name: /Ask a question/ }));
-    expect(document.querySelector("form")?.checkValidity()).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const form = document.querySelector("form");
+    act(() => {
+      expect(form?.reportValidity()).toBe(false);
+    });
+    expect(kinds.contains(screen.getByRole("alert"))).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Note" }));
+
+    await user.click(screen.getByRole("radio", { name: "Question" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(form?.checkValidity()).toBe(true);
     expect(sent()).toMatchObject({ type: "question", title: "Which host?" });
+    expect(screen.getByRole("link", { name: "Cancel" }).getAttribute("href")).toBe(
+      "/projects/prj_1",
+    );
+  });
+});
+
+/** The Tasks that the form on the page would make a new one wait on. */
+function waitedOn(): Array<FormDataEntryValue> {
+  const form = document.querySelector("form");
+  return form === null ? [] : new FormData(form).getAll("depends_on");
+}
+
+describe("the form that creates a Task", () => {
+  const candidates = Array.from({ length: 40 }, (_, index) => ({
+    id: `thr_${index}`,
+    title: `Task number ${index}`,
+    state: "open" as const,
+  }));
+  const blank = { title: "", description: "", priority: "normal", dependsOn: [], links: "" };
+  const props = { values: blank, idempotencyKey: "key-1", cancels: "/projects/prj_1" };
+
+  test("searches the Tasks it waits on by title, and keeps those chosen as tokens to remove", async () => {
+    const user = userEvent.setup();
+    render(<TaskForm {...props} candidates={candidates} />);
+    // Forty Tasks add nothing to the form until one is searched for.
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.queryAllByRole("option", { name: /^Task/ })).toHaveLength(0);
+    const field = screen.getByRole("combobox", { name: "Waits on" });
+    await user.type(field, "NUMBER 3");
+    await waitFor(() => expect(screen.getAllByRole("option", { name: /^Task/ })).toHaveLength(11));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(waitedOn()).toEqual(["thr_3"]));
+    await user.type(field, "number 27{Enter}");
+    await waitFor(() => expect(waitedOn()).toEqual(["thr_3", "thr_27"]));
+    await user.click(screen.getByRole("button", { name: "Remove Task number 3" }));
+    await waitFor(() => expect(waitedOn()).toEqual(["thr_27"]));
+  });
+
+  test("offers the four priorities, Normal unless another is chosen", () => {
+    render(<TaskForm {...props} candidates={candidates} />);
+    const priority = screen.getByLabelText<HTMLSelectElement>("Priority");
+    expect([...priority.options].map(({ text }) => text)).toEqual([
+      "Urgent",
+      "High",
+      "Normal",
+      "Low",
+    ]);
+    expect(sent()).toMatchObject({ priority: "normal" });
+  });
+
+  test("shows again what was typed before a refusal", () => {
+    const values = { ...blank, priority: "low", dependsOn: ["thr_2"], links: "https://vite.dev" };
+    render(<TaskForm {...props} values={values} candidates={candidates} />);
+    expect(sent()).toMatchObject({ priority: "low", links: "https://vite.dev" });
+    expect(waitedOn()).toEqual(["thr_2"]);
+    expect(document.querySelector("details")?.open).toBe(true);
+  });
+
+  test("asks for nothing to wait on in a Project without an open Task", () => {
+    render(<TaskForm {...props} candidates={[]} />);
+    expect(screen.queryByText("Waits on")).toBeNull();
   });
 });
 

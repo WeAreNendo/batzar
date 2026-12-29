@@ -1,9 +1,9 @@
 ---
 import { ChevronDownIcon } from "lucide-react";
 import type { Names } from "../auth/names.ts";
-import { authorLinkRel, priorities, safeHref } from "../auth/projects.ts";
+import { authorLinkRel, safeHref } from "../auth/projects.ts";
 import type { Message, Task } from "../auth/projects.ts";
-import { priorityName } from "../auth/task-card.ts";
+import { priorities, priorityName } from "../lib/priorities.ts";
 import type { Awaited, Place } from "../auth/task-card.ts";
 import { closed, dependenciesOpen } from "../auth/tasks.ts";
 import type { SteerValues } from "../auth/tasks.ts";

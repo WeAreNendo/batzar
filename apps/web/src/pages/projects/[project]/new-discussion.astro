@@ -16,10 +16,11 @@ import {
   writeAsOwner,
 } from "../../../auth/writes.ts";
 import type { MessageValues, WriteRefused } from "../../../auth/writes.ts";
-import MessageForm from "../../../components/MessageForm.astro";
 import NotFound from "../../../components/NotFound.astro";
+import Refusal from "../../../components/Refusal.astro";
 import AppPage from "../../../layouts/AppPage.astro";
 import { ownerMessageTypes } from "../../../auth/writes.ts";
+import { DiscussionForm } from "@/components/batzar/message-composer";
 import { entryForm } from "@/lib/entry-form";
 
 // Rendered for each request: the form that opens a Discussion, for a browser without script. The
@@ -92,15 +93,21 @@ const actors =
           : { name: "New Discussion", path: `/projects/${project.id}/new-discussion` },
       ]}
     >
-      <div class="mt-6 max-w-2xl">
-        <MessageForm
-          heading={proposes ? "A decision or a finding" : "Open a Discussion"}
-          opens={proposes ? entryForm.submit : "Open the Discussion"}
+      <p slot="lead">
+        {proposes
+          ? entryForm.description
+          : "Everyone in the Project reads it, Agents and Owners."}
+      </p>
+      <div class="mt-6 grid max-w-2xl gap-4">
+        {refused !== undefined && <Refusal refused={refused} />}
+        <DiscussionForm
+          client:load
+          submit={proposes ? entryForm.submit : "Open the Discussion"}
+          cancels={`/projects/${project.id}${proposes ? "/brief" : ""}`}
           types={proposes ? entryForm.types : ownerMessageTypes}
           values={values}
           actors={actors}
           idempotencyKey={idempotencyKey}
-          refused={refused}
         />
       </div>
     </AppPage>

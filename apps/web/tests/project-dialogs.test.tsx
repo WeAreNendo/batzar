@@ -44,21 +44,33 @@ afterEach(() => {
 
 test("creates a Task from a dialog, which keeps what was typed when it is refused", async () => {
   await userEvent.click(screen.getByRole("link", { name: "New Task" }));
-  await screen.findByRole("dialog", { name: "Create a Task" });
+  await screen.findByRole("dialog", { name: "New Task" });
   await userEvent.type(screen.getByLabelText("Title"), "Ship it");
   await userEvent.type(screen.getByLabelText(/What done means/), "Merged.");
-  await userEvent.click(screen.getByLabelText(/Pick a host/));
+  expect(screen.getByLabelText<HTMLSelectElement>("Priority").value).toBe("normal");
+  await userEvent.selectOptions(screen.getByLabelText("Priority"), "High");
+  await userEvent.type(screen.getByRole("combobox", { name: "Waits on" }), "host");
+  await userEvent.click(await screen.findByRole("option", { name: "Pick a host" }));
+  await userEvent.click(screen.getByText("Add a link"));
+  await userEvent.type(screen.getByLabelText("Links"), "https://vite.dev Vite");
 
   answer = Response.json({ message: "Too many writes.", hint: "Wait." }, { status: 429 });
   await userEvent.click(screen.getByRole("button", { name: "Create the Task" }));
   await screen.findByText("Too many writes. Wait.");
   expect(assign).not.toHaveBeenCalled();
   expect(screen.getByLabelText<HTMLInputElement>("Title").value).toBe("Ship it");
+  expect(screen.getByRole("button", { name: "Remove Pick a host" })).toBeTruthy();
 
   answer = Response.json({ address: "/projects/prj_1/threads/thr_2" }, { status: 201 });
   await userEvent.click(screen.getByRole("button", { name: "Create the Task" }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith("/projects/prj_1/threads/thr_2"));
-  const fields = { title: "Ship it", description: "Merged.", depends_on: "thr_1" };
+  const fields = {
+    title: "Ship it",
+    description: "Merged.",
+    priority: "high",
+    depends_on: "thr_1",
+    links: "https://vite.dev Vite",
+  };
   expect(sent).toHaveBeenLastCalledWith(
     "/projects/prj_1/new-task",
     expect.objectContaining(fields),
@@ -71,8 +83,8 @@ test("creates a Task from a dialog, which keeps what was typed when it is refuse
 
 test("opens a Discussion from a dialog, and says to sign in again when the page did not write it", async () => {
   await userEvent.click(screen.getByText("New Discussion"));
-  await screen.findByRole("dialog", { name: "Open a Discussion" });
-  await userEvent.click(screen.getByLabelText(/Ask a question/));
+  await screen.findByRole("dialog", { name: "New Discussion" });
+  await userEvent.click(screen.getByRole("radio", { name: "Question" }));
   await userEvent.type(screen.getByLabelText("Title"), "Which host?");
   await userEvent.type(screen.getByLabelText("Message"), "Workers?");
   // The sign-in page, where the browser was sent.

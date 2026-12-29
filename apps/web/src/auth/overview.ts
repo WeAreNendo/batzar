@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { Api } from "../api.ts";
-import { TaskPage, priorities, readAsOwner } from "./projects.ts";
+import { priorities } from "../lib/priorities.ts";
+import { TaskPage, readAsOwner } from "./projects.ts";
 import type { ActiveSession, Task } from "./projects.ts";
 
 /**
