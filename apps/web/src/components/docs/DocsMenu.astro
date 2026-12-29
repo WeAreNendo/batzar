@@ -1,27 +1,42 @@
 ---
 import { docsMenu, pageOf } from "../../docs.ts";
 
-// The groups of the menu of the Docs, with the current page underlined.
+// The groups of the menu of the Docs, with the current page underlined: a link, or the title of the
+// group when its links lead to the parts of one page.
 interface Props {
   path: string;
 }
 const { path } = Astro.props;
+const link =
+  "rounded-sm underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:text-foreground aria-[current=page]:underline";
 ---
 
 <nav aria-label="Docs" class="grid gap-7 text-sm">
   {
     docsMenu.map((group) => (
       <div>
-        <p class="font-medium text-foreground">{group.title}</p>
+        <p class="font-medium text-foreground">
+          {group.page === undefined ? (
+            group.title
+          ) : (
+            <a
+              href={group.page}
+              class={link}
+              aria-current={group.page === path ? "page" : undefined}
+            >
+              {group.title}
+            </a>
+          )}
+        </p>
         <ul class="mt-2.5 grid gap-1 text-muted-foreground">
-          {group.links.map((link) => (
+          {group.links.map((entry) => (
             <li>
               <a
-                href={link.href}
-                class="inline-block rounded-sm py-0.5 underline-offset-4 transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 aria-[current=page]:text-foreground aria-[current=page]:underline pointer-coarse:py-2"
-                aria-current={pageOf(link) === path ? "page" : undefined}
+                href={entry.href}
+                class:list={["inline-block py-0.5 pointer-coarse:py-2", link]}
+                aria-current={group.page === undefined && pageOf(entry) === path ? "page" : undefined}
               >
-                {link.label}
+                {entry.label}
               </a>
             </li>
           ))}

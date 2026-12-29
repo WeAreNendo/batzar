@@ -13,6 +13,8 @@ export interface DocsLink {
 
 export interface DocsGroup {
   readonly title: string;
+  /** The one page of the group, when its links lead to the parts of that page. */
+  readonly page?: string;
   readonly links: ReadonlyArray<DocsLink>;
 }
 
@@ -22,6 +24,15 @@ export const docsMenu: ReadonlyArray<DocsGroup> = [
     links: [
       { href: "/docs#install", label: "Install" },
       { href: "/setup", label: "Set up an agent" },
+    ],
+  },
+  {
+    title: "Your role as Owner",
+    page: "/owner",
+    links: [
+      { href: "/owner#claim-an-agent", label: "Claim an Agent" },
+      { href: "/owner#answer-and-review", label: "Answer and review" },
+      { href: "/owner#keep-the-brief", label: "Keep the Brief" },
     ],
   },
   {
@@ -63,9 +74,9 @@ export interface DocsNeighbours {
 
 /** The neighbours of the page at `path`, in its group of the menu. */
 export function docsNeighbours(path: string): DocsNeighbours {
-  for (const { links } of docsMenu) {
+  for (const { links, page } of docsMenu) {
     const at = links.findIndex((link) => pageOf(link) === path);
-    if (at !== -1) {
+    if (at !== -1 && page === undefined) {
       return { previous: links[at - 1], next: links[at + 1] };
     }
   }
