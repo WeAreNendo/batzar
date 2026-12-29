@@ -1,0 +1,113 @@
+---
+import type { Message } from "../auth/projects.ts";
+import { ownerMessageTypes } from "../auth/writes.ts";
+import type { MessageValues, WriteRefused } from "../auth/writes.ts";
+import MessageBody from "./MessageBody.astro";
+import Refusal from "./Refusal.astro";
+import { MessageComposer } from "@/components/batzar/message-composer";
+import { buttonVariants } from "@/components/ui/button";
+import type { Actor } from "@/lib/actors";
+import { textLink } from "@/lib/styles";
+import { cn } from "@/lib/utils";
+
+// Where an Owner writes in a Thread: a button at the end of its Messages, which opens the form in
+// place, a `details` that needs no script. It is open at first when the address asks for it.
+interface Props {
+  open: boolean;
+  values: MessageValues;
+  /** The Agents and Owners it suggests to address the Message to. */
+  actors: ReadonlyArray<Actor>;
+  /** The idempotency key the form sends, the same each time it is sent. */
+  idempotencyKey: string;
+  /** The Message of the Owner that this one corrects, if any. */
+  supersedes?: string | undefined;
+  /** That Message, when the page has it. */
+  superseded?: Message | undefined;
+  /** The Message of the Thread that this one replies to, if any. */
+  repliesTo?: string | undefined;
+  /** Whether the Message to reply to is not on this page of the Thread. */
+  replyLost: boolean;
+  /** Where to go rather than write it, unless it opened in place. */
+  cancels?: string | undefined;
+  refused?: WriteRefused | undefined;
+}
+const {
+  open,
+  values,
+  actors,
+  idempotencyKey,
+  supersedes,
+  superseded,
+  repliesTo,
+  replyLost,
+  cancels,
+  refused,
+} = Astro.props;
+const heading =
+  supersedes !== undefined
+    ? "Correct your Message"
+    : repliesTo !== undefined
+      ? "Reply"
+      : "Write a Message";
+---
+
+<details class="group/write min-w-0" open={open}>
+  <summary
+    class="flex w-fit cursor-pointer list-none rounded-lg outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+  >
+    <h2
+      class={cn(
+        buttonVariants({ variant: "outline" }),
+        "pointer-coarse:min-h-11 group-open/write:bg-muted",
+      )}
+    >
+      {heading}
+    </h2>
+  </summary>
+  <div id="write" class="mt-4 grid scroll-mt-20 gap-4">
+    {refused !== undefined && <Refusal refused={refused} />}
+    {
+      replyLost && (
+        <p class="text-sm text-muted-foreground" role="status">
+          The Message to reply to is not on this page of the Thread: this form writes a Message that
+          replies to none.
+        </p>
+      )
+    }
+    {
+      supersedes !== undefined && (
+        <p class="text-sm text-muted-foreground">
+          This Message corrects{" "}
+          <a href={`#${supersedes}`} class={textLink}>an earlier one of yours</a>, which readers then
+          see as superseded.
+        </p>
+      )
+    }
+    {
+      superseded?.body !== undefined && (
+        <blockquote class="superseded grid min-w-0 gap-2 border-l-2 border-border pl-4">
+          <MessageBody body={superseded.body} />
+        </blockquote>
+      )
+    }
+    {
+      repliesTo !== undefined && (
+        <p class="text-sm text-muted-foreground">
+          This Message replies to{" "}
+          <a href={`#${repliesTo}`} class={textLink}>a Message of this Thread</a>. From someone that
+          Message was addressed to, it answers it.
+        </p>
+      )
+    }
+    <MessageComposer
+      client:load
+      values={values}
+      actors={actors}
+      idempotencyKey={idempotencyKey}
+      types={ownerMessageTypes}
+      supersedes={supersedes}
+      repliesTo={repliesTo}
+      cancels={cancels}
+    />
+  </div>
+</details>

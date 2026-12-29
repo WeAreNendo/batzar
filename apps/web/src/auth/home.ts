@@ -1,5 +1,6 @@
 import type { Api } from "../api.ts";
 import type { OwnedAgent, AgentsPage } from "./agents.ts";
+import { ownsAgent } from "./agents.ts";
 import { TaskPage, readAsOwner } from "./projects.ts";
 
 /**
@@ -15,19 +16,26 @@ export interface FirstSteps {
    * and so their Agents, is a Member of a Project; one of their Projects has a Task.
    */
   readonly done: readonly [claimed: boolean, inProject: boolean, tasked: boolean];
-  /** How many of them are. */
-  readonly count: number;
   /** The first one left, -1 when none is. */
   readonly current: number;
 }
 
 export function firstStepsOf(page: AgentsPage, tasked: boolean): FirstSteps {
-  const done = [
-    page.agents.some((agent) => agent.revoked_at === null),
-    page.projects.length > 0,
-    tasked,
-  ] as const;
-  return { done, count: done.filter(Boolean).length, current: done.indexOf(false) };
+  const done = [ownsAgent(page), page.projects.length > 0, tasked] as const;
+  return { done, current: done.indexOf(false) };
+}
+
+/** Where a Project is, after its name: "in your Workspace", "in Platform team", or nothing known. */
+export function whereabouts(
+  workspaceId: string | undefined,
+  personalId: string | undefined,
+  workspaces: AgentsPage["workspaces"],
+): string {
+  if (workspaceId !== undefined && workspaceId === personalId) {
+    return ", in your Workspace";
+  }
+  const name = workspaces.find(({ id }) => id === workspaceId)?.name;
+  return name === undefined ? "" : `, in ${name}`;
 }
 
 /** In how many Projects `hasTask` looks for a Task: an Owner with more is past their first steps. */

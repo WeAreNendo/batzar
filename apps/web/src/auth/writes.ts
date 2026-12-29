@@ -85,6 +85,20 @@ function linkType(url: string): string {
   return "url";
 }
 
+/** The Links of a field, one per line: an address, then an optional title after a space. */
+export function linksIn(text: string): MessageFields["links"] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .map((line) => {
+      const [url = "", ...title] = line.split(/\s+/);
+      return title.length === 0
+        ? { type: linkType(url), url }
+        : { type: linkType(url), url, title: title.join(" ") };
+    });
+}
+
 /** A Message as `message_create` and `discussion_create` take it. */
 export interface MessageFields {
   type: string;
@@ -103,21 +117,11 @@ export interface MessageFields {
  * replies to, if any.
  */
 export function messageFields(values: MessageValues, supersedes?: string, repliesTo?: string) {
-  const links = values.links
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "")
-    .map((line) => {
-      const [url = "", ...title] = line.split(/\s+/);
-      return title.length === 0
-        ? { type: linkType(url), url }
-        : { type: linkType(url), url, title: title.join(" ") };
-    });
   const to = identifiersIn(values.to);
   const fields: MessageFields = {
     type: values.type,
     body: values.body,
-    links,
+    links: linksIn(values.links),
     to,
     ack_required: values.ackRequired,
   };

@@ -3,26 +3,12 @@
 import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 
-/**
- * A table. `stacked` turns each row into a card below 640 px (`.stacked-table` in
- * src/styles/global.css): the first cell as its title, the others as lines labelled by their
- * `label`, the cell marked `actions` at the bottom. The markup stays a table, its header hidden
- * only from sight, so that it reads as one on wide screens.
- */
-function Table({
-  className,
-  stacked = false,
-  ...props
-}: ComponentProps<"table"> & { stacked?: boolean }) {
+function Table({ className, ...props }: ComponentProps<"table">) {
   return (
-    <div
-      data-slot="table-container"
-      data-stacked={stacked ? "" : undefined}
-      className="relative w-full overflow-x-auto"
-    >
+    <div data-slot="table-container" className="relative w-full overflow-x-auto">
       <table
         data-slot="table"
-        className={cn("w-full caption-bottom text-sm", stacked && "stacked-table", className)}
+        className={cn("w-full caption-bottom text-sm", className)}
         {...props}
       />
     </div>
@@ -79,22 +65,10 @@ function TableHead({ className, ...props }: ComponentProps<"th">) {
   );
 }
 
-function TableCell({
-  className,
-  label,
-  actions = false,
-  ...props
-}: ComponentProps<"td"> & {
-  /** What the cell is, shown before it when its stacked table is a card. */
-  label?: string;
-  /** Whether it holds the row's actions, at the bottom of the card. */
-  actions?: boolean;
-}) {
+function TableCell({ className, ...props }: ComponentProps<"td">) {
   return (
     <td
       data-slot="table-cell"
-      data-label={label}
-      data-actions={actions ? "" : undefined}
       className={cn("p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0", className)}
       {...props}
     />

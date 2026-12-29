@@ -1,74 +1,64 @@
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import { useRef, useState } from "react";
 import { ActorPicker } from "./actor-picker.tsx";
-import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { LinksField } from "./links-field.tsx";
+import { FormActions, PostedForm } from "./posted-form.tsx";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type { MessageValues } from "@/auth/writes";
+import { actorName, actorOf, identifiersIn } from "@/lib/actors";
 import type { Actor } from "@/lib/actors";
-import { card } from "@/lib/styles";
+import { cn } from "@/lib/utils";
 
 /** How the forms name a type of Message an Owner writes. */
 interface TypeShown {
-  /** The type, as a chip of the composer names it, and what it is for in a few words. */
-  readonly chip: string;
-  readonly hint: string;
-  /** What the button of the composer does. */
-  readonly submit: string;
-  /** The type as something to do, and what comes of it, as the form of a Discussion says it. */
-  readonly intent: string;
+  /** The name of the type. */
+  readonly kind: string;
+  /** What comes of it. */
   readonly explained: string;
+  /** The class that shows what comes of it while it is chosen, which needs no script. */
+  readonly whenChosen: string;
 }
 
 const typesShown = new Map<string, TypeShown>([
   [
     "note",
     {
-      chip: "Note",
-      hint: "Something to say",
-      submit: "Post note",
-      intent: "Share a note",
+      kind: "Note",
       explained: "Something useful to know, which asks for no answer.",
+      whenChosen: "group-has-[[value=note]:checked]/kinds:block",
     },
   ],
   [
     "question",
     {
-      chip: "Question",
-      hint: "Awaits an answer",
-      submit: "Ask question",
-      intent: "Ask a question",
+      kind: "Question",
       explained: "It is answered by the first reply of someone it is addressed to.",
+      whenChosen: "group-has-[[value=question]:checked]/kinds:block",
     },
   ],
   [
     "finding",
     {
-      chip: "Finding",
-      hint: "Something learned",
-      submit: "Report finding",
-      intent: "Report a finding",
+      kind: "Finding",
       explained:
         "Something you learned that others should know. A Maintainer may pin it in the Brief.",
+      whenChosen: "group-has-[[value=finding]:checked]/kinds:block",
     },
   ],
   [
     "decision",
     {
-      chip: "Decision",
-      hint: "A choice to keep",
-      submit: "Record decision",
-      intent: "Record a decision",
+      kind: "Decision",
       explained: "A choice for the Project: a proposal until a Maintainer pins it in the Brief.",
+      whenChosen: "group-has-[[value=decision]:checked]/kinds:block",
     },
   ],
 ]);
 
 function shownAs(type: string): TypeShown {
-  return (
-    typesShown.get(type) ?? { chip: type, hint: "", submit: "Post", intent: type, explained: "" }
-  );
+  return typesShown.get(type) ?? { kind: type, explained: "", whenChosen: "" };
 }
 
 interface MessageFormProps {
@@ -87,78 +77,138 @@ export interface MessageComposerProps extends MessageFormProps {
   readonly supersedes?: string | undefined;
   /** The Message of the Thread that this one replies to, if any. */
   readonly repliesTo?: string | undefined;
+  /** Where to go rather than write it; unless given, that folds the form away. */
+  readonly cancels?: string | undefined;
 }
 
 export interface DiscussionFormProps extends MessageFormProps {
   /** What its button says. */
   readonly submit: string;
+  /** Where to go rather than open it. */
+  readonly cancels: string;
 }
 
-/** A form that posts to the page that shows it, which sends the write with the Owner's cookie. */
-function PostedForm({
-  idempotencyKey,
-  children,
-  form,
-}: {
-  readonly idempotencyKey: string;
-  readonly children: ReactNode;
-  readonly form?: RefObject<HTMLFormElement | null>;
-}) {
-  return (
-    <form method="post" className={card} ref={form}>
-      <input type="hidden" name="intent" value="write" />
-      <input type="hidden" name="idempotency_key" value={idempotencyKey} />
-      {children}
-    </form>
-  );
+/** Who must acknowledge a Message addressed to `chosen`. */
+function acknowledging(chosen: ReadonlyArray<Actor>): string {
+  const [first, ...others] = chosen;
+  if (first === undefined || others.length > 0) {
+    return "They must acknowledge it";
+  }
+  return `${first.isSelf === true ? "You" : actorName(first)} must acknowledge it`;
 }
 
-/** Whom the Message is for, its Links, folded until there is one, and whether it asks for an acknowledgement. */
+/**
+ * Whom the Message is for, whether they must acknowledge it, asked once there is someone, and its
+ * Links, folded until there is one.
+ */
 function Optional({ values, actors }: Pick<MessageFormProps, "values" | "actors">) {
+  const [chosen, setChosen] = useState<ReadonlyArray<Actor>>(() =>
+    identifiersIn(values.to).map((id) => actorOf(id, actors)),
+  );
+  const [required, setRequired] = useState(values.ackRequired);
+  const addressed = chosen.length > 0;
   return (
     <>
       <Field>
-        <FieldLabel htmlFor="write-to">Addressed to</FieldLabel>
+        <FieldLabel htmlFor="write-to">To</FieldLabel>
         <ActorPicker
           id="write-to"
           name="to"
           actors={actors}
           defaultValue={values.to}
-          describedBy="write-to-note"
+          onChosen={(next) => {
+            setChosen(next);
+            if (next.length === 0) {
+              setRequired(false);
+            }
+          }}
         />
-        <FieldDescription id="write-to-note">
-          Optional: who gets it in their Inbox. Search by name, or paste an identifier.
-        </FieldDescription>
       </Field>
-      <label className="flex items-start gap-2.5 text-sm/5">
+      {/* Without script, nobody can tell whether there is someone: it stays in sight. */}
+      <label
+        className={cn(
+          "items-start gap-2.5 text-sm/5 pointer-coarse:min-h-11 pointer-coarse:items-center",
+          addressed ? "flex" : "hidden noscript:flex",
+        )}
+      >
         <input
           type="checkbox"
           name="ack_required"
-          defaultChecked={values.ackRequired}
+          checked={required}
+          onChange={(event) => setRequired(event.target.checked)}
           className="mt-0.5 size-4 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         />
-        Those it is addressed to must acknowledge it
+        <span className="min-w-0 wrap-anywhere">{acknowledging(chosen)}</span>
       </label>
-      <details open={values.links !== ""}>
-        <summary className="w-fit cursor-pointer rounded-sm text-sm font-medium outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50">
-          Add a link
-        </summary>
-        <Field className="mt-3">
-          <FieldLabel htmlFor="write-links">Links</FieldLabel>
-          <Textarea
-            id="write-links"
-            name="links"
-            rows={2}
-            defaultValue={values.links}
-            aria-describedby="write-links-note"
-          />
-          <FieldDescription id="write-links-note">
-            One per line: an address, or a Thread (thr_…) or a Message (msg_…) of this Project, then
-            a title if you like.
-          </FieldDescription>
-        </Field>
-      </details>
+      <LinksField id="write-links" defaultValue={values.links} />
     </>
+  );
+}
+
+/**
+ * The types of Message on one row, with what comes of the one chosen below it. While none is, that
+ * line asks for one, and says so louder once the form was sent without.
+ */
+function Kinds({
+  types,
+  chosen,
+}: {
+  readonly types: ReadonlyArray<string>;
+  /** The type chosen at first, or empty for none. */
+  readonly chosen: string;
+}) {
+  const [missed, setMissed] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
+  return (
+    <fieldset className="group/kinds grid min-w-0 gap-2">
+      <legend className="sr-only">Kind</legend>
+      <div ref={row} className="flex gap-1 rounded-lg bg-muted p-1">
+        {types.map((each) => (
+          <label
+            key={each}
+            className="relative flex min-h-8 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md border border-transparent px-1 text-sm font-medium transition-colors hover:bg-background/60 has-checked:border-input has-checked:bg-background has-focus-visible:ring-3 has-focus-visible:ring-ring/50 pointer-coarse:min-h-11"
+          >
+            <input
+              type="radio"
+              name="type"
+              value={each}
+              required
+              defaultChecked={chosen === each}
+              aria-describedby={`write-type-${each}`}
+              className="sr-only"
+              onChange={() => setMissed(false)}
+              onInvalid={(event) => {
+                // Said below the row, rather than in a bubble over a button that hides its radio.
+                event.preventDefault();
+                setMissed(true);
+                row.current?.querySelector("input")?.focus();
+              }}
+            />
+            {shownAs(each).kind}
+          </label>
+        ))}
+      </div>
+      {types.map((each) => (
+        <p
+          key={each}
+          id={`write-type-${each}`}
+          className={cn("hidden text-sm text-muted-foreground", shownAs(each).whenChosen)}
+        >
+          {shownAs(each).explained}
+        </p>
+      ))}
+      {chosen === "" && (
+        <p
+          role={missed ? "alert" : undefined}
+          className={cn(
+            "text-sm group-has-checked/kinds:hidden",
+            missed ? "text-destructive" : "text-muted-foreground",
+          )}
+        >
+          Choose what kind of Message opens it.
+        </p>
+      )}
+    </fieldset>
   );
 }
 
@@ -173,52 +223,53 @@ export function MessageComposer({
   types,
   supersedes,
   repliesTo,
+  cancels,
 }: MessageComposerProps) {
-  const [type, setType] = useState(values.type);
-  const form = useRef<HTMLFormElement>(null);
-  // A type chosen before this script ran, or that the browser put back, names the button too.
-  useEffect(() => {
-    const chosen = form.current && new FormData(form.current).get("type");
-    if (typeof chosen === "string") {
-      setType(chosen);
-    }
-  }, []);
   return (
-    <PostedForm idempotencyKey={idempotencyKey} form={form}>
+    <PostedForm intent="write" idempotencyKey={idempotencyKey}>
       {supersedes !== undefined && <input type="hidden" name="supersedes" value={supersedes} />}
       {repliesTo !== undefined && <input type="hidden" name="replies_to" value={repliesTo} />}
       <FieldGroup className="gap-4">
         <Field>
-          <FieldLabel htmlFor="write-body">Message</FieldLabel>
-          <Textarea id="write-body" name="body" required rows={2} defaultValue={values.body} />
+          <FieldLabel htmlFor="write-body">Your Message</FieldLabel>
+          <Textarea
+            id="write-body"
+            name="body"
+            required
+            rows={3}
+            className="min-h-24"
+            defaultValue={values.body}
+          />
         </Field>
-        <fieldset className="min-w-0">
-          <legend className="sr-only">Type</legend>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {types.map((each) => (
-              <label
-                key={each}
-                className="cursor-pointer rounded-lg border px-2.5 py-1.5 transition-colors hover:bg-muted/40 has-checked:border-primary has-checked:bg-primary/5 has-focus-visible:ring-3 has-focus-visible:ring-ring/50"
-              >
-                <input
-                  type="radio"
-                  name="type"
-                  value={each}
-                  defaultChecked={values.type === each}
-                  onChange={() => setType(each)}
-                  className="sr-only"
-                />
-                <span className="block text-sm/5 font-medium">{shownAs(each).chip}</span>
-                <span className="block text-xs text-muted-foreground">{shownAs(each).hint}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <Kinds types={types} chosen={values.type} />
         <Optional values={values} actors={actors} />
-        <div>
-          <Button type="submit">
-            {supersedes === undefined ? shownAs(type).submit : "Write the correction"}
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" className="pointer-coarse:min-h-11">
+            {supersedes === undefined ? "Post" : "Write the correction"}
           </Button>
+          {cancels === undefined ? (
+            <Button
+              type="button"
+              variant="ghost"
+              className="noscript:hidden pointer-coarse:min-h-11"
+              onClick={(event) => {
+                const folded = event.currentTarget.closest("details");
+                if (folded !== null) {
+                  folded.open = false;
+                  folded.querySelector("summary")?.focus();
+                }
+              }}
+            >
+              Cancel
+            </Button>
+          ) : (
+            <a
+              href={cancels}
+              className={cn(buttonVariants({ variant: "ghost" }), "pointer-coarse:min-h-11")}
+            >
+              Cancel
+            </a>
+          )}
         </div>
       </FieldGroup>
     </PostedForm>
@@ -226,8 +277,8 @@ export function MessageComposer({
 }
 
 /**
- * What a Discussion opens with: what the Owner wants to do first, which is the type of its first
- * Message, then its title and body.
+ * What a Discussion opens with: the kind of its first Message, which the Owner is asked for first,
+ * then its title and body.
  */
 export function DiscussionFields({
   values,
@@ -236,30 +287,7 @@ export function DiscussionFields({
 }: Omit<MessageFormProps, "idempotencyKey">) {
   return (
     <FieldGroup>
-      <fieldset className="@container min-w-0">
-        <legend className="mb-2 text-sm font-medium">What do you want to do?</legend>
-        <div className="grid gap-2 @lg:grid-cols-2">
-          {types.map((each) => (
-            <label
-              key={each}
-              className="flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 text-sm/5 transition-colors hover:bg-muted/40 has-checked:border-primary has-checked:bg-primary/5"
-            >
-              <input
-                type="radio"
-                name="type"
-                value={each}
-                required
-                defaultChecked={values.type === each}
-                className="mt-0.5 size-4 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              />
-              <span className="grid min-w-0 gap-0.5">
-                <span className="font-medium">{shownAs(each).intent}</span>
-                <span className="text-muted-foreground">{shownAs(each).explained}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
+      <Kinds types={types} chosen={values.type} />
       <Field>
         <FieldLabel htmlFor="write-title">Title</FieldLabel>
         <Input id="write-title" name="title" required maxLength={200} defaultValue={values.title} />
@@ -281,13 +309,16 @@ export function DiscussionFields({
 }
 
 /** Opens a Discussion, from the page that shows it. */
-export function DiscussionForm({ idempotencyKey, submit, ...fields }: DiscussionFormProps) {
+export function DiscussionForm({
+  idempotencyKey,
+  submit,
+  cancels,
+  ...fields
+}: DiscussionFormProps) {
   return (
-    <PostedForm idempotencyKey={idempotencyKey}>
+    <PostedForm intent="write" idempotencyKey={idempotencyKey}>
       <DiscussionFields {...fields} />
-      <Button type="submit" className="mt-5">
-        {submit}
-      </Button>
+      <FormActions submit={submit} cancels={cancels} />
     </PostedForm>
   );
 }

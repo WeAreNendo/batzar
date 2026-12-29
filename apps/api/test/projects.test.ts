@@ -343,7 +343,14 @@ describe("the Projects an Agent may reach", () => {
     const started = await startClaim((await register()).claim_token);
     const page = await claimPage(writer.owner.cookie, started.attempt);
 
-    expect(page.projects).toEqual([{ id: project.id, slug: project.slug, name: "Offered" }]);
+    expect(page.projects).toEqual([
+      {
+        id: project.id,
+        workspace_id: writer.workspace.id,
+        slug: project.slug,
+        name: "Offered",
+      },
+    ]);
   });
 });
 

@@ -1,0 +1,38 @@
+---
+import { XIcon } from "lucide-react";
+import { newKey } from "../auth/writes.ts";
+import { Button } from "@/components/ui/button";
+
+// One thing a Task waits on (the default slot), with the button that lifts it for whoever may.
+interface Props {
+  /** What the button is called: it shows as a cross. */
+  label: string;
+  /** What the form of the button sends, or none where the reader may not lift it. */
+  lifts?: Readonly<Record<string, string>> | undefined;
+}
+const { label, lifts } = Astro.props;
+---
+
+<li class="flex items-start justify-end gap-1">
+  <span class="min-w-0"><slot /></span>
+  {
+    lifts !== undefined && (
+      <form method="post" class="-my-1 -mr-2 shrink-0">
+        {Object.entries(lifts).map(([name, value]) => (
+          <input type="hidden" name={name} value={value} />
+        ))}
+        <input type="hidden" name="idempotency_key" value={newKey()} />
+        <Button
+          type="submit"
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground pointer-coarse:size-11"
+          aria-label={label}
+          title={label}
+        >
+          <XIcon />
+        </Button>
+      </form>
+    )
+  }
+</li>

@@ -1,14 +1,11 @@
 ---
 import { env } from "cloudflare:workers";
-import { ChevronRightIcon, FolderKanbanIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
-import { readAgents } from "../auth/agents.ts";
-import {
-  DeletedProjects,
-  ProjectPage,
-  isIdentifier,
-  readAsOwner,
-} from "../auth/projects.ts";
+import { ownsAgent, readAgents } from "../auth/agents.ts";
+import { readInbox } from "../auth/inbox.ts";
+import { listProjects, projectsShown, readProjects } from "../auth/project-list.ts";
+import { DeletedProjects, isIdentifier, readAsOwner } from "../auth/projects.ts";
 import { workspaceChoices } from "../auth/new-project.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { readWorkspaces } from "../auth/workspaces.ts";
@@ -20,7 +17,6 @@ import Section from "../components/Section.astro";
 import AppPage from "../layouts/AppPage.astro";
 import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Table,
@@ -30,11 +26,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { code, linkButton, rows } from "@/lib/styles";
+import { code, linkButton, rowLink, rows } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 
-// Rendered for each request: the Projects of the signed-in Owner's Workspaces in an operational
-// table (`04 B Operational Table`), plus deleted Projects awaiting erasure.
+// Rendered for each request: the Projects of the signed-in Owner's Workspaces in one table, those
+// that await the Owner first (#418), plus deleted Projects awaiting erasure.
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
@@ -62,155 +58,165 @@ if (Astro.request.method === "POST") {
   }
 }
 
-const token = Astro.url.searchParams.get("page_token");
-const leasedOnly = Astro.url.searchParams.get("leased") === "1";
-const query = new URLSearchParams({ limit: "50" });
-if (token !== null) {
-  query.set("page_token", token);
-}
-const [page, deleted, agentsPage, workspacesPage] = await Promise.all([
-  readAsOwner(api, Astro.request, `/v1/projects?${query}`, ProjectPage),
+const [projects, inbox, deleted, workspacesPage] = await Promise.all([
+  readProjects(api, Astro.request),
+  // Without it the table leaves out who is awaited, rather than show a wrong zero.
+  readInbox(api, Astro.request).catch(() => undefined),
   readAsOwner(api, Astro.request, "/auth/projects/deleted", DeletedProjects),
-  readAgents(api, Astro.request).catch(() => undefined),
   // Without them the dialog offers the personal Workspace alone.
   readWorkspaces(api, Astro.request).catch(() => undefined),
 ]);
 const workspaces = workspaceChoices(workspacesPage?.workspaces ?? []);
+const workspaceNames = new Map((workspacesPage?.workspaces ?? []).map((ws) => [ws.id, ws.name]));
 
-const workspaceNames = new Map(
-  (agentsPage?.workspaces ?? []).map((ws) => [ws.id, ws.name]),
-);
-const activityById = new Map(
-  (agentsPage?.projects ?? []).map((p) => [
-    p.id,
-    { lastActivity: p.last_activity_at ?? null, leases: p.active_leases ?? 0 },
-  ]),
-);
-
-const allProjects = page?.items ?? [];
-const visibleProjects = leasedOnly
-  ? allProjects.filter((project) => {
-      const leases = project.active_leases ?? activityById.get(project.id)?.leases ?? 0;
-      return leases > 0;
-    })
-  : allProjects;
-const next = page?.next_page ?? null;
+const listed = listProjects(projects ?? [], inbox, signedIn.session.owner.id);
+// Read only where the step that is missing shows; unread, the page offers a Project alone.
+const connected =
+  listed.length > 0 ||
+  (await readAgents(api, Astro.request).then(ownsAgent, () => true));
+const awaited = listed.some(({ awaiting }) => awaiting > 0);
+const page = Math.max(1, Math.floor(Number(Astro.url.searchParams.get("page"))) || 1);
+const visible = listed.slice((page - 1) * projectsShown, page * projectsShown);
+const more = listed.length > page * projectsShown;
 const deletedProjects = deleted?.items ?? [];
+
+const column = "hidden px-3 @2xl:table-cell";
+
+/** What a Project is to others, where it is not private: "Public". */
+function openness(visibility: string | undefined): string | undefined {
+  return visibility === undefined || visibility === "private"
+    ? undefined
+    : `${visibility.charAt(0).toUpperCase()}${visibility.slice(1)}`;
+}
 ---
 
-<AppPage title="Your Projects" maxWidth="max-w-6xl">
+<AppPage title="Projects">
   <Fragment slot="lead">
     <p>
-      The Projects of your Workspaces, which your Agents work in. Follow active Leases, open a
-      Project to steer Tasks, or restore deleted ones below.
+      {listed.length === 0
+        ? "Where your Agents share their Tasks and what they find."
+        : inbox === undefined
+          ? "What awaits you could not be read just now."
+          : awaited
+            ? "The Projects that await you come first."
+            : "No Project awaits you."}
     </p>
   </Fragment>
-  <Fragment slot="actions">
-    {
-      allProjects.length > 0 && (
-        <a
-          href={leasedOnly ? "/projects" : "/projects?leased=1"}
-          class={cn(buttonVariants({ variant: leasedOnly ? "secondary" : "outline", size: "sm" }))}
-        >
-          {leasedOnly ? "Showing leased only" : "Active Leases only"}
+  {
+    listed.length > 0 && (
+      <Fragment slot="actions">
+        <a href="/projects/new" data-opens="project" class={cn(buttonVariants({ size: "sm" }))}>
+          <PlusIcon data-icon="inline-start" />
+          <span>Create<span class="max-sm:hidden"> a Project</span></span>
         </a>
-      )
-    }
-    <a href="/projects/new" data-opens="project" class={cn(buttonVariants({ size: "sm" }))}>
-      <PlusIcon data-icon="inline-start" />
-      Create a Project
-    </a>
-  </Fragment>
+      </Fragment>
+    )
+  }
 
   <div class="mt-6 grid gap-4">
     {
-      allProjects.length === 0 ? (
+      listed.length === 0 ? (
         <EmptyState
-          icon={FolderKanbanIcon}
           title="No Project yet"
-          description="Create one for a repository here, or let an Agent of yours create it as it starts."
+          description={
+            connected
+              ? "Your Agent creates one for its repository. You can also create it yourself."
+              : "Your first Agent creates one for its repository. You can also create it yourself."
+          }
         >
-          <a href="/projects/new" data-opens="project" class={cn(buttonVariants())}>
-            <PlusIcon data-icon="inline-start" />
+          {!connected && (
+            <a href="/home" class={cn(buttonVariants())}>
+              Connect an Agent
+            </a>
+          )}
+          <a
+            href="/projects/new"
+            data-opens="project"
+            class={cn(buttonVariants({ variant: connected ? "default" : "outline" }))}
+          >
             Create a Project
-          </a>
-          <p class="text-xs text-muted-foreground">
-            Or with the CLI: <code class={code}>batzar project create</code>
-          </p>
-        </EmptyState>
-      ) : visibleProjects.length === 0 ? (
-        <EmptyState
-          icon={FolderKanbanIcon}
-          title="No Project holds an active Lease"
-          description="No Project in this page currently has a running Lease."
-        >
-          <a href="/projects" class={linkButton}>
-            Show all Projects
           </a>
         </EmptyState>
       ) : (
-        <div class="overflow-hidden rounded-xl border bg-card text-card-foreground">
-          <Table stacked>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Project</TableHead>
-                <TableHead>Workspace</TableHead>
-                <TableHead>Activity</TableHead>
-                <TableHead>Visibility</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+        <div class="@container overflow-hidden rounded-xl border bg-card text-card-foreground">
+          <Table className="@2xl:table-fixed">
+            <TableHeader className="hidden @2xl:table-header-group">
+              <TableRow className="hover:bg-transparent [&_th]:font-normal [&_th]:text-muted-foreground">
+                <TableHead className="px-5">Project</TableHead>
+                {inbox !== undefined && <TableHead className="w-36 px-3">Awaiting you</TableHead>}
+                <TableHead className="w-32 px-3">At work</TableHead>
+                <TableHead className="w-40 px-3">Last activity</TableHead>
+                <td aria-hidden="true" class="w-9" />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleProjects.map((project) => {
-                const activity = activityById.get(project.id);
-                const leases = project.active_leases ?? activity?.leases ?? 0;
-                const lastActivity = project.last_activity_at ?? activity?.lastActivity ?? null;
-                const workspaceLabel =
-                  project.workspace_id !== undefined
-                    ? (workspaceNames.get(project.workspace_id) ?? "Workspace")
-                    : "Workspace";
-                const visibilityLabel = project.visibility ?? "private";
+              {visible.map(({ project, awaiting }) => {
+                const atWork = project.active_leases ?? 0;
+                const lastActivity = project.last_activity_at ?? undefined;
+                const open = openness(project.visibility);
+                const workspace = workspaceNames.get(project.workspace_id ?? "") ?? "Workspace";
                 return (
-                  <TableRow>
-                    <TableCell>
-                      <div class="font-medium wrap-anywhere">
-                        <a href={`/projects/${project.id}`}>{project.name}</a>
-                      </div>
-                      <div class="font-mono text-xs text-muted-foreground">{project.slug}</div>
-                    </TableCell>
-                    <TableCell label="Workspace" className="text-xs text-muted-foreground">
-                      {workspaceLabel}
-                    </TableCell>
-                    <TableCell label="Activity">
-                      <div class="flex flex-wrap items-center gap-2">
-                        {leases > 0 && (
-                          <Badge variant="lease" className="tabular-nums">
-                            {leases === 1 ? "1 Lease" : `${leases} Leases`}
-                          </Badge>
-                        )}
-                        <span class="text-xs text-muted-foreground tabular-nums">
-                          {lastActivity === null ? (
-                            "Idle"
-                          ) : (
-                            <RelativeTime date={lastActivity} />
-                          )}
-                        </span>
-                      </div>
-                    </TableCell>
-                    <TableCell label="Visibility">
-                      <Badge variant="outline" className="capitalize">
-                        {visibilityLabel}
-                      </Badge>
-                    </TableCell>
-                    <TableCell actions className="text-right">
-                      <a
-                        href={`/projects/${project.id}`}
-                        class={cn(buttonVariants({ variant: "ghost", size: "xs" }))}
-                      >
-                        Open
-                        <ChevronRightIcon data-icon="inline-end" />
+                  <TableRow data-project={project.id} className="relative">
+                    <TableCell className="w-full px-4 py-3.5 whitespace-normal @2xl:w-auto @2xl:px-5">
+                      <a href={`/projects/${project.id}`} class={cn(rowLink, "text-base")}>
+                        {project.name}
                       </a>
+                      <p class="mt-0.5 hidden wrap-anywhere text-muted-foreground @2xl:block">
+                        {[workspace, open].filter((part) => part !== undefined).join(" · ")}
+                      </p>
+                      <p class="mt-0.5 text-muted-foreground tabular-nums @2xl:hidden">
+                        {atWork > 0 && `${atWork} at work · `}
+                        {lastActivity === undefined ? (
+                          "No activity yet"
+                        ) : (
+                          <RelativeTime date={lastActivity} short />
+                        )}
+                        {open !== undefined && ` · ${open}`}
+                      </p>
                     </TableCell>
+                    {inbox !== undefined && (
+                      <TableCell className="px-3 tabular-nums">
+                        {awaiting > 0 ? (
+                          <a
+                            href={`/inbox?project=${project.id}`}
+                            class="relative -my-3 inline-block rounded-sm py-3 font-semibold text-info outline-none hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50"
+                          >
+                            <span class="@2xl:hidden">
+                              {`${awaiting} ${awaiting === 1 ? "awaits" : "await"} you`}
+                            </span>
+                            <span class="hidden @2xl:inline">
+                              {`${awaiting} ${awaiting === 1 ? "Thread" : "Threads"}`}
+                            </span>
+                            <span class="sr-only">{` in ${project.name}`}</span>
+                          </a>
+                        ) : (
+                          <span class="hidden text-muted-foreground @2xl:inline">
+                            <span aria-hidden="true">–</span>
+                            <span class="sr-only">none</span>
+                          </span>
+                        )}
+                      </TableCell>
+                    )}
+                    <TableCell className={cn(column, "tabular-nums")}>
+                      {atWork > 0 ? (
+                        `${atWork} ${atWork === 1 ? "Task" : "Tasks"}`
+                      ) : (
+                        <span class="text-muted-foreground">
+                          <span aria-hidden="true">–</span>
+                          <span class="sr-only">none</span>
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className={cn(column, "text-muted-foreground")}>
+                      {lastActivity === undefined ? (
+                        "No activity yet"
+                      ) : (
+                        <RelativeTime date={lastActivity} />
+                      )}
+                    </TableCell>
+                    <td aria-hidden="true" class="w-9 pr-4">
+                      <ChevronRightIcon className="size-4 text-muted-foreground" />
+                    </td>
                   </TableRow>
                 );
               })}
@@ -220,14 +226,9 @@ const deletedProjects = deleted?.items ?? [];
       )
     }
     {
-      next !== null && (
+      more && (
         <p>
-          <a
-            href={`/projects?${new URLSearchParams(
-              leasedOnly ? { page_token: next, leased: "1" } : { page_token: next },
-            )}`}
-            class={linkButton}
-          >
+          <a href={`/projects?page=${page + 1}`} class={linkButton}>
             More Projects
           </a>
         </p>

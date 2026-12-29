@@ -1,51 +1,21 @@
-import { CheckCircle2Icon, LoaderCircleIcon, PlusIcon } from "lucide-react";
+import { CheckCircle2Icon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
-import { CopyCommand } from "./copy-command.tsx";
+import type { ReactNode } from "react";
+import { AgentCommands, AgentPrompt } from "./connect-agent-prompt.tsx";
+import type { ConnectAgentProps } from "./connect-agent-prompt.tsx";
 import { AgentsPage } from "@/auth/agents";
 import { call } from "@/auth/client";
 import { Button } from "@/components/ui/button";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { usePoll } from "@/hooks/use-poll";
 
-export interface ConnectAgentProps {
-  /** The address of this website, which the prompt and the commands name. */
-  readonly site: string;
-  /** The address of the MCP server. */
-  readonly mcp: string;
-}
-
-/** What the prompt has the Agent run, and how to connect a client that runs no command. */
-function ConnectAgentCommands({ site, mcp }: ConnectAgentProps) {
+/** A numbered step of the panel. */
+function Step({ number, children }: { number: number; children: ReactNode }) {
   return (
-    <Tabs defaultValue="shell" className="gap-3">
-      <TabsList>
-        <TabsTrigger value="shell">macOS / Linux</TabsTrigger>
-        <TabsTrigger value="powershell">Windows</TabsTrigger>
-        <TabsTrigger value="mcp">MCP</TabsTrigger>
-      </TabsList>
-      <TabsContent value="shell" className="grid gap-2.5">
-        <CopyCommand command={`curl -fsSL ${site}/install.sh | sh`} />
-        <CopyCommand command="batzar auth register && batzar auth claim" />
-      </TabsContent>
-      <TabsContent value="powershell" className="grid gap-2.5">
-        <CopyCommand command={`irm ${site}/install.ps1 | iex`} />
-        <CopyCommand command="batzar auth register; batzar auth claim" />
-      </TabsContent>
-      <TabsContent value="mcp" className="grid gap-2.5">
-        <CopyCommand command={`claude mcp add --transport http batzar ${mcp}`} />
-        <p className="text-xs text-muted-foreground">
-          For a client that runs no command. It opens the Claim in your browser the first time.
-        </p>
-      </TabsContent>
-    </Tabs>
+    <li className="flex gap-3">
+      <span className="w-5 shrink-0 font-semibold text-muted-foreground">{number}.</span>
+      <div className="grid min-w-0 flex-1 gap-2.5">{children}</div>
+    </li>
   );
 }
 
@@ -59,9 +29,10 @@ async function standingAgents() {
 }
 
 /**
- * The panel that connects an Agent: one prompt to give it, which installs the command line and walks
- * the Claim, and what it runs folded below. While it is open, it asks for the Owner's Agents and says
- * when a new one is claimed; closed then, it reads the page again.
+ * The panel that connects an Agent, in three steps: one prompt to give it, which installs the command
+ * line and asks for the Claim, then the Claim itself; what it runs is folded below. While it is open,
+ * it asks for the Owner's Agents and says when a new one is claimed; closed then, it reads the page
+ * again.
  */
 export function ConnectAgentSheet({
   site,
@@ -104,51 +75,49 @@ export function ConnectAgentSheet({
       }}
     >
       <SheetTrigger
-        render={<Button variant={first ? "default" : "outline"} size="sm" type="button" />}
+        render={
+          <Button
+            variant={first ? "default" : "outline"}
+            size={first ? "default" : "sm"}
+            type="button"
+          />
+        }
       >
-        <PlusIcon data-icon="inline-start" />
-        {first ? "Connect an Agent" : "Connect Agent"}
+        {!first && <PlusIcon data-icon="inline-start" />}
+        Connect an Agent
       </SheetTrigger>
       <SheetContent side="right" className="overflow-y-auto">
         <SheetHeader>
-          <SheetTitle>{first ? "Connect your first Agent" : "Connect another Agent"}</SheetTitle>
-          <SheetDescription>
-            Paste this into your coding agent, in the repository it works on. It installs the
-            command line, then gives you a link and a code to claim it.
-          </SheetDescription>
+          <SheetTitle>Connect an Agent</SheetTitle>
         </SheetHeader>
-        <div className="grid gap-5 px-4 pb-6">
-          <CopyCommand
-            wrap
-            label="Copy the prompt"
-            command={`Follow ${site}/setup to set up Batzar for this repository with the command line: install it, register, then give me the link and the code to claim you.`}
-          />
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm wrap-anywhere"
-          >
-            {claimed === undefined ? (
-              <>
-                <LoaderCircleIcon className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin" />
-                Waiting for you to claim it…
-              </>
-            ) : (
-              <>
-                <CheckCircle2Icon className="size-4 shrink-0 text-success" />
-                <span>
-                  <span className="font-medium">{claimed}</span> is claimed: it is your Agent now.
-                </span>
-              </>
-            )}
-          </div>
-          <details>
-            <summary className="w-fit cursor-pointer rounded-sm text-sm font-medium outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50">
-              The commands it runs
-            </summary>
-            <div className="mt-3">
-              <ConnectAgentCommands site={site} mcp={mcp} />
-            </div>
-          </details>
+        <div className="grid gap-6 px-4 pb-6">
+          <ol className="grid gap-5 text-[0.9375rem]/relaxed">
+            <Step number={1}>
+              <AgentPrompt site={site} />
+            </Step>
+            <Step number={2}>
+              <p>Open the link it gives you, and type its code.</p>
+            </Step>
+            <Step number={3}>
+              <p>Choose its name and what it may reach.</p>
+              <div role="status" className="text-sm wrap-anywhere">
+                {claimed === undefined ? (
+                  <p className="text-muted-foreground">
+                    This panel tells you when it is connected.
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-2 rounded-lg border px-3 py-2">
+                    <CheckCircle2Icon className="size-4 shrink-0 text-success" />
+                    <span>
+                      <span className="font-medium">{claimed}</span> is connected: it is your Agent
+                      now.
+                    </span>
+                  </p>
+                )}
+              </div>
+            </Step>
+          </ol>
+          <AgentCommands site={site} mcp={mcp} />
         </div>
       </SheetContent>
     </Sheet>

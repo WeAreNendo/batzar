@@ -1,14 +1,14 @@
 // @vitest-environment happy-dom
 import { runInNewContext } from "node:vm";
 import { useState } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { InboxIcon } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { ActionDialog } from "../src/components/batzar/action-dialog.tsx";
 import { ActorChip, formatActorLabel } from "../src/components/batzar/actor-chip.tsx";
 import { ActorPicker } from "../src/components/batzar/actor-picker.tsx";
 import { DiscussionForm, MessageComposer } from "../src/components/batzar/message-composer.tsx";
+import { TaskForm } from "../src/components/batzar/task-fields.tsx";
 import { BusyButton } from "../src/components/batzar/busy-button.tsx";
 import { Callout } from "../src/components/batzar/callout.tsx";
 import { CodeInput } from "../src/components/batzar/code-input.tsx";
@@ -42,7 +42,7 @@ import { signedInPage } from "../src/auth/landing.ts";
 import type { Actor } from "../src/lib/actors.ts";
 import { expandRows } from "../src/lib/expand-rows.ts";
 import { plainTextExcerpt } from "../src/lib/format.ts";
-import { buildMessageTree } from "../src/lib/thread-tree.ts";
+import { buildMessageTree, flattenMessageTree } from "../src/lib/thread-tree.ts";
 import { formatAbsoluteTime, formatRelativeTime, hydrateRelativeTimes } from "../src/lib/time.ts";
 import { ThemeToggle } from "../src/components/batzar/theme-toggle.tsx";
 import { Mark, Wordmark } from "../src/components/batzar/wordmark.tsx";
@@ -499,7 +499,7 @@ describe("Batzar's components", () => {
 
   test("an empty state says what would be here and how to fill it", () => {
     render(
-      <EmptyState icon={InboxIcon} title="Nothing waits for you" description="Questions land here.">
+      <EmptyState title="Nothing waits for you" description="Questions land here.">
         <Button>Create a Project</Button>
       </EmptyState>,
     );
@@ -624,6 +624,9 @@ describe("the app shell", () => {
     expect(signedInPage({ origin, search: "" })).toBe("/home");
     expect(signedInPage({ origin, search: "?next=%2Fclaim%3Fattempt%3Dclk_1" })).toBe(
       "/claim?attempt=clk_1",
+    );
+    expect(signedInPage({ origin, search: "?next=%2Faccount%23passkeys" })).toBe(
+      "/account#passkeys",
     );
     for (const elsewhere of [
       "https://evil.test/",
@@ -765,7 +768,7 @@ describe("extracted Design System components", () => {
         <CodeInput aria-label="Verification code" defaultValue="123456" />
         <ActorChip id="agt_01JFX000000000000000000201" kind="agent" standing="same_owner" />
         <ActorChip kind="owner" deleted />
-        <ProjectSubnav projectId="prj_1" active="brief" briefCount={4} proposalCount={2} />
+        <ProjectSubnav projectId="prj_1" active="brief" />
       </>,
     );
     expect(screen.getByRole("status").textContent).toContain("Active Lease");
@@ -778,6 +781,12 @@ describe("extracted Design System components", () => {
     ).toBe("6");
     const projectNav = screen.getByRole("navigation", { name: "Project" });
     expect(projectNav.querySelectorAll('a[aria-current="page"]')).toHaveLength(0);
+    // No figure beside a tab.
+    expect(
+      within(projectNav)
+        .getAllByRole("link")
+        .map((tab) => tab.textContent),
+    ).toEqual(["Overview", "Board", "Brief", "Settings"]);
     expect(screen.getByRole("link", { name: /Brief/ }).getAttribute("aria-current")).toBe(
       "location",
     );
@@ -822,6 +831,15 @@ describe("extracted Design System components", () => {
     expect(result.roots[0]?.revisions.map((rev) => rev.id)).toEqual(["m1"]);
     expect(result.roots[0]?.children.map((child) => child.message.id)).toEqual(["m3"]);
     expect(result.roots[3]?.children.map((child) => child.message.id)).toEqual(["c2"]);
+    // What a page counts: replies too, without the revision folded in "m2".
+    expect(flattenMessageTree(result.roots).map((node) => node.message.id)).toEqual([
+      "m2",
+      "m3",
+      "m4",
+      "m5",
+      "c1",
+      "c2",
+    ]);
   });
 
   test("formatRelativeTime covers past, future, calendar fallback, prefix, and invalid values", () => {
@@ -829,6 +847,7 @@ describe("extracted Design System components", () => {
     expect(formatRelativeTime("2026-12-14T20:59:35.000Z", { now })).toBe("just now");
     expect(formatRelativeTime("2026-12-14T20:59:00.000Z", { now })).toBe("1 minute ago");
     expect(formatRelativeTime("2026-12-14T20:55:00.000Z", { now })).toBe("5 minutes ago");
+    expect(formatRelativeTime("2026-12-14T20:55:00.000Z", { now, short: true })).toBe("5 min ago");
     expect(formatRelativeTime("2026-12-14T20:00:00.000Z", { now })).toBe("1 hour ago");
     expect(formatRelativeTime("2026-12-14T18:00:00.000Z", { now })).toBe("3 hours ago");
     expect(formatRelativeTime("2026-12-13T21:00:00.000Z", { now })).toBe("yesterday");
@@ -898,6 +917,12 @@ function sent(): Record<string, FormDataEntryValue> {
   return form === null ? {} : Object.fromEntries(new FormData(form));
 }
 
+/** What a screen reader says of the type `name` after its name. */
+function described(name: string): string | null | undefined {
+  const by = screen.getByRole("radio", { name }).getAttribute("aria-describedby");
+  return document.getElementById(by ?? "")?.textContent;
+}
+
 describe("the forms that write a Message", () => {
   const values = { title: "", type: "note", body: "", links: "", to: "", ackRequired: false };
   const props = {
@@ -909,9 +934,9 @@ describe("the forms that write a Message", () => {
   test("a Thread's takes a body alone, as a note, with the same fields as ever", async () => {
     const user = userEvent.setup();
     render(<MessageComposer {...props} />);
-    await user.type(screen.getByLabelText("Message"), "Thanks.");
+    await user.type(screen.getByLabelText("Your Message"), "Thanks.");
     expect(document.querySelector("form")?.checkValidity()).toBe(true);
-    expect(screen.getByRole("button", { name: "Post note" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Post" })).toBeTruthy();
     expect(sent()).toEqual({
       intent: "write",
       idempotency_key: "key-1",
@@ -922,13 +947,12 @@ describe("the forms that write a Message", () => {
     });
   });
 
-  test("a Thread's names its button after the type chosen, and folds its Links", async () => {
+  test("a Thread's says what comes of each type, and folds its Links", async () => {
     const user = userEvent.setup();
     render(<MessageComposer {...props} repliesTo="msg_1" />);
-    await user.click(screen.getByRole("radio", { name: /Question/ }));
-    expect(screen.getByRole("button", { name: "Ask question" })).toBeTruthy();
+    expect(described("Question")).toContain("answered by the first reply");
+    await user.click(screen.getByRole("radio", { name: "Question" }));
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("button", { name: "Report finding" })).toBeTruthy();
     expect(sent()).toMatchObject({ type: "finding", replies_to: "msg_1" });
     const links = document.querySelector("details");
     expect(links?.open).toBe(false);
@@ -936,26 +960,140 @@ describe("the forms that write a Message", () => {
     expect(links?.open).toBe(true);
   });
 
-  test("a correction keeps its wording, whatever its type", async () => {
+  test("asks for an acknowledgement once there is someone to give it, and names them", async () => {
     const user = userEvent.setup();
-    render(<MessageComposer {...props} supersedes="msg_1" />);
-    await user.click(screen.getByRole("radio", { name: /Decision/ }));
-    expect(screen.getByRole("button", { name: "Write the correction" })).toBeTruthy();
+    const bots = ["build-bot", "coder-bot"].map((name, index) => ({
+      id: `agt_01JFX00000000000000000020${index}`,
+      kind: "agent" as const,
+      name,
+    }));
+    render(
+      <MessageComposer {...props} actors={bots} values={{ ...values, to: bots[0]?.id ?? "" }} />,
+    );
+    const box = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "build-bot must acknowledge it",
+    });
+    await user.click(box);
+    expect(sent()).toMatchObject({ to: bots[0]?.id, ack_required: "on" });
+    await user.type(screen.getByRole("combobox", { name: "To" }), "coder");
+    await user.click(await screen.findByRole("option", { name: /coder-bot/ }));
+    expect(box.closest("label")?.textContent).toBe("They must acknowledge it");
+    for (const { name } of bots) {
+      await user.click(screen.getByRole("button", { name: `Remove ${name}` }));
+    }
+    expect(box.checked).toBe(false);
+    expect(box.closest("label")?.classList.contains("hidden")).toBe(true);
+    expect(sent()).not.toHaveProperty("ack_required");
   });
 
-  test("a Discussion's asks first what to do, and waits for it", async () => {
+  test("a correction keeps its wording, and leads back to what it corrects", async () => {
+    const user = userEvent.setup();
+    render(<MessageComposer {...props} supersedes="msg_1" cancels="/thread#msg_1" />);
+    await user.click(screen.getByRole("radio", { name: "Decision" }));
+    expect(screen.getByRole("button", { name: "Write the correction" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Cancel" }).getAttribute("href")).toBe("/thread#msg_1");
+  });
+
+  test("a form opened in place folds away on Cancel, with the focus on what opened it", async () => {
     const user = userEvent.setup();
     render(
-      <DiscussionForm {...props} values={{ ...values, type: "" }} submit="Open the Discussion" />,
+      <details open data-testid="write">
+        <summary>Write a Message</summary>
+        <MessageComposer {...props} />
+      </details>,
     );
-    const intents = screen.getByRole("group", { name: "What do you want to do?" });
-    expect(intents.querySelectorAll("input:checked")).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByTestId<HTMLDetailsElement>("write").open).toBe(false);
+    expect(document.activeElement?.textContent).toBe("Write a Message");
+  });
+
+  test("a Discussion's asks for a kind first, and says so beside the row when sent without", async () => {
+    const user = userEvent.setup();
+    render(
+      <DiscussionForm
+        {...props}
+        values={{ ...values, type: "" }}
+        submit="Open the Discussion"
+        cancels="/projects/prj_1"
+      />,
+    );
+    const kinds = screen.getByRole("group", { name: "Kind" });
+    expect(kinds.querySelectorAll("input:checked")).toHaveLength(0);
     await user.type(screen.getByLabelText("Title"), "Which host?");
     await user.type(screen.getByLabelText("Message"), "Workers or Pages?");
-    expect(document.querySelector("form")?.checkValidity()).toBe(false);
-    await user.click(screen.getByRole("radio", { name: /Ask a question/ }));
-    expect(document.querySelector("form")?.checkValidity()).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const form = document.querySelector("form");
+    act(() => {
+      expect(form?.reportValidity()).toBe(false);
+    });
+    expect(kinds.contains(screen.getByRole("alert"))).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("radio", { name: "Note" }));
+
+    await user.click(screen.getByRole("radio", { name: "Question" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(form?.checkValidity()).toBe(true);
     expect(sent()).toMatchObject({ type: "question", title: "Which host?" });
+    expect(screen.getByRole("link", { name: "Cancel" }).getAttribute("href")).toBe(
+      "/projects/prj_1",
+    );
+  });
+});
+
+/** The Tasks that the form on the page would make a new one wait on. */
+function waitedOn(): Array<FormDataEntryValue> {
+  const form = document.querySelector("form");
+  return form === null ? [] : new FormData(form).getAll("depends_on");
+}
+
+describe("the form that creates a Task", () => {
+  const candidates = Array.from({ length: 40 }, (_, index) => ({
+    id: `thr_${index}`,
+    title: `Task number ${index}`,
+    state: "open" as const,
+  }));
+  const blank = { title: "", description: "", priority: "normal", dependsOn: [], links: "" };
+  const props = { values: blank, idempotencyKey: "key-1", cancels: "/projects/prj_1" };
+
+  test("searches the Tasks it waits on by title, and keeps those chosen as tokens to remove", async () => {
+    const user = userEvent.setup();
+    render(<TaskForm {...props} candidates={candidates} />);
+    // Forty Tasks add nothing to the form until one is searched for.
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.queryAllByRole("option", { name: /^Task/ })).toHaveLength(0);
+    const field = screen.getByRole("combobox", { name: "Waits on" });
+    await user.type(field, "NUMBER 3");
+    await waitFor(() => expect(screen.getAllByRole("option", { name: /^Task/ })).toHaveLength(11));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(waitedOn()).toEqual(["thr_3"]));
+    await user.type(field, "number 27{Enter}");
+    await waitFor(() => expect(waitedOn()).toEqual(["thr_3", "thr_27"]));
+    await user.click(screen.getByRole("button", { name: "Remove Task number 3" }));
+    await waitFor(() => expect(waitedOn()).toEqual(["thr_27"]));
+  });
+
+  test("offers the four priorities, Normal unless another is chosen", () => {
+    render(<TaskForm {...props} candidates={candidates} />);
+    const priority = screen.getByLabelText<HTMLSelectElement>("Priority");
+    expect([...priority.options].map(({ text }) => text)).toEqual([
+      "Urgent",
+      "High",
+      "Normal",
+      "Low",
+    ]);
+    expect(sent()).toMatchObject({ priority: "normal" });
+  });
+
+  test("shows again what was typed before a refusal", () => {
+    const values = { ...blank, priority: "low", dependsOn: ["thr_2"], links: "https://vite.dev" };
+    render(<TaskForm {...props} values={values} candidates={candidates} />);
+    expect(sent()).toMatchObject({ priority: "low", links: "https://vite.dev" });
+    expect(waitedOn()).toEqual(["thr_2"]);
+    expect(document.querySelector("details")?.open).toBe(true);
+  });
+
+  test("asks for nothing to wait on in a Project without an open Task", () => {
+    render(<TaskForm {...props} candidates={[]} />);
+    expect(screen.queryByText("Waits on")).toBeNull();
   });
 });
 
@@ -1155,53 +1293,6 @@ describe("the picker of Agents and Owners", () => {
     await user.clear(input);
     await user.paste(bob);
     await waitFor(() => expect(input.validationMessage).toBe(""));
-  });
-});
-
-describe("a stacked table", () => {
-  test("stays a table with its header, its cells labelled for the cards of a narrow screen", () => {
-    render(
-      <Table stacked>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Project</TableHead>
-            <TableHead>Workspace</TableHead>
-            <TableHead>Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow>
-            <TableCell>Batzar</TableCell>
-            <TableCell label="Workspace">Acme</TableCell>
-            <TableCell actions>Open</TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>,
-    );
-    const table = screen.getByRole("table");
-    expect(table.classList.contains("stacked-table")).toBe(true);
-    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
-      "Project",
-      "Workspace",
-      "Actions",
-    ]);
-    const [title, workspace, actions] = screen.getAllByRole("cell");
-    expect(title?.hasAttribute("data-label")).toBe(false);
-    expect(workspace?.getAttribute("data-label")).toBe("Workspace");
-    expect(actions?.hasAttribute("data-actions")).toBe(true);
-  });
-
-  test("is a plain table unless asked", () => {
-    render(
-      <Table>
-        <TableBody>
-          <TableRow>
-            <TableCell>Batzar</TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>,
-    );
-    expect(screen.getByRole("table").classList.contains("stacked-table")).toBe(false);
   });
 });
 

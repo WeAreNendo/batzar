@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { ConnectFirstAgent } from "../src/components/batzar/connect-agent-prompt.tsx";
 import { ConnectAgentSheet } from "../src/components/batzar/connect-agent-sheet.tsx";
 import { FirstStepsWatch } from "../src/components/batzar/first-steps-watch.tsx";
 import { pollEveryMs } from "../src/hooks/use-poll.ts";
@@ -64,24 +65,31 @@ describe("the panel that connects an Agent", () => {
     // Closed, it asks for nothing.
     expect(asked).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect an Agent" }));
     await wait();
-    const panel = screen.getByRole("dialog");
+    const panel = screen.getByRole("dialog", { name: "Connect an Agent" });
     expect(panel.textContent).toContain("Follow https://batzar.test/setup to set up Batzar");
-    expect(screen.getByRole("button", { name: "Copy the prompt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy the prompt" }).textContent).toBe("Copy");
+    expect(screen.getAllByRole("listitem").map((step) => step.textContent)).toEqual([
+      expect.stringMatching(/^1\.Paste this into your coding agent/),
+      "2.Open the link it gives you, and type its code.",
+      expect.stringMatching(/^3\.Choose its name and what it may reach\./),
+    ]);
     const commands = panel.querySelector("details");
     expect(commands?.open).toBe(false);
     expect(commands?.textContent).toContain("curl -fsSL https://batzar.test/install.sh | sh");
     expect(commands?.textContent).toContain("batzar auth register && batzar auth claim");
 
     // The Agents there were are not news.
-    expect(screen.getByRole("status").textContent).toContain("Waiting for you to claim it");
+    expect(screen.getByRole("status").textContent).toBe(
+      "This panel tells you when it is connected.",
+    );
     // A read that fails is asked again.
     delete answers["/auth/agents"];
     await wait();
     answers["/auth/agents"] = agents("build-bot", "docs-bot");
     await wait();
-    expect(screen.getByRole("status").textContent).toContain("docs-bot is claimed");
+    expect(screen.getByRole("status").textContent).toContain("docs-bot is connected");
 
     // It has what it waited for: it asks no more, and the page is read again once it closes.
     const calls = asked.mock.calls.length;
@@ -99,7 +107,7 @@ describe("the panel that connects an Agent", () => {
     expect(asked).toHaveBeenCalledOnce();
     answers["/auth/agents"] = agents("first-bot");
     await wait();
-    expect(screen.getByRole("status").textContent).toContain("first-bot is claimed");
+    expect(screen.getByRole("status").textContent).toContain("first-bot is connected");
   });
 
   test("closed with nothing claimed, it leaves the page as it is", async () => {
@@ -131,9 +139,45 @@ describe("the first steps of Home", () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  test("gives the prompt in the page, and says once it is copied", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const { container } = render(<ConnectFirstAgent site="https://batzar.test" mcp="" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy the prompt" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(/^Follow https:\/\/batzar\.test\/setup to set up Batzar/),
+    );
+    expect(container.querySelector("[aria-live=polite]")?.textContent).toBe("Copied");
+  });
+
+  test("leaves the page as it is while the commands are unfolded or text is selected", async () => {
+    answers["/home/steps"] = Response.json({ done: [true, false, false] });
+    const { container } = render(
+      <>
+        <ConnectFirstAgent site="https://batzar.test" mcp="" />
+        <FirstStepsWatch done={[false, false, false]} />
+      </>,
+    );
+    const commands = container.querySelector("details");
+    commands?.setAttribute("open", "");
+    await wait();
+    expect(asked).toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    commands?.removeAttribute("open");
+    document.getSelection()?.selectAllChildren(container);
+    await wait();
+    expect(reload).not.toHaveBeenCalled();
+    document.getSelection()?.removeAllRanges();
+    await wait();
+    expect(reload).toHaveBeenCalled();
+  });
+
   test("asks for nothing while the page is hidden, and no more once signed out", async () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     render(<FirstStepsWatch done={[false, false, false]} />);
+    expect(screen.getByRole("status").textContent).toBe("");
     await wait();
     expect(asked).not.toHaveBeenCalled();
     visibility.mockReturnValue("visible");

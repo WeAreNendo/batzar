@@ -48,7 +48,7 @@ type Story = StoryObj<typeof meta>;
 /** In a Thread: a body and one click, the rest optional. */
 export const InAThread: Story = {};
 
-/** The button says what the type chosen does. */
+/** What comes of the type chosen shows below the row. */
 export const AskingAQuestion: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("radio", { name: /Question/ }));
@@ -76,9 +76,14 @@ export const Correction: Story = {
   },
 };
 
-/** For a new Discussion: what to do first, then the title and body. */
+/** For a new Discussion: the kind of its first Message, which none is at first, then the title and body. */
 export const NewDiscussion: Story = {
   render: (args) => (
-    <DiscussionForm {...args} values={{ ...args.values, type: "" }} submit="Open the Discussion" />
+    <DiscussionForm
+      {...args}
+      values={{ ...args.values, type: "" }}
+      submit="Open the Discussion"
+      cancels="#"
+    />
   ),
 };

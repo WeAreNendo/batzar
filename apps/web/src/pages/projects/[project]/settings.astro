@@ -11,32 +11,31 @@ import {
   limitValuesOf,
   reviewChange,
   reviewChoiceTitle,
-  reviewChoices,
   sourceOf,
 } from "../../../auth/settings.ts";
 import type { LimitValues } from "../../../auth/settings.ts";
+import { refusedTo, sentByDialog, writtenAt } from "../../../auth/dialogs.ts";
 import { keyOf, newKey, writeAsOwner } from "../../../auth/writes.ts";
 import type { WriteRefused } from "../../../auth/writes.ts";
 import ActorLabel from "../../../components/ActorLabel.astro";
-import ChoiceCard from "../../../components/ChoiceCard.astro";
 import NotFound from "../../../components/NotFound.astro";
 import Refusal from "../../../components/Refusal.astro";
 import Saved from "../../../components/Saved.astro";
 import AppPage from "../../../layouts/AppPage.astro";
 import { ActorPicker } from "@/components/batzar/actor-picker";
 import { ProjectSubnav } from "@/components/batzar/project-subnav";
+import { ReviewPolicy } from "@/components/batzar/review-policy";
 import { SettingsSection } from "@/components/batzar/settings-section";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Field,
   FieldDescription,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSet,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { code, linkButton } from "@/lib/styles";
+import { cn } from "@/lib/utils";
 
 // Rendered for each request: the Maintainers, Review policy, Brakes, Export, and Deletion settings
 // of one Project (`08 A Two-Column Ledger Settings` with single-border `SettingsSection` cards).
@@ -109,6 +108,12 @@ if (form !== undefined && project !== undefined) {
         ...write,
         key: idempotencyKey,
       });
+      // The review policy is saved from its place, as each choice is picked.
+      if (sentByDialog(Astro.request)) {
+        return written.ok
+          ? writtenAt(`/projects/${project.id}/settings#review`)
+          : refusedTo(written.refused);
+      }
       if (written.ok) {
         project = Project.parse(written.made);
         formKey = newKey();
@@ -152,26 +157,24 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
 
 {
   project === undefined || policy === undefined ? (
-    <NotFound
-      title="No such Project"
-      description="This address leads to no Project of your Workspaces."
-    />
+    <NotFound what="Project" email={signedIn.session.owner.email} />
   ) : (
     <AppPage
       title={`Settings of ${project.name}`}
-      heading="Settings"
+      heading={project.name}
       maxWidth="max-w-6xl"
-      trail={[
-        { name: "Projects", path: "/projects" },
-        { name: project.name, path: `/projects/${project.id}` },
-        { name: "Settings", path: `/projects/${project.id}/settings` },
-      ]}
+      back={{ name: "Projects", path: "/projects" }}
     >
-      <Fragment slot="lead">
-        <p>
-          Configure who maintains this Project, how Task results are reviewed, and rate or Lease
-          limits.
-        </p>
+      <Fragment slot="actions">
+        <a
+          href={`/projects/${project.id}/new-discussion`}
+          class={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+        >
+          New Discussion
+        </a>
+        <a href={`/projects/${project.id}/new-task`} class={cn(buttonVariants({ size: "sm" }))}>
+          New Task
+        </a>
       </Fragment>
       <Fragment slot="subnav">
         <ProjectSubnav projectId={project.id} active="settings" />
@@ -252,54 +255,14 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
             {saved === "review" && <Saved>The review policy is saved.</Saved>}
             {refused !== undefined && changing === "review" && <Refusal refused={refused} />}
             {maintains ? (
-              <form method="post">
-                <input type="hidden" name="idempotency_key" value={formKey} />
-                <input type="hidden" name="form" value="review" />
-                <FieldGroup>
-                  <FieldSet>
-                    <FieldLegend variant="label">Who reviews</FieldLegend>
-                    <div class="grid gap-2">
-                      {reviewChoices.reviewers.map((choice) => (
-                        <ChoiceCard name="reviewers" {...choice} checked={policy.reviewers === choice.value} />
-                      ))}
-                    </div>
-                  </FieldSet>
-                  <Field>
-                    <FieldLabel htmlFor="review-designated">Designated reviewers</FieldLabel>
-                    <ActorPicker
-                      client:load
-                      id="review-designated"
-                      name="designated"
-                      actors={actors}
-                      defaultValue={policy.designated.join(" ")}
-                      describedBy="review-designated-note"
-                    />
-                    <FieldDescription id="review-designated-note">
-                      Who reviews when you choose “Designated reviewers”, at most 20. Search by name,
-                      or paste an identifier.
-                    </FieldDescription>
-                  </Field>
-                  <FieldSet>
-                    <FieldLegend variant="label">How independent a reviewer must be</FieldLegend>
-                    <div class="grid gap-2">
-                      {reviewChoices.independence.map((choice) => (
-                        <ChoiceCard name="independence" {...choice} checked={policy.independence === choice.value} />
-                      ))}
-                    </div>
-                  </FieldSet>
-                  <FieldSet>
-                    <FieldLegend variant="label">What an approval does</FieldLegend>
-                    <div class="grid gap-2">
-                      {reviewChoices.after_approval.map((choice) => (
-                        <ChoiceCard name="after_approval" {...choice} checked={policy.after_approval === choice.value} />
-                      ))}
-                    </div>
-                  </FieldSet>
-                  <div>
-                    <Button type="submit">Save the review policy</Button>
-                  </div>
-                </FieldGroup>
-              </form>
+              <ReviewPolicy
+                client:load
+                path={`/projects/${project.id}/settings`}
+                idempotencyKey={formKey}
+                inForce={project.review}
+                shown={policy}
+                actors={actors}
+              />
             ) : (
               <ul class="divide-y text-sm">
                 <li class="py-2.5 first:pt-0">

@@ -175,7 +175,9 @@ export async function expire(): Promise<void> {
 export const ClaimPage = z.object({
   claim: z.object({ state: z.string(), expires_at: z.iso.datetime() }),
   workspaces: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string() })),
-  projects: z.array(z.unknown()),
+  projects: z.array(
+    z.object({ id: z.string(), workspace_id: z.string(), slug: z.string(), name: z.string() }),
+  ),
   agents: z.object({
     count: z.number(),
     limit: z.number(),
@@ -349,6 +351,8 @@ export interface ProviderReturn {
   readonly status: number;
   readonly location: URL;
   readonly cookie: string;
+  /** The `Set-Cookie` headers, with their attributes. */
+  readonly setCookies: ReadonlyArray<string>;
 }
 
 /** Follows the provider's redirect back to the API's callback, through the website. */
@@ -360,6 +364,7 @@ export async function providerCallback(url: string, cookie: string): Promise<Pro
     status: answer.status,
     location: new URL(answer.headers.get("location") ?? "", site),
     cookie: setCookies(answer),
+    setCookies: answer.headers.getSetCookie(),
   };
 }
 

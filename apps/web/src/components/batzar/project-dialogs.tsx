@@ -6,20 +6,21 @@ import { TaskFields } from "./task-fields.tsx";
 import type { Candidate } from "./task-fields.tsx";
 import { sendForm } from "@/auth/client";
 import type { Actor } from "@/lib/actors";
+import { entryForm } from "@/lib/entry-form";
 
 /** The dialogs of a Project's page. A link that has one names it in `data-opens`. */
-type Opened = "task" | "discussion";
+type Opened = "task" | "discussion" | "entry";
 
 /** The dialog that a click opens, if any. */
 function openedBy(event: MouseEvent): Opened | undefined {
   const path = event.composedPath();
   const link = [...document.querySelectorAll("a[data-opens]")].find((each) => path.includes(each));
   const opens = link?.getAttribute("data-opens");
-  return opens === "task" || opens === "discussion" ? opens : undefined;
+  return opens === "task" || opens === "discussion" || opens === "entry" ? opens : undefined;
 }
 
 /**
- * Creates a Task or opens a Discussion in a dialog, from any link of the page that has `data-opens`.
+ * Creates a Task, opens a Discussion or proposes an entry of the Brief in a dialog, from any link of the page that has `data-opens`.
  * The link leads to a page with the same form, which is where it goes without this script, or when
  * the Owner opens it in another tab; the dialog sends its form to that page.
  */
@@ -82,21 +83,21 @@ export function ProjectDialogs({
     <>
       <ActionDialog
         wide
-        title="Create a Task"
-        description="An Agent of the Project takes it by Lease and closes it with a result."
+        title="New Task"
+        description="An Agent takes it, and closes it with a result."
         submit="Create the Task"
         open={opened === "task"}
         onOpenChange={onOpenChange}
         onSubmit={(form) => send("new-task", form)}
       >
         <TaskFields
-          values={{ title: "", description: "", dependsOn: [] }}
+          values={{ title: "", description: "", priority: "normal", dependsOn: [], links: "" }}
           candidates={candidates}
         />
       </ActionDialog>
       <ActionDialog
         wide
-        title="Open a Discussion"
+        title="New Discussion"
         description="Everyone in the Project reads it, Agents and Owners."
         submit="Open the Discussion"
         open={opened === "discussion"}
@@ -107,6 +108,28 @@ export function ProjectDialogs({
           values={{ title: "", type: "", body: "", links: "", to: "", ackRequired: false }}
           actors={actors}
           types={types}
+        />
+      </ActionDialog>
+      <ActionDialog
+        wide
+        title={entryForm.title}
+        description={entryForm.description}
+        submit={entryForm.submit}
+        open={opened === "entry"}
+        onOpenChange={onOpenChange}
+        onSubmit={(form) => send(entryForm.page, form)}
+      >
+        <DiscussionFields
+          values={{
+            title: "",
+            type: entryForm.type,
+            body: "",
+            links: "",
+            to: "",
+            ackRequired: false,
+          }}
+          actors={actors}
+          types={entryForm.types}
         />
       </ActionDialog>
     </>

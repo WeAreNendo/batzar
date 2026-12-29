@@ -2,6 +2,8 @@ export interface RelativeTimeOptions {
   readonly now?: Date;
   readonly prefix?: "on";
   readonly local?: boolean;
+  /** `5 min ago` rather than `5 minutes ago`, where a line has little room. */
+  readonly short?: boolean;
 }
 
 export interface AbsoluteTimeOptions {
@@ -34,6 +36,11 @@ function formatCalendarDate(target: Date, now: Date, local: boolean): string {
  * When `prefix: "on"` is passed, prepends `"on "` exclusively for calendar dates (>= 30 days).
  */
 export function formatRelativeTime(iso: string, options?: RelativeTimeOptions): string {
+  const said = relativeTime(iso, options);
+  return options?.short === true ? said.replace(/ minutes?\b/, " min") : said;
+}
+
+function relativeTime(iso: string, options?: RelativeTimeOptions): string {
   const target = new Date(iso);
   if (Number.isNaN(target.getTime())) {
     return iso;
@@ -125,7 +132,9 @@ export function formatAbsoluteTime(iso: string, options?: AbsoluteTimeOptions): 
  * Upgrades all `<time data-relative-time>` nodes under `root` to localized text and hover tooltips
  * and refreshes every minute. Returns a cleanup callback to stop the timer.
  */
-export function hydrateRelativeTimes(root: ParentNode = document): () => void {
+export function hydrateRelativeTimes(
+  root: Pick<ParentNode, "querySelectorAll"> = document,
+): () => void {
   const update = () => {
     const now = new Date();
     const elements = root.querySelectorAll<HTMLTimeElement>("time[data-relative-time]");
@@ -135,7 +144,12 @@ export function hydrateRelativeTimes(root: ParentNode = document): () => void {
         continue;
       }
       const prefix = el.dataset.prefix === "on" ? "on" : undefined;
-      el.textContent = formatRelativeTime(iso, { now, prefix, local: true });
+      el.textContent = formatRelativeTime(iso, {
+        now,
+        prefix,
+        local: true,
+        short: el.dataset.short !== undefined,
+      });
       el.title = formatAbsoluteTime(iso);
     }
   };

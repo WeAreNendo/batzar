@@ -8,7 +8,7 @@ import { newId } from "../ids.ts";
 import { siteOrigin } from "../owners/auth.ts";
 import { addToCount, takeFromCount } from "../owners/counters.ts";
 import { currentOwner } from "../owners/routes.ts";
-import { projectIdsOfOwner, projectsOfOwner } from "../project/projects.ts";
+import { projectIdsOfOwner, projectsByWorkspace } from "../project/projects.ts";
 import {
   activeAgent,
   agentsOfOwner,
@@ -119,7 +119,7 @@ export async function ownerChoices(env: Env, owner: Pick<Owner, "ownerId">) {
   const storage = env.STORES;
   return {
     workspaces: await workspacesOf(storage, owner.ownerId),
-    projects: await projectsOfOwner(env, storage, owner.ownerId),
+    projects: await projectsByWorkspace(env, storage, owner.ownerId),
     agents: {
       count: await countAgents(storage, owner.ownerId),
       limit: agentsPerOwner,

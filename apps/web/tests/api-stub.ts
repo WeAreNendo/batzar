@@ -5,9 +5,10 @@ import { z } from "zod";
 // the Owner's Inbox, three claim ceremonies, `clk_pending`, `clk_completed` and `clk_elsewhere` (an Agent registered
 // on behalf of another address), one MCP client asking to connect, two Agents, three Workspaces
 // (the personal one, one the Owner created, one they are a member of), and echoes every other
-// request so that tests see what the website forwarded. Two more Owners stand at the guided start:
-// `batzar.session_token=new-owner`, with no Agent and no Project, and
-// `batzar.session_token=claimed-owner`, with a claimed Agent, two Workspace invitations and no Project yet. A last one,
+// request so that tests see what the website forwarded. Three more Owners stand at the guided start:
+// `batzar.session_token=new-owner`, with no Agent and no Project,
+// `batzar.session_token=claimed-owner`, with a claimed Agent, two Workspace invitations and no Project yet, and
+// `batzar.session_token=joined-owner`, with a team's Project, no Task in it and no Agent. A last one,
 // `batzar.session_token=operator`, is an Operator, the only Owner who reads the Waitlist.
 
 const session = {
@@ -201,6 +202,9 @@ const workspacesPage = {
   limit: 5,
 };
 
+/** A Project just created: see its pages below. */
+const emptyId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
+
 const agentsPage = {
   agents: [
     {
@@ -238,6 +242,7 @@ const agentsPage = {
   projects: [
     {
       id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
+      workspace_id: "ws_stub",
       slug: "website",
       name: "The <b>website</b>",
       last_activity_at: "2026-12-07T08:01:00.000Z",
@@ -308,22 +313,31 @@ const legacyAgentsPage = {
     ({ working_in: _w, active_leases: _l, leases_in: _i, ...agent }) => agent,
   ),
   projects: agentsPage.projects.map(
-    ({ last_activity_at: _a, active_leases: _l, ...project }) => project,
+    ({ last_activity_at: _a, active_leases: _l, workspace_id: _w, ...project }) => project,
   ),
 };
 
-/** A list of Tasks or Threads, by state, by kind and in the order asked, as the API answers it. */
+/** A list of Tasks or Threads, by state, ready or not, by kind and in the order asked, as the API answers it. */
 function listOf(page: unknown, query: URLSearchParams) {
   const { items, ...rest } = z
     .object({
-      items: z.array(z.looseObject({ state: z.string().optional(), kind: z.string().optional() })),
+      items: z.array(
+        z.looseObject({
+          state: z.string().optional(),
+          kind: z.string().optional(),
+          ready: z.boolean().optional(),
+        }),
+      ),
     })
     .loose()
     .parse(page);
   const state = query.get("state");
   const kind = query.get("kind");
   const kept = items.filter(
-    (item) => (state === null || item.state === state) && (kind === null || item.kind === kind),
+    (item) =>
+      (state === null || item.state === state) &&
+      (kind === null || item.kind === kind) &&
+      (query.get("ready") !== "true" || item.ready === true),
   );
   return { ...rest, items: query.get("order") === "latest_first" ? kept.reverse() : kept };
 }
@@ -355,6 +369,33 @@ const starters = new Map([
     },
   ],
   [
+    "batzar.session_token=joined-owner",
+    {
+      session: {
+        ...session,
+        owner: { id: "own_joined", name: "Kay", email: "kay@example.test" },
+      },
+      agents: {
+        ...agentsPage,
+        agents: [],
+        count: 0,
+        workspaces: [
+          ...agentsPage.workspaces,
+          { id: "ws_team", slug: "platform-team", name: "Platform team" },
+        ],
+        projects: [
+          {
+            id: emptyId,
+            workspace_id: "ws_team",
+            slug: "new",
+            name: "New",
+            last_activity_at: null,
+          },
+        ],
+      },
+    },
+  ],
+  [
     "batzar.session_token=operator",
     {
       session: {
@@ -372,7 +413,7 @@ function starterOf(cookie: string) {
   return [...starters].find(([token]) => cookie.includes(token))?.[1];
 }
 
-/** The Waitlist as the API lists it to an Operator: the newest entries, then an older page. */
+/** The Waitlist as the API lists it to an Operator: the newest entries, then an older one that waits. */
 const waitlist = {
   entries: [
     {
@@ -413,6 +454,7 @@ const waitlist = {
     },
   ],
   next_cursor: "wle_01KC5S0000000000000000000B",
+  waiting_count: 2,
   invitation_emails_left: 12,
 };
 const olderWaitlist = {
@@ -431,6 +473,7 @@ const olderWaitlist = {
     },
   ],
   next_cursor: null,
+  waiting_count: 2,
   invitation_emails_left: 12,
 };
 
@@ -608,6 +651,65 @@ const doneTasks = [
     return new Date(Date.now() - Number(days) * 24 * 60 * 60 * 1000).toISOString();
   },
 }));
+// Tasks no list shows: one that waits on a question of another Thread, on a Task the list shows and
+// on one nobody can read; one done, its result approved then landed; and one replaced.
+const gatedTask = {
+  ...readyTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW5",
+  title: "Drop Node 24",
+  ready: false,
+  approved: undefined,
+  depends_on: [
+    { task_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW3", state: "done" },
+    { task_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW9", state: "open" },
+  ],
+  waiting_on: [
+    { kind: "task", task_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW9", state: "open" },
+    { kind: "question", message_id: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT" },
+  ],
+};
+const landedTask = {
+  ...readyTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW6",
+  title: "Write the footer",
+  state: "done",
+  ready: false,
+  approved: undefined,
+};
+const replacedTask = {
+  ...landedTask,
+  id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VW7",
+  title: "Write two footers",
+  state: "cancelled",
+  replaced_by: landedTask.id,
+};
+const landedMessage = (id: string, type: string, minute: string, body: string) => ({
+  id: `msg_01KBX4ZJ3W8R5Q7N2M6P9T0${id}`,
+  thread_id: landedTask.id,
+  type,
+  ...author,
+  author_handle: "build-bot",
+  created_at: `2026-12-07T08:${minute}:00.000Z`,
+  body,
+});
+const footerPull = { type: "pull_request", url: "https://github.com/acme/site/pull/8" };
+const landedMessages = [
+  landedMessage("VX1", "note", "10", "A footer on each page."),
+  {
+    ...landedMessage("VX2", "result", "20", "Ready to land."),
+    links: [{ ...footerPull, title: "The draft" }],
+  },
+  {
+    ...landedMessage("VX3", "review", "30", "It holds."),
+    verdict: "approve",
+    author_id: "agt_reviewer",
+    author_handle: "review-bot",
+  },
+  {
+    ...landedMessage("VX4", "result", "40", "Merged."),
+    links: [{ ...footerPull, title: "The footer" }],
+  },
+];
 const taskThread = (
   task: { id: string; title: string; created_at: string; last_message_at: string },
   items: Array<object>,
@@ -690,9 +792,8 @@ const otherPages = {
   [`/v1/projects/${otherId}/threads/${taskId}`]: taskThread(heldTask, []),
   [`/v1/projects/${otherId}/threads/${readyTask.id}`]: taskThread(readyTask, []),
 };
-// A Project just created, which the signed-in Owner maintains: nothing in it but a Discussion and a
+// `emptyId`, a Project just created, which the signed-in Owner maintains: nothing in it but a Discussion and a
 // Task without a Message, the Task waiting on nothing, its last Lease lapsed.
-const emptyId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
 const emptyTask = {
   ...readyTask,
   id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VET",
@@ -1068,12 +1169,67 @@ const inboxItems = [
  * follows `next_page` (#380); other reads get it whole.
  */
 function inboxPage(url: URL) {
+  const project = url.searchParams.get("project_id");
+  const kept = (items: typeof inboxItems) =>
+    items.filter((item) => project === null || item.project_id === project);
   if (url.searchParams.get("limit") !== "100") {
-    return { items: inboxItems, next_page: null };
+    return { items: kept(inboxItems), next_page: null };
   }
   return url.searchParams.get("page_token") === "c2Vjb25k"
-    ? { items: inboxItems.slice(4), next_page: null }
-    : { items: inboxItems.slice(0, 4), next_page: "c2Vjb25k" };
+    ? { items: kept(inboxItems.slice(4)), next_page: null }
+    : { items: kept(inboxItems.slice(0, 4)), next_page: "c2Vjb25k" };
+}
+
+/**
+ * The Projects of an Owner who has several, the oldest first, in two pages: the two that await them
+ * are on the second. A test sets the cookie `projects=several` to see them.
+ */
+function severalProjects(url: URL) {
+  const summary = { workspace_id: "ws_stub", visibility: "private", access: "read" };
+  return url.searchParams.get("page_token") === "c2Vjb25k"
+    ? {
+        items: [
+          {
+            ...summary,
+            id: brokenId,
+            slug: "relay",
+            name: "Relay",
+            last_activity_at: "2026-12-01T09:00:00.000Z",
+            active_leases: 0,
+          },
+          {
+            ...summary,
+            id: projectId,
+            slug: "website",
+            name: "The <b>website</b>",
+            last_activity_at: "2026-12-05T09:00:00.000Z",
+            active_leases: 2,
+          },
+        ],
+        next_page: null,
+      }
+    : {
+        items: [
+          {
+            ...summary,
+            id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VS1",
+            slug: "idle",
+            name: "Idle",
+            last_activity_at: null,
+            active_leases: 0,
+          },
+          {
+            ...summary,
+            id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VS2",
+            slug: "busy",
+            name: "Busy",
+            visibility: "public",
+            last_activity_at: "2026-12-06T09:00:00.000Z",
+            active_leases: 1,
+          },
+        ],
+        next_page: "c2Vjb25k",
+      };
 }
 
 /**
@@ -1239,6 +1395,14 @@ const projectPages = new Map<string, object>(
         ],
       },
     ]),
+    [`/v1/projects/${projectId}/tasks/${waitingTask.id}`]: waitingTask,
+    [`/v1/projects/${projectId}/threads/${waitingTask.id}`]: taskThread(waitingTask, []),
+    [`/v1/projects/${projectId}/tasks/${gatedTask.id}`]: gatedTask,
+    [`/v1/projects/${projectId}/threads/${gatedTask.id}`]: taskThread(gatedTask, []),
+    [`/v1/projects/${projectId}/tasks/${landedTask.id}`]: landedTask,
+    [`/v1/projects/${projectId}/threads/${landedTask.id}`]: taskThread(landedTask, landedMessages),
+    [`/v1/projects/${projectId}/tasks/${replacedTask.id}`]: replacedTask,
+    [`/v1/projects/${projectId}/threads/${replacedTask.id}`]: taskThread(replacedTask, []),
     [`/v1/projects/${projectId}/tasks/${longReviewedTask.id}`]: longReviewedTask,
     [`/v1/projects/${projectId}/tasks/${correctedTask.id}`]: correctedTask,
     [`/v1/projects/${projectId}/threads/${correctedTask.id}`]: taskThread(correctedTask, [
@@ -1599,6 +1763,9 @@ export default {
         return Response.json({ awaiting: 0 });
       }
       if (url.pathname === "/v1/projects" && request.method === "GET") {
+        return Response.json({ items: starter.agents.projects, next_page: null });
+      }
+      if (url.pathname === `/v1/projects/${emptyId}/tasks` && request.method === "GET") {
         return Response.json({ items: [], next_page: null });
       }
       if (url.pathname === "/auth/inbox" && request.method === "GET") {
@@ -1636,13 +1803,30 @@ export default {
           : error(404, "route_not_found", "No such route.");
       }
     }
+    if (url.pathname === "/auth/waitlist/address" && request.method === "GET") {
+      // Whom a provider's sign-in has just put on the Waitlist, by a cookie of their own.
+      return Response.json(
+        { email: cookie.includes("batzar.waitlisted=nora") ? "nora@studio.test" : null },
+        {
+          headers: {
+            "Set-Cookie":
+              "batzar.waitlisted=; Max-Age=0; Path=/waitlist/joined; HttpOnly; SameSite=Lax",
+          },
+        },
+      );
+    }
     if (url.pathname === "/auth/operator/waitlist" && request.method === "GET") {
       if (!cookie.includes("batzar.session_token=operator")) {
         return error(403, "operator_required", "Only an Operator reads the Waitlist.");
       }
-      return Response.json(
-        url.searchParams.get("cursor") === waitlist.next_cursor ? olderWaitlist : waitlist,
-      );
+      const page =
+        url.searchParams.get("cursor") === waitlist.next_cursor ? olderWaitlist : waitlist;
+      const admitted = url.searchParams.get("state") === "admitted";
+      return Response.json({
+        ...page,
+        entries: page.entries.filter((entry) => entry.admitted === admitted),
+        next_cursor: admitted ? null : page.next_cursor,
+      });
     }
     // An Owner past the API's limit of calls a minute, and one whose session the API fails to read.
     if (cookie.includes("batzar.session_token=too-many")) {
@@ -1796,8 +1980,9 @@ export default {
       if (/^\/v1\/projects\/[^/]+\/sessions$/.test(url.pathname)) {
         sessionReads += 1;
       }
-      if (url.searchParams.get("type") === "result") {
-        // The results of a Thread, the last position first.
+      const type = url.searchParams.get("type");
+      if (type !== null) {
+        // The results or the reviews of a Thread, the last position first.
         const thread = z
           .object({ items: z.array(z.looseObject({ type: z.string() })) })
           .loose()
@@ -1805,9 +1990,12 @@ export default {
         const items = [...thread.items, ...(resultsElsewhere.get(url.pathname) ?? [])];
         return Response.json({
           ...thread,
-          items: items.filter((message) => message.type === "result").reverse(),
+          items: items.filter((message) => message.type === type).reverse(),
           more: false,
         });
+      }
+      if (url.pathname === "/v1/projects" && cookie.includes("projects=several")) {
+        return Response.json(severalProjects(url));
       }
       const listed = /^\/v1\/projects\/[^/]+\/(?:tasks|threads)$/.test(url.pathname);
       if (listed && projectPages.has(url.pathname)) {

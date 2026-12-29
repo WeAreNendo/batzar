@@ -8,8 +8,6 @@ import {
   ReviewBadge,
   StandingBadge,
   TaskStateBadge,
-  VerifiedBadge,
-  WaitlistStatusBadge,
 } from "@/components/batzar/badges";
 
 function BadgesShowcase() {
@@ -80,16 +78,6 @@ function BadgesShowcase() {
           <AccessLevelBadge level="write" />
           <AccessLevelBadge level="read" />
           <AccessLevelBadge level="none" />
-        </div>
-      </div>
-
-      <div className="grid gap-2">
-        <div className="text-xs font-medium text-muted-foreground">Verification &amp; Waitlist</div>
-        <div className="flex flex-wrap gap-2">
-          <VerifiedBadge />
-          <WaitlistStatusBadge admitted={false} emailSent={false} />
-          <WaitlistStatusBadge admitted={true} emailSent={false} />
-          <WaitlistStatusBadge admitted={true} emailSent={true} />
         </div>
       </div>
     </div>

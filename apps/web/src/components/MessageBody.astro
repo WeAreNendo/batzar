@@ -17,3 +17,11 @@ const html = renderMessageMarkdown(body);
   class:list={["prose-message text-card-foreground wrap-anywhere", className]}
   set:html={html}
 />
+
+<script>
+  import { signScroll } from "../lib/scroll-sign.ts";
+
+  for (const frame of document.querySelectorAll<HTMLElement>(".message-scroll")) {
+    signScroll(frame);
+  }
+</script>

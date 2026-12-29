@@ -16,28 +16,11 @@ export interface MessageTreeResult<T extends TreeMessageInput> {
   readonly hiddenSupersededCount: number;
 }
 
-export interface FlatTreeNode<T extends TreeMessageInput> {
-  readonly node: MessageTreeNode<T>;
-  readonly depth: number;
-}
-
-/**
- * Flattens a `MessageTreeNode` forest in display preorder with clamped visual depth (`0..maxDepth`)
- * so deeply nested reply chains remain readable on narrow mobile screens.
- */
+/** Every node of a `MessageTreeNode` forest, each before the replies to it, as the page shows them. */
 export function flattenMessageTree<T extends TreeMessageInput>(
   roots: ReadonlyArray<MessageTreeNode<T>>,
-  maxDepth = 3,
-): Array<FlatTreeNode<T>> {
-  const flat: Array<FlatTreeNode<T>> = [];
-  function visit(nodes: ReadonlyArray<MessageTreeNode<T>>, depth: number): void {
-    for (const node of nodes) {
-      flat.push({ node, depth: Math.min(depth, maxDepth) });
-      visit(node.children, depth + 1);
-    }
-  }
-  visit(roots, 0);
-  return flat;
+): Array<MessageTreeNode<T>> {
+  return roots.flatMap((node) => [node, ...flattenMessageTree(node.children)]);
 }
 
 /**

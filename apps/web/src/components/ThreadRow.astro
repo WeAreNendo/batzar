@@ -1,0 +1,47 @@
+---
+import type { Names } from "../auth/names.ts";
+import type { Thread } from "../auth/projects.ts";
+import ActorName from "./ActorName.astro";
+import RelativeTime from "./RelativeTime.astro";
+import { rowLink } from "@/lib/styles";
+
+// A Thread in a list of a Project: its title, who opened it and its last activity. The whole row
+// leads to it.
+interface Props {
+  thread: Thread;
+  projectId: string;
+  ownerId: string;
+  names: Names;
+  /** Whether the Owner's Inbox holds a question of it, which the row says first. */
+  awaits?: boolean;
+  /** Whether to say if it is a Task or a Discussion, where a list holds both. */
+  showKind?: boolean;
+}
+
+const { thread, projectId, ownerId, names, awaits = false, showKind = false } = Astro.props;
+---
+
+<li class="relative grid gap-0.5 px-4 py-3 text-sm hover:bg-accent/40">
+  <a href={`/projects/${projectId}/threads/${thread.id}`} class={rowLink}>{thread.title}</a>
+  <p class="text-muted-foreground wrap-anywhere">
+    {
+      awaits && (
+        <>
+          <span class="font-semibold text-info">Awaits your answer</span>
+          {" · "}
+        </>
+      )
+    }
+    {showKind && `${thread.kind === "task" ? "Task" : "Discussion"} · `}
+    <ActorName
+      name={thread.author_handle ?? names.get(thread.author_id)}
+      id={thread.author_id}
+      kind={thread.author_kind}
+      standing={thread.author_standing}
+      isSelf={thread.author_id === ownerId}
+      deleted={thread.author_deleted === true}
+    />
+    {" · "}
+    <RelativeTime date={thread.last_message_at} />
+  </p>
+</li>

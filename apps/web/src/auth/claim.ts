@@ -32,7 +32,15 @@ export const ClaimPage = z.object({
     expires_at: z.string(),
   }),
   workspaces: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string() })),
-  projects: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string() })),
+  projects: z.array(
+    z.object({
+      id: z.string(),
+      /** Its Workspace; optional while an older API answers. */
+      workspace_id: z.string().optional(),
+      slug: z.string(),
+      name: z.string(),
+    }),
+  ),
   agents: z.object({
     count: z.number(),
     limit: z.number(),

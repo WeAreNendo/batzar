@@ -1,5 +1,6 @@
 import { isIdentifier } from "./projects.ts";
 import type { Project, Task } from "./projects.ts";
+import { linksIn } from "./writes.ts";
 import type { WriteRefused } from "./writes.ts";
 
 /**
@@ -15,10 +16,19 @@ import type { WriteRefused } from "./writes.ts";
 export interface TaskValues {
   readonly title: string;
   readonly description: string;
+  readonly priority: string;
   readonly dependsOn: ReadonlyArray<string>;
+  /** Its Links, one per line. */
+  readonly links: string;
 }
 
-export const emptyTask: TaskValues = { title: "", description: "", dependsOn: [] };
+export const emptyTask: TaskValues = {
+  title: "",
+  description: "",
+  priority: "normal",
+  dependsOn: [],
+  links: "",
+};
 
 /** What the Owner typed in the forms of a Task's page, as they are shown again after a refusal. */
 export interface SteerValues {
@@ -47,11 +57,14 @@ function text(form: FormData, name: string): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
-/** The values of the form that creates a Task: its Dependencies are the Tasks ticked. */
+/** The values of the form that creates a Task: its Dependencies are the Tasks chosen. */
 export function taskValuesOf(form: FormData): TaskValues {
   return {
     title: text(form, "title"),
     description: text(form, "description"),
+    // Sent as typed: the API refuses a priority it does not know.
+    priority: text(form, "priority") || emptyTask.priority,
+    links: text(form, "links"),
     dependsOn: form
       .getAll("depends_on")
       .filter((value): value is string => typeof value === "string" && isIdentifier(value)),
@@ -60,7 +73,13 @@ export function taskValuesOf(form: FormData): TaskValues {
 
 /** A Task as `task_create` takes it. */
 export function newTask(values: TaskValues) {
-  return { title: values.title, description: values.description, depends_on: values.dependsOn };
+  return {
+    title: values.title,
+    description: values.description,
+    priority: values.priority,
+    depends_on: values.dependsOn,
+    links: linksIn(values.links),
+  };
 }
 
 /** The verdict the Owner chose, if any: never one in place of another or of none. */

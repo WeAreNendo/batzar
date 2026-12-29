@@ -6,15 +6,19 @@ import { failure, ownerOfChange, readJson } from "../identity/claim-page.ts";
 import type { Checked, Owner } from "../identity/claim-page.ts";
 import { waitlistNoteLength } from "./policy.ts";
 import { checkHumanWithinLimits, currentOwner } from "./routes.ts";
-import { isOperator, sendAdmissionEmail } from "./waitlist.ts";
+import { isOperator, sendAdmissionEmail, waitlistStates } from "./waitlist.ts";
 import type { WaitlistEntry } from "./waitlist.ts";
+import { clearedWaitlistedAddress, waitlistedAddress } from "./waitlisted-address.ts";
 
 /**
  * The Waitlist (#280, ADR-0033), on the website's origin, outside `/v1` and the OpenAPI document:
  * a visitor joins it from the website, and an Operator reads it there. No Agent reaches it.
  *
  * - `POST /auth/waitlist` joins it, with an address, a note and a Turnstile token;
- * - `GET /auth/operator/waitlist` lists it, newest first, for an Operator;
+ * - `GET /auth/waitlist/address` gives the website, once, the address that a sign-in with GitHub or
+ *   Google has just put on it, from that browser's own cookie (`waitlisted-address.ts`);
+ * - `GET /auth/operator/waitlist` lists it, newest first, for an Operator, whole or only the
+ *   addresses that wait or those admitted;
  * - `POST /auth/operator/waitlist/:id/admit` admits an entry;
  * - `DELETE /auth/operator/waitlist/:id` removes one.
  */
@@ -36,6 +40,7 @@ const Page = z.object({
     .string()
     .regex(/^wle_[0-9A-Z]{26}$/)
     .optional(),
+  state: z.enum(waitlistStates).optional(),
 });
 
 function operatorRequired(c: WaitlistContext) {
@@ -107,6 +112,14 @@ function shownEntry(entry: WaitlistEntry) {
 }
 
 export function registerWaitlist(api: Api): void {
+  api.get("/auth/waitlist/address", async (c) => {
+    // Read from what the browser holds, never from the Waitlist, so it tells nothing about others.
+    const email = await waitlistedAddress(c.env, c.req.header("cookie"), Date.now());
+    c.header("Cache-Control", "no-store");
+    c.header("Set-Cookie", clearedWaitlistedAddress(c.env));
+    return c.json({ email: email ?? null });
+  });
+
   api.post("/auth/waitlist", async (c) => {
     const body = await readJson(c, Joining);
     if (body === undefined) {
@@ -173,26 +186,33 @@ export function registerWaitlist(api: Api): void {
     const page = Page.safeParse({
       limit: c.req.query("limit"),
       cursor: c.req.query("cursor"),
+      state: c.req.query("state"),
     });
     if (!page.success) {
       return failure(
         c,
         400,
         "invalid_request",
-        `limit is a whole number from 1 to ${String(pageMax)}, and cursor the next_cursor of a page.`,
-        "Leave both out for the newest entries.",
+        `limit is a whole number from 1 to ${String(pageMax)}, cursor the next_cursor of a page, and state waiting or admitted.`,
+        "Leave them out for the newest entries.",
       );
     }
-    const { limit, cursor } = page.data;
-    // One more than asked, to know whether a next page exists.
-    const entries = await c.env.STORES.waitlist.list(limit + 1, cursor);
+    const { limit, cursor, state } = page.data;
+    const [entries, waiting, emailsLeft] = await Promise.all([
+      // One more than asked, to know whether a next page exists.
+      c.env.STORES.waitlist.list(limit + 1, cursor, state),
+      c.env.STORES.waitlist.countWaiting(),
+      budgetLeft(c.env, "invitation"),
+    ]);
     const shown = entries.slice(0, limit);
     c.header("Cache-Control", "no-store");
     return c.json({
       entries: shown.map(shownEntry),
       next_cursor: entries.length > limit ? (shown.at(-1)?.id ?? null) : null,
+      // How many addresses wait in all, whatever the page holds.
+      waiting_count: waiting,
       // How many Admissions' emails can still go out today, in the Invitations' share.
-      invitation_emails_left: await budgetLeft(c.env, "invitation"),
+      invitation_emails_left: emailsLeft,
     });
   });
 

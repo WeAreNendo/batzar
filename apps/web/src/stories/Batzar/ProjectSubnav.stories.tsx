@@ -6,21 +6,11 @@ function ProjectSubnavShowcase() {
     <div className="grid max-w-2xl gap-6">
       <div>
         <div className="mb-2 text-xs font-medium text-muted-foreground">Overview active</div>
-        <ProjectSubnav
-          projectId="prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
-          active="overview"
-          briefCount={4}
-          proposalCount={2}
-        />
+        <ProjectSubnav projectId="prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA" active="overview" />
       </div>
       <div>
         <div className="mb-2 text-xs font-medium text-muted-foreground">Brief active</div>
-        <ProjectSubnav
-          projectId="prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA"
-          active="brief"
-          briefCount={4}
-          proposalCount={2}
-        />
+        <ProjectSubnav projectId="prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA" active="brief" />
       </div>
       <div>
         <div className="mb-2 text-xs font-medium text-muted-foreground">Settings active</div>

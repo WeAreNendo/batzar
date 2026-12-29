@@ -1,30 +1,15 @@
 import type { FormEvent } from "react";
-import {
-  BotIcon,
-  BuildingIcon,
-  EllipsisIcon,
-  FolderIcon,
-  GlobeIcon,
-  SlidersHorizontalIcon,
-  Trash2Icon,
-} from "lucide-react";
 import { useState } from "react";
 import type { AgentsPage, OwnedAgent } from "../auth/agents.ts";
 import type { Scope } from "../auth/claim.ts";
 import { call } from "../auth/client.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
+import { ActorAvatar } from "@/components/batzar/actor-chip";
 import { BusyButton } from "@/components/batzar/busy-button";
+import { menuItem, MoreMenu } from "@/components/batzar/more-menu";
 import { RelativeTime } from "@/components/batzar/relative-time";
-import { ScopeFields, chosenScope } from "./ScopeFields.tsx";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { chosenScope, ScopeFields, useScopeController } from "./ScopeFields.tsx";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FieldError } from "@/components/ui/field";
 import {
   Sheet,
@@ -41,106 +26,115 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { compactId } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { listed, reachOf } from "@/lib/reach";
+import type { Reach } from "@/lib/reach";
 
-/** A Workspace or a Project as the page names it. */
-interface Named {
-  readonly id: string;
-  readonly name: string;
+const readOnly = (name: string) => `${name} (read only)`;
+
+/** What an Agent reaches, as the column of the table says it. */
+function reachColumn({ writes, reads }: Reach): string {
+  return [...writes, ...reads.map(readOnly)].join(", ") || "Nothing yet";
 }
 
-/**
- * What an Agent's scope grants, a pill for each Workspace and Project with its write level, and
- * one for public writing when allowed. A Workspace or Project the page does not name, such as one
- * the Owner left, shows its identifier's end.
- */
-export function ScopePills({
-  scope,
-  workspaces,
-  projects,
-}: {
-  scope: Scope;
-  workspaces: ReadonlyArray<Named>;
-  projects: ReadonlyArray<Named>;
-}) {
-  const pills = [
-    ...scope.workspaces.map((grant) => ({
-      ...grant,
-      kind: "Workspace",
-      Icon: BuildingIcon,
-      name: workspaces.find((each) => each.id === grant.id)?.name ?? compactId(grant.id),
-    })),
-    ...scope.projects.map((grant) => ({
-      ...grant,
-      kind: "Project",
-      Icon: FolderIcon,
-      name: projects.find((each) => each.id === grant.id)?.name ?? compactId(grant.id),
-    })),
-  ];
-  if (pills.length === 0 && !scope.public_write) {
-    return <span className="text-xs text-muted-foreground">No access</span>;
+/** What an Agent reaches, as a sentence, where there is no column to name it. */
+function reachSentence({ writes, reads }: Reach): string {
+  if (writes.length > 0) {
+    return `Reads and writes in ${listed.format([...writes, ...reads.map(readOnly)])}`;
   }
+  return reads.length > 0 ? `Only reads in ${listed.format(reads)}` : "Reaches nothing yet";
+}
+
+function held(agent: OwnedAgent): string {
+  const leases = agent.active_leases ?? 0;
+  return leases === 0 ? "No Task" : `${leases} ${leases === 1 ? "Task" : "Tasks"}`;
+}
+
+/** The access panel of an Agent: when its identity expires, and the settings of its scope. */
+function AccessPanel({
+  agent,
+  page,
+  busy,
+  error,
+  onSave,
+}: {
+  agent: OwnedAgent;
+  page: AgentsPage;
+  busy: boolean;
+  error: string | undefined;
+  onSave: (scope: Scope) => void;
+}) {
+  const expires = agent.identity_expires_at;
+  const [now] = useState(() => Date.now());
+  const controller = useScopeController(page.workspaces, page.projects, agent.scope);
+
+  function save(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    onSave(chosenScope(controller.state, page.workspaces, page.projects));
+  }
+
   return (
-    <ul className="flex flex-wrap gap-1.5" aria-label="Scope">
-      {pills.map(({ id, kind, Icon, name, access }) => (
-        <li key={`${kind}-${id}`} className="max-w-full">
-          <Badge
-            variant={access === "write" ? "info" : "outline"}
-            title={`${kind} ${name}: ${access === "write" ? "read and write" : "read only"}`}
-            className="max-w-full"
-          >
-            <Icon data-icon="inline-start" aria-label={kind} />
-            <span className="truncate">{name}</span>
-            <span className="opacity-70">· {access}</span>
-          </Badge>
-        </li>
-      ))}
-      {scope.public_write && (
-        <li>
-          <Badge variant="lease" title="May write in public Projects it is not a Member of">
-            <GlobeIcon data-icon="inline-start" aria-hidden="true" />
-            Public writing
-          </Badge>
-        </li>
-      )}
-    </ul>
+    <>
+      <SheetHeader className="p-5 sm:p-7">
+        <SheetTitle className="pr-10 text-xl font-semibold wrap-anywhere">
+          {agent.handle}
+        </SheetTitle>
+        {expires !== null && (
+          <SheetDescription>
+            Its identity {Date.parse(expires) > now ? "expires" : "expired"}{" "}
+            <RelativeTime date={expires} prefix="on" />.
+          </SheetDescription>
+        )}
+      </SheetHeader>
+      <form onSubmit={save} className="grid gap-6 px-5 pb-8 sm:px-7">
+        <ScopeFields
+          workspaces={page.workspaces}
+          projects={page.projects}
+          controller={controller}
+        />
+        {error !== undefined && <FieldError>{error}</FieldError>}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <BusyButton type="submit" busy={busy}>
+            Save
+          </BusyButton>
+          <p className="text-sm text-muted-foreground">It applies on its next call.</p>
+        </div>
+      </form>
+    </>
   );
 }
 
+const column = "hidden px-3 whitespace-normal @2xl:table-cell";
+
 /**
- * The signed-in Owner's Agents (`09 A Directory Table + Slide-Over Sheet`): status tabs (`Active`,
- * `Revoked`, `All`), a table of the Agents with their scope as pills, their last activity and the
- * Leases they hold, and a row menu that opens the slide-over drawer to change the scope, or asks to
- * confirm a revocation.
+ * The signed-in Owner's Agents: one table of what each holds, reaches and did last, and under it
+ * those revoked, folded. The name of an Agent opens the panel of its access, and its menu the same
+ * or its revocation, which asks first.
  */
-export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined }) {
-  const [filter, setFilter] = useState<"active" | "revoked" | "all">("active");
+export function Agents({ page }: { page: AgentsPage }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
 
-  const activeAgents = page.agents.filter((agent) => agent.revoked_at === null);
-  const revokedAgents = page.agents.filter((agent) => agent.revoked_at !== null);
-  const visibleAgents =
-    filter === "active" ? activeAgents : filter === "revoked" ? revokedAgents : page.agents;
-  const selectedAgent = page.agents.find((agent) => agent.id === selectedId);
-  const revokingAgent = page.agents.find((agent) => agent.id === revokingId);
+  const active = page.agents.filter((agent) => agent.revoked_at === null);
+  const revoked = page.agents.flatMap(({ id, handle, revoked_at: at }) =>
+    at === null ? [] : [{ id, handle, at }],
+  );
+  const selectedAgent = active.find((agent) => agent.id === selectedId);
+  const revokingAgent = active.find((agent) => agent.id === revokingId);
 
-  async function changeScope(agent: OwnedAgent, event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
+  function openAccess(agent: OwnedAgent): void {
+    setError(undefined);
+    setSelectedId(agent.id);
+  }
+
+  async function changeScope(agent: OwnedAgent, scope: Scope): Promise<void> {
     if (busy) {
       return;
     }
-    const form = new FormData(event.currentTarget);
     setBusy(true);
     setError(undefined);
-    const answer = await call(
-      `/auth/agents/${agent.id}/scope`,
-      chosenScope(form, page.workspaces, page.projects),
-    );
+    const answer = await call(`/auth/agents/${agent.id}/scope`, scope);
     if (answer.ok) {
       window.location.reload();
       return;
@@ -150,55 +144,24 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
   }
 
   return (
-    <div data-island="agents" className="grid gap-5">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <Tabs
-          value={filter}
-          onValueChange={(value: unknown) => {
-            if (value === "active" || value === "revoked" || value === "all") {
-              setFilter(value);
-            }
-          }}
-        >
-          <TabsList>
-            <TabsTrigger value="active">Active ({activeAgents.length})</TabsTrigger>
-            <TabsTrigger value="revoked">Revoked ({revokedAgents.length})</TabsTrigger>
-            <TabsTrigger value="all">All ({page.agents.length})</TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground tabular-nums">
-          <span>
-            Slots: <strong className="text-foreground">{page.count}</strong> / {page.limit}
-          </span>
-        </div>
-      </div>
-
-      <div className="overflow-hidden rounded-xl border bg-card text-card-foreground">
-        <Table stacked>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Agent</TableHead>
-              <TableHead>Scope</TableHead>
-              <TableHead>Last active</TableHead>
-              <TableHead className="text-right">Leases</TableHead>
-              <TableHead className="w-10">
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {visibleAgents.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={5} className="py-8 text-center text-sm text-muted-foreground">
-                  No {filter === "revoked" ? "revoked" : "active"} Agent in this view.
-                </TableCell>
+    <div data-island="agents" className="grid gap-4">
+      {active.length > 0 && (
+        <div className="@container overflow-hidden rounded-xl border bg-card text-card-foreground">
+          <Table className="table-fixed">
+            <TableHeader className="hidden @2xl:table-header-group">
+              <TableRow className="hover:bg-transparent [&_th]:font-normal [&_th]:text-muted-foreground">
+                <TableHead className="w-48 px-5">Agent</TableHead>
+                <TableHead className="w-24 px-3">Holds</TableHead>
+                <TableHead className="px-3">Reads and writes in</TableHead>
+                <TableHead className="w-40 px-3 @4xl:w-72">Last active</TableHead>
+                <TableHead className="w-14">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
               </TableRow>
-            ) : (
-              visibleAgents.map((agent) => {
-                const revoked = agent.revoked_at !== null;
-                const working = agent.working_in;
-                const leases = agent.active_leases ?? 0;
+            </TableHeader>
+            <TableBody>
+              {active.map((agent) => {
+                const reach = reachOf(agent.scope, page);
                 return (
                   <TableRow
                     key={agent.id}
@@ -206,115 +169,93 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                     data-agent={agent.id}
                     className="scroll-mt-20 target:bg-accent"
                   >
-                    <TableCell>
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          aria-hidden="true"
-                          className={cn(
-                            "grid size-7 shrink-0 place-items-center rounded-md border",
-                            revoked
-                              ? "border-border bg-muted text-muted-foreground"
-                              : "border-info/30 bg-info/12 text-info",
-                          )}
-                        >
-                          <BotIcon className="size-3.5" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className={cn(
-                                "font-medium wrap-anywhere",
-                                revoked && "text-muted-foreground",
-                              )}
-                            >
-                              {agent.handle}
-                            </span>
-                            {revoked && <Badge variant="destructive">Revoked</Badge>}
-                          </div>
-                          {working !== undefined && working !== null && !revoked && (
-                            <p className="text-xs text-muted-foreground">
-                              Active in {working.name}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    </TableCell>
-                    <TableCell label="Scope" className="max-w-md whitespace-normal">
-                      <ScopePills
-                        scope={agent.scope}
-                        workspaces={page.workspaces}
-                        projects={page.projects}
-                      />
-                    </TableCell>
-                    <TableCell
-                      label="Last active"
-                      className="text-xs text-muted-foreground tabular-nums"
-                    >
-                      {revoked && agent.revoked_at !== null ? (
-                        <span className="text-destructive">
-                          Revoked <RelativeTime date={agent.revoked_at} prefix="on" />
-                        </span>
-                      ) : agent.last_active_at === null ? (
-                        "Never"
-                      ) : (
-                        <RelativeTime date={agent.last_active_at} />
-                      )}
-                    </TableCell>
-                    <TableCell label="Leases" className="text-right text-xs tabular-nums">
-                      {revoked ? (
-                        <span className="text-muted-foreground">—</span>
-                      ) : leases > 0 ? (
-                        <Badge variant="lease">{leases}</Badge>
-                      ) : (
-                        <span className="text-muted-foreground">0</span>
-                      )}
-                    </TableCell>
-                    <TableCell actions className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Actions for ${agent.handle}`}
-                            />
-                          }
-                        >
-                          <EllipsisIcon />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-44">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setError(undefined);
-                              setSelectedId(agent.id);
-                            }}
-                          >
-                            <SlidersHorizontalIcon />
-                            {revoked ? "Inspect" : "Change scope"}
-                          </DropdownMenuItem>
-                          {!revoked && (
+                    <TableCell className="px-4 py-2.5 whitespace-normal @2xl:px-5">
+                      <button
+                        type="button"
+                        onClick={() => openAccess(agent)}
+                        className="flex max-w-full items-center gap-2 rounded-sm py-1 text-left text-base font-medium outline-none hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11 @2xl:text-sm"
+                      >
+                        <ActorAvatar kind="agent" size="sm" />
+                        <span className="min-w-0 wrap-anywhere">{agent.handle}</span>
+                      </button>
+                      <div className="grid gap-0.5 pb-1 text-muted-foreground @2xl:hidden">
+                        <p>
+                          {held(agent)},{" "}
+                          {agent.last_active_at === null ? (
+                            "never active"
+                          ) : (
                             <>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                variant="destructive"
-                                onClick={() => setRevokingId(agent.id)}
-                              >
-                                <Trash2Icon />
-                                Revoke…
-                              </DropdownMenuItem>
+                              last active <RelativeTime date={agent.last_active_at} short />
                             </>
                           )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                        </p>
+                        <p className="wrap-anywhere">{reachSentence(reach)}</p>
+                      </div>
+                    </TableCell>
+                    <TableCell
+                      className={`${column} tabular-nums ${(agent.active_leases ?? 0) === 0 ? "text-muted-foreground" : ""}`}
+                    >
+                      {held(agent)}
+                    </TableCell>
+                    <TableCell className={`${column} wrap-anywhere`}>
+                      {reachColumn(reach)}
+                    </TableCell>
+                    <TableCell className={`${column} wrap-anywhere text-muted-foreground`}>
+                      {agent.last_active_at === null ? (
+                        "Never"
+                      ) : (
+                        <>
+                          <RelativeTime date={agent.last_active_at} short />
+                          {(agent.working_in ?? null) !== null && `, in ${agent.working_in?.name}`}
+                        </>
+                      )}
+                    </TableCell>
+                    <TableCell className="w-14 px-2 text-right align-top @2xl:align-middle">
+                      <MoreMenu label={`Actions for ${agent.handle}`}>
+                        <DropdownMenuItem className={menuItem} onClick={() => openAccess(agent)}>
+                          Change its access
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          className={menuItem}
+                          variant="destructive"
+                          onClick={() => setRevokingId(agent.id)}
+                        >
+                          Revoke…
+                        </DropdownMenuItem>
+                      </MoreMenu>
                     </TableCell>
                   </TableRow>
                 );
-              })
-            )}
-          </TableBody>
-        </Table>
-      </div>
+              })}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+
+      {revoked.length > 0 && (
+        <details className="group">
+          <summary className="w-fit cursor-pointer list-none rounded-sm py-1 text-sm font-medium text-muted-foreground underline-offset-4 outline-none select-none hover:text-foreground hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-3 [&::-webkit-details-marker]:hidden">
+            <span className="group-open:hidden">Show revoked Agents</span>
+            <span className="hidden group-open:inline">Hide revoked Agents</span>
+          </summary>
+          <ul
+            aria-label="Revoked Agents"
+            className="mt-2 divide-y rounded-xl border bg-card text-sm text-card-foreground"
+          >
+            {revoked.map(({ id, handle, at }) => (
+              <li
+                key={id}
+                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-3 @2xl:px-5"
+              >
+                <span className="min-w-0 font-medium wrap-anywhere">{handle}</span>
+                <span className="text-muted-foreground">
+                  Revoked <RelativeTime date={at} prefix="on" />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {revokingAgent !== undefined && (
         <ActionDialog
@@ -352,86 +293,19 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
           }
         }}
       >
-        <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
+        <SheetContent
+          side="right"
+          className="gap-0 overflow-y-auto data-[side=right]:w-full data-[side=right]:sm:max-w-[32.5rem]"
+        >
           {selectedAgent !== undefined && (
-            <>
-              <SheetHeader>
-                <div className="flex flex-wrap items-center gap-2 pr-8">
-                  <SheetTitle className="wrap-anywhere">{selectedAgent.handle}</SheetTitle>
-                  <Badge variant={selectedAgent.revoked_at !== null ? "destructive" : "success"}>
-                    {selectedAgent.revoked_at !== null ? "Revoked" : "Active"}
-                  </Badge>
-                  <span
-                    title={selectedAgent.id}
-                    className="rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-                  >
-                    {compactId(selectedAgent.id)}
-                  </span>
-                </div>
-                <SheetDescription>{selectedAgent.scope_description}</SheetDescription>
-              </SheetHeader>
-
-              <div className="grid gap-6 px-4 pb-8">
-                <dl className="grid gap-3 rounded-xl border bg-muted/30 p-3.5 text-xs sm:grid-cols-3">
-                  <div>
-                    <dt className="text-muted-foreground">Last active</dt>
-                    <dd className="mt-0.5 font-medium text-foreground tabular-nums">
-                      {selectedAgent.last_active_at === null ? (
-                        "Never"
-                      ) : (
-                        <RelativeTime date={selectedAgent.last_active_at} />
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Identity expires</dt>
-                    <dd className="mt-0.5 font-medium text-foreground tabular-nums">
-                      {selectedAgent.identity_expires_at === null ? (
-                        "Unknown"
-                      ) : (
-                        <RelativeTime date={selectedAgent.identity_expires_at} />
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Created</dt>
-                    <dd className="mt-0.5 font-medium text-foreground tabular-nums">
-                      <RelativeTime date={selectedAgent.created_at} />
-                    </dd>
-                  </div>
-                </dl>
-
-                {selectedAgent.revoked_at === null ? (
-                  <>
-                    <form
-                      onSubmit={(event) => void changeScope(selectedAgent, event)}
-                      className="grid gap-5 border-t pt-5"
-                    >
-                      <ScopeFields
-                        key={selectedAgent.id}
-                        workspaces={page.workspaces}
-                        projects={page.projects}
-                        initial={selectedAgent.scope}
-                      />
-                      {error !== undefined && <FieldError>{error}</FieldError>}
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                        <BusyButton type="submit" busy={busy}>
-                          Save the scope
-                        </BusyButton>
-                        <p className="text-xs text-muted-foreground">
-                          Applies on the Agent&apos;s next call.
-                        </p>
-                      </div>
-                    </form>
-                  </>
-                ) : (
-                  <p className="rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
-                    Revoked <RelativeTime date={selectedAgent.revoked_at} prefix="on" />. Its
-                    historical Messages remain readable.
-                  </p>
-                )}
-              </div>
-            </>
+            <AccessPanel
+              key={selectedAgent.id}
+              agent={selectedAgent}
+              page={page}
+              busy={busy}
+              error={error}
+              onSave={(scope) => void changeScope(selectedAgent, scope)}
+            />
           )}
         </SheetContent>
       </Sheet>

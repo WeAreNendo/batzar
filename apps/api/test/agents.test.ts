@@ -53,6 +53,7 @@ const DashboardAgent = OwnedAgent.extend({
 
 const DashboardProject = z.object({
   id: z.string(),
+  workspace_id: z.string(),
   slug: z.string(),
   name: z.string(),
   last_activity_at: z.iso.datetime().nullable(),
@@ -332,7 +333,8 @@ describe("attaching a new registration to an existing Agent", () => {
       projects: [],
       public_write: false,
     });
-    // The claim page offers the Owner's Agents to attach to.
+    // The claim page lists each Project with its Workspace, and offers the Owner's Agents to attach to.
+    expect(page.projects).toMatchObject([{ id: projectId, workspace_id: agent.workspace.id }]);
     expect(page.agents).toMatchObject({ count: 1, limit: 25 });
     expect(page.agents.items.map(({ id, handle }) => ({ id, handle }))).toEqual([
       { id: agent.agentId, handle: before?.handle },
@@ -458,6 +460,7 @@ describe("each Project's activity and each Agent's active work on GET /auth/agen
     // while second has none.
     const initial = await agentsPage(first.owner);
     expect(initial.projects.find((p) => p.id === alpha.id)).toMatchObject({
+      workspace_id: initial.workspaces[0]?.id,
       last_activity_at: null,
       active_leases: 0,
     });

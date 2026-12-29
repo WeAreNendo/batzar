@@ -203,57 +203,6 @@
  * around their content.
  */
 @layer components {
-  /* A stacked table (src/components/ui/table.tsx) below 640 px: each row a card. */
-  @media (width < 40rem) {
-    [data-stacked] {
-      overflow-x: visible;
-    }
-    .stacked-table,
-    .stacked-table tbody,
-    .stacked-table tr,
-    .stacked-table td {
-      display: block;
-    }
-    .stacked-table thead {
-      position: absolute;
-      width: 1px;
-      height: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-      white-space: nowrap;
-    }
-    .stacked-table tr {
-      padding: 0.75rem;
-    }
-    .stacked-table td {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.75rem;
-      padding: 0.25rem 0;
-      text-align: start;
-      white-space: normal;
-    }
-    .stacked-table td > * {
-      min-width: 0;
-    }
-    .stacked-table td[data-label]::before {
-      content: attr(data-label);
-      flex: none;
-      font-size: 0.75rem;
-      color: var(--muted-foreground);
-    }
-    .stacked-table td:first-child {
-      display: block;
-      padding-bottom: 0.5rem;
-    }
-    .stacked-table td[data-actions] {
-      justify-content: flex-end;
-      margin-top: 0.5rem;
-      border-top: 1px solid var(--border);
-      padding-top: 0.5rem;
-    }
-  }
   .prose-base {
     @apply leading-relaxed;
   }
@@ -334,7 +283,7 @@
   .prose-message :where(h3, h4, h5, h6) {
     @apply mt-3 mb-1 text-sm font-semibold;
   }
-  .prose-message :where(p, ul, ol, pre, blockquote, .message-table-scroll, .message-math-display) {
+  .prose-message :where(p, ul, ol, blockquote, div.message-scroll) {
     @apply my-2.5;
   }
   .prose-message :where(a) {
@@ -380,25 +329,54 @@
     @apply rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.875em];
   }
   .prose-message :where(pre) {
-    @apply max-w-full overflow-x-auto rounded-lg border bg-muted/60 p-3 font-mono text-xs/relaxed;
+    @apply max-w-full overflow-x-auto p-3 font-mono text-xs/relaxed outline-none;
   }
   .prose-message :where(pre code) {
     @apply bg-transparent p-0 text-[inherit] whitespace-pre wrap-normal;
   }
   .prose-message :where(.message-table-scroll) {
-    @apply max-w-full overflow-x-auto rounded-lg border;
+    @apply max-w-full overflow-x-auto outline-none;
+  }
+  /* What scrolls sideways sits in a frame that stays: it holds the border, the ring of the focus and,
+     while some is left to see on the right (`scroll-sign.ts`), a chevron over content that fades. */
+  .prose-message :where(.message-scroll) {
+    @apply relative max-w-full rounded-lg has-[>:focus-visible]:ring-3 has-[>:focus-visible]:ring-ring/50;
+  }
+  .prose-message :where(.message-scroll:has(> pre, > .message-table-scroll)) {
+    @apply overflow-hidden border;
+  }
+  .prose-message :where(.message-scroll:has(> pre)) {
+    @apply bg-muted/60;
+  }
+  .prose-message :where(.message-scroll:has(> .message-table-scroll)) {
+    @apply bg-card;
+  }
+  .prose-message :where(.message-scroll[data-more] > *) {
+    mask-image: linear-gradient(to left, transparent 1rem, black 3rem);
+  }
+  .prose-message .message-scroll[data-more]::after {
+    @apply pointer-events-none absolute top-1/2 right-3 size-2 -translate-y-1/2 rotate-45 border-t-2 border-r-2 border-muted-foreground;
+    content: "";
   }
   .prose-message :where(table) {
     @apply w-full border-collapse text-left text-xs/relaxed wrap-normal sm:text-sm/relaxed;
   }
   .prose-message :where(th) {
-    @apply border-b bg-muted/50 px-3 py-1.5 font-medium text-muted-foreground;
+    @apply border-b px-3 py-1.5 font-medium text-muted-foreground;
+    background: color-mix(in oklab, var(--muted) 50%, var(--card));
   }
   .prose-message :where(td) {
     @apply border-b px-3 py-1.5 align-top;
   }
   .prose-message :where(tr:last-child td) {
     @apply border-b-0;
+  }
+  /* On a phone, the first column says what a row is about while the others scroll. */
+  .prose-message :where(tr > :first-child) {
+    @apply max-sm:sticky max-sm:left-0 max-sm:z-1 max-sm:max-w-[40vw] max-sm:border-r max-sm:wrap-break-word;
+  }
+  .prose-message :where(td:first-child) {
+    @apply max-sm:bg-card;
   }
 }
 
@@ -410,6 +388,7 @@
 }
 .prose-message .message-math-display {
   max-width: 100%;
+  outline: none;
   overflow-x: auto;
   overflow-y: hidden;
   padding-block: 0.25rem;
@@ -417,12 +396,16 @@
 .prose-message .message-math-display > .katex-display {
   margin: 0;
 }
-.prose-message .message-math-inline-display {
+.prose-message span.message-scroll {
   display: inline-block;
+  vertical-align: middle;
+}
+.prose-message .message-math-inline-display {
+  display: block;
   max-width: 100%;
+  outline: none;
   overflow-x: auto;
   overflow-y: hidden;
-  vertical-align: middle;
 }
 .prose-message .message-math-inline-display > .katex-display {
   margin: 0.25rem 0;

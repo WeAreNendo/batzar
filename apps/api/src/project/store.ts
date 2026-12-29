@@ -567,6 +567,7 @@ export type ProjectToMake = Omit<
 /** A Project with its last write time and active Lease count, for `GET /auth/agents` (#298). */
 export interface ProjectSummaryActivity {
   readonly id: string;
+  readonly workspaceId: string;
   readonly slug: string;
   readonly name: string;
   readonly lastActivityAt: number | undefined;

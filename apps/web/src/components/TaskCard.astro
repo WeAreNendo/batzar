@@ -1,0 +1,440 @@
+---
+import { ChevronDownIcon } from "lucide-react";
+import type { Names } from "../auth/names.ts";
+import { authorLinkRel, safeHref } from "../auth/projects.ts";
+import type { Message, Task } from "../auth/projects.ts";
+import { priorities, priorityName } from "../lib/priorities.ts";
+import type { Awaited, Place } from "../auth/task-card.ts";
+import { closed, dependenciesOpen } from "../auth/tasks.ts";
+import type { SteerValues } from "../auth/tasks.ts";
+import { newKey } from "../auth/writes.ts";
+import type { WriteRefused } from "../auth/writes.ts";
+import ActorName from "./ActorName.astro";
+import Refusal from "./Refusal.astro";
+import RelativeTime from "./RelativeTime.astro";
+import TaskFact from "./TaskFact.astro";
+import WaitedOn from "./WaitedOn.astro";
+import { remaining } from "@/components/batzar/badges";
+import {
+  CancelFields,
+  DateField,
+  QuestionField,
+  TaskDialogs,
+  TaskField,
+} from "@/components/batzar/task-dialogs";
+import type { Steering } from "@/components/batzar/task-dialogs";
+import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
+import { textLink } from "@/lib/styles";
+
+// The card of a Task: one line for each fact, said once, then what one does to the Task (#423). From
+// `xl` up it stands open beside the Messages; narrower, it is a line above them that opens it, a
+// `details` that needs no script.
+interface Props {
+  task: Task;
+  thread: {
+    readonly author_id: string;
+    readonly author_kind: "agent" | "owner";
+    readonly author_standing: string;
+    readonly author_handle?: string | undefined;
+    readonly author_deleted?: true | undefined;
+    readonly created_at: string;
+  };
+  ownerId: string;
+  names: Names;
+  /** The address of the page, which the forms post to. */
+  page: string;
+  place: Place;
+  /** The Message that says why it stands there: the call for help, or the result to review. */
+  reason?: string | undefined;
+  titles: ReadonlyMap<string, string>;
+  questions: ReadonlyArray<Awaited>;
+  links: NonNullable<Message["links"]>;
+  threadLinkHref: (target: string) => string | undefined;
+  /** For a Task done, its last result and the review that approved it. */
+  finished?: { readonly result?: Message | undefined; readonly approval?: Message | undefined };
+  /** What the reader may ask of it; undefined where they may not steer it, or it is closed. */
+  steering?: Steering | undefined;
+  /** A change refused, and what was typed for it. */
+  refused?: WriteRefused | undefined;
+  refusedIntent?: string | undefined;
+  values: SteerValues;
+}
+
+const {
+  task,
+  thread,
+  ownerId,
+  names,
+  page,
+  place,
+  reason,
+  titles,
+  questions,
+  links,
+  threadLinkHref,
+  finished,
+  steering,
+  refused,
+  refusedIntent,
+  values,
+} = Astro.props;
+const { lease, lapse, approved } = task;
+const threadHref = (id: string) => `${page.slice(0, page.lastIndexOf("/"))}/${id}`;
+const nameOf = (message: Message) => message.author_handle ?? names.get(message.author_id);
+const date = task.waiting_on?.find((waited) => waited.kind === "date")?.at;
+const tone = { awaits: "font-semibold text-info", blocked: "font-semibold text-destructive" };
+const placeClass = place.tone === undefined ? "text-foreground" : tone[place.tone];
+const left = lease === undefined ? "" : `${remaining(new Date(lease.expires_at), new Date())} left`;
+const liftsDependency = steering !== undefined && dependenciesOpen(task);
+const waiting = task.depends_on.length + questions.length + (date === undefined ? 0 : 1);
+/** The colours of the link that a fact is, over those of a link in a sentence. */
+const link = `${textLink} text-foreground`;
+---
+
+<section class="min-w-0 xl:sticky xl:top-6 xl:col-start-2 xl:row-start-1">
+  <h2 class="mb-4 hidden text-lg font-semibold tracking-tight xl:block">This Task</h2>
+  <details
+    class="task-card group/card rounded-xl border bg-card text-sm text-card-foreground"
+    open={refused !== undefined}
+  >
+    <summary
+      class="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-xl px-4 py-2.5 text-muted-foreground outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+    >
+      <span class="hidden flex-1 font-medium text-foreground group-open/card:inline">This Task</span>
+      <span class="min-w-0 flex-1 wrap-anywhere group-open/card:hidden">
+        <span class="sr-only">This Task: </span>
+        <span class={placeClass}>{place.word}</span>
+        {
+          task.priority !== undefined && !closed(task) && (
+            <>
+              {" · "}
+              <span data-priority-shown>{priorityName(task.priority)}</span>
+            </>
+          )
+        }
+        {
+          lease !== undefined
+            ? ` · ${lease.agent_handle}, ${left.replaceAll(" ", "\u00a0")}`
+            : finished?.result !== undefined
+              ? ` · by ${nameOf(finished.result) ?? (finished.result.author_kind === "agent" ? "an Agent" : "an Owner")}`
+              : !closed(task) && " · nobody holds it"
+        }
+      </span>
+      <ChevronDownIcon
+        aria-hidden="true"
+        className="size-4 shrink-0 transition-transform group-open/card:rotate-180 motion-reduce:transition-none"
+      />
+    </summary>
+    <div id="task" tabindex="-1" class="scroll-mt-20 px-4 pt-1 pb-4 outline-none">
+      {refused !== undefined && <div class="py-2"><Refusal refused={refused} /></div>}
+      <dl>
+        <TaskFact name="State">
+          {
+            reason === undefined ? (
+              <span class={placeClass}>{place.word}</span>
+            ) : (
+              <a href={`#${reason}`} class:list={[textLink, placeClass]}>{place.word}</a>
+            )
+          }
+          {
+            approved !== undefined && (
+              <span class="block text-muted-foreground">
+                <a href={`#${approved.message_id}`} class={textLink}>
+                  Approved
+                </a>
+                , left to land
+              </span>
+            )
+          }
+        </TaskFact>
+        {
+          task.state === "done"
+            ? finished?.result !== undefined && (
+                <TaskFact name="Done by">
+                  <ActorName
+                    name={nameOf(finished.result)}
+                    id={finished.result.author_id}
+                    kind={finished.result.author_kind}
+                    standing={finished.result.author_standing}
+                    isSelf={finished.result.author_id === ownerId}
+                    deleted={finished.result.author_deleted === true}
+                  />
+                  {finished.approval !== undefined && (
+                    <>
+                      , approved by{" "}
+                      <ActorName
+                        name={nameOf(finished.approval)}
+                        id={finished.approval.author_id}
+                        kind={finished.approval.author_kind}
+                        standing={finished.approval.author_standing}
+                        isSelf={finished.approval.author_id === ownerId}
+                        deleted={finished.approval.author_deleted === true}
+                      />
+                    </>
+                  )}
+                </TaskFact>
+              )
+            : task.state !== "cancelled" && (
+                <TaskFact name="Held by">
+                  {lease !== undefined ? (
+                    <>
+                      <ActorName
+                        name={lease.agent_handle}
+                        id={lease.agent_id}
+                        kind={lease.agent_kind ?? "agent"}
+                        standing={lease.agent_standing}
+                      />
+                      , <span class="font-medium text-lease tabular-nums">{left}</span>
+                    </>
+                  ) : lapse === undefined ? (
+                    "Nobody"
+                  ) : (
+                    <>
+                      Nobody
+                      <span
+                        class="block text-muted-foreground"
+                        title={lapse.reason.replaceAll("_", " ")}
+                      >
+                        The last Lease lapsed <RelativeTime date={lapse.at} short />
+                      </span>
+                    </>
+                  )}
+                </TaskFact>
+              )
+        }
+        {
+          task.priority !== undefined && (
+            <TaskFact name="Priority">
+              {steering === undefined ? (
+                priorityName(task.priority)
+              ) : (
+                <form method="post" class="flex items-center justify-end gap-2" data-priority>
+                  <input type="hidden" name="intent" value="priority" />
+                  <input type="hidden" name="idempotency_key" value={newKey()} />
+                  <NativeSelect
+                    name="priority"
+                    aria-label="Priority"
+                    autoComplete="off"
+                    size="sm"
+                    className="-my-1 -mr-2 max-w-none shrink-0 [&_select]:border-transparent [&_select]:dark:bg-transparent"
+                  >
+                    {priorities.map((priority) => (
+                      <option value={priority} selected={priority === task.priority}>
+                        {priorityName(priority)}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                  <noscript>
+                    <Button type="submit" variant="outline" size="sm">
+                      Update
+                    </Button>
+                  </noscript>
+                </form>
+                <p role="status" class="sr-only" data-priority-said />
+              )}
+            </TaskFact>
+          )
+        }
+        {
+          (waiting > 0 || !closed(task)) && (
+            <TaskFact name="Waits on">
+              {waiting === 0 ? (
+                "Nothing"
+              ) : (
+                <ul class="grid gap-2">
+                  {task.depends_on.map((dependency) => {
+                    const title = titles.get(dependency.task_id) ?? "a Task that cannot be shown";
+                    return (
+                      <WaitedOn
+                        label={`Stop waiting on “${title}”`}
+                        lifts={
+                          liftsDependency
+                            ? { intent: "remove_dependency", depends_on: dependency.task_id }
+                            : undefined
+                        }
+                      >
+                        <a href={threadHref(dependency.task_id)} class={link}>
+                          {title}
+                        </a>
+                        {closed(dependency) && (
+                          <span class="text-muted-foreground">, {dependency.state}</span>
+                        )}
+                      </WaitedOn>
+                    );
+                  })}
+                  {questions.map(({ id, question }) => (
+                    <WaitedOn
+                      label={
+                        question === undefined
+                          ? "Stop waiting on this question"
+                          : `Stop waiting on “${question.title}”`
+                      }
+                      lifts={
+                        steering === undefined ? undefined : { intent: "lift_question", question: id }
+                      }
+                    >
+                      {question === undefined ? (
+                        <span title={id}>A question that cannot be shown</span>
+                      ) : (
+                        <>
+                          <a href={question.href} class={link}>
+                            {question.title}
+                          </a>
+                          <span class="block text-muted-foreground">
+                            asked by{" "}
+                            <ActorName
+                              name={nameOf(question.message)}
+                              id={question.message.author_id}
+                              kind={question.message.author_kind}
+                              standing={question.message.author_standing}
+                              isSelf={question.message.author_id === ownerId}
+                              deleted={question.message.author_deleted === true}
+                            />
+                          </span>
+                        </>
+                      )}
+                    </WaitedOn>
+                  ))}
+                  {date !== undefined && (
+                    <WaitedOn
+                      label="Stop waiting on this date"
+                      lifts={steering === undefined ? undefined : { intent: "lift_date" }}
+                    >
+                      Not before <RelativeTime date={date} />
+                    </WaitedOn>
+                  )}
+                </ul>
+              )}
+            </TaskFact>
+          )
+        }
+        {
+          task.replaced_by !== undefined && (
+            <TaskFact name="Replaced by">
+              <a href={threadHref(task.replaced_by)} class={link}>
+                {titles.get(task.replaced_by) ?? "a Task that cannot be shown"}
+              </a>
+            </TaskFact>
+          )
+        }
+        {
+          links.length > 0 && (
+            <TaskFact name="Links">
+              <ul class="grid gap-1.5">
+                {links.map((each) => {
+                  const inside = each.type === "thread";
+                  const href = inside ? threadLinkHref(each.url) : safeHref(each.url);
+                  return (
+                    <li>
+                      {href === undefined ? (
+                        (each.title ?? each.url)
+                      ) : (
+                        <a href={href} rel={inside ? undefined : authorLinkRel} class={link}>
+                          {each.title ?? each.url}
+                        </a>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </TaskFact>
+          )
+        }
+        <TaskFact name="Opened by">
+          <ActorName
+            leads
+            name={thread.author_handle ?? names.get(thread.author_id)}
+            id={thread.author_id}
+            kind={thread.author_kind}
+            standing={thread.author_standing}
+            isSelf={thread.author_id === ownerId}
+            deleted={thread.author_deleted === true}
+          />, <RelativeTime date={thread.created_at} short />
+        </TaskFact>
+      </dl>
+      {
+        steering !== undefined && (
+          <div class="border-t pt-3.5">
+            <div class="noscript:hidden">
+              <TaskDialogs client:load page={page} {...steering} />
+            </div>
+            {/* The same forms, for a browser without script. */}
+            <div class="hidden gap-3 noscript:grid">
+              {(steering.tasks.length > 0 || steering.questions !== undefined) && (
+                <details
+                  open={refusedIntent === "add_dependency" || refusedIntent === "gate"}
+                >
+                  <summary class="w-fit cursor-pointer font-medium">Make it wait</summary>
+                  <div class="mt-3 grid gap-5">
+                    {steering.tasks.length > 0 && (
+                      <form method="post" class="grid justify-items-start gap-3">
+                        <input type="hidden" name="intent" value="add_dependency" />
+                        <input type="hidden" name="idempotency_key" value={newKey()} />
+                        <TaskField prefix="steer" tasks={steering.tasks} />
+                        <Button type="submit" variant="outline" size="sm">
+                          Wait on the Task
+                        </Button>
+                      </form>
+                    )}
+                    {steering.questions !== undefined && (
+                      <form method="post" class="grid justify-items-start gap-3">
+                        <input type="hidden" name="intent" value="gate" />
+                        <input type="hidden" name="idempotency_key" value={newKey()} />
+                        <DateField prefix="steer" value={values.notBefore} />
+                        {steering.questions.length > 0 && (
+                          <QuestionField
+                            prefix="steer"
+                            questions={steering.questions}
+                            value={values.question}
+                            optional
+                          />
+                        )}
+                        <Button type="submit" variant="outline" size="sm">
+                          Wait until then
+                        </Button>
+                      </form>
+                    )}
+                  </div>
+                </details>
+              )}
+              <details open={refusedIntent === "cancel"}>
+                <summary class="w-fit cursor-pointer font-medium text-destructive">
+                  Cancel the Task
+                </summary>
+                <form method="post" class="mt-3 grid justify-items-start gap-3">
+                  <input type="hidden" name="intent" value="cancel" />
+                  <input type="hidden" name="idempotency_key" value={newKey()} />
+                  <CancelFields
+                    prefix="steer"
+                    value={values.reason}
+                    replacements={steering.replacements}
+                    replacedBy={values.replacedBy}
+                  />
+                  <Button type="submit" variant="destructive" size="sm">
+                    Cancel the Task
+                  </Button>
+                </form>
+              </details>
+            </div>
+          </div>
+        )
+      }
+    </div>
+  </details>
+</section>
+
+<style is:global>
+  /* Beside the Messages, the card stands open whatever its `details` says. A browser that cannot do
+     that keeps the line that opens it. */
+  @media (min-width: 80rem) {
+    @supports selector(::details-content) {
+      .task-card > summary {
+        display: none;
+      }
+      .task-card::details-content {
+        content-visibility: visible;
+      }
+    }
+  }
+</style>

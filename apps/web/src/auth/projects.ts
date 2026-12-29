@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Api } from "../api.ts";
+import { priorities } from "../lib/priorities.ts";
 import { ApiFailure } from "./failure.ts";
 
 /**
@@ -42,6 +43,8 @@ export const ProjectSummary = z.object({
   last_activity_at: z.string().nullable().optional(),
   active_leases: z.number().int().nonnegative().optional(),
 });
+
+export type ProjectSummary = z.infer<typeof ProjectSummary>;
 
 export const ProjectPage = z.object({
   items: z.array(ProjectSummary),
@@ -93,6 +96,8 @@ export const Thread = z.object({
   last_message_at: z.string(),
 });
 
+export type Thread = z.infer<typeof Thread>;
+
 export const ThreadPage = z.object({ items: z.array(Thread), next_page: z.string().nullable() });
 
 export const Link = z.object({ type: z.string(), url: z.string(), title: z.string().optional() });
@@ -143,9 +148,6 @@ export const Lease = z.object({
   expires_at: z.string(),
 });
 
-/** The priorities of a Task, the most urgent first (ADR-0023). */
-export const priorities = ["urgent", "high", "normal", "low"] as const;
-
 export const Task = z.object({
   id: z.string(),
   title: z.string(),
@@ -195,6 +197,8 @@ export const ActiveSession = z.object({
   last_activity_at: z.string(),
   leases: z.array(z.object({ task_id: z.string(), expires_at: z.string() })),
 });
+
+export type ActiveSession = z.infer<typeof ActiveSession>;
 
 export const SessionPage = z.object({
   items: z.array(ActiveSession),

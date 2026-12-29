@@ -10,8 +10,9 @@ import type { TaskValues } from "../../../auth/tasks.ts";
 import { keyOf, madeId, newKey, writeAsOwner } from "../../../auth/writes.ts";
 import type { WriteRefused } from "../../../auth/writes.ts";
 import NotFound from "../../../components/NotFound.astro";
-import TaskForm from "../../../components/TaskForm.astro";
+import Refusal from "../../../components/Refusal.astro";
 import AppPage from "../../../layouts/AppPage.astro";
+import { TaskForm } from "@/components/batzar/task-fields";
 
 // Rendered for each request: the form that creates a Task, for a browser without script. The dialog
 // of the Project's page sends its form here too, and is answered in JSON.
@@ -63,10 +64,7 @@ const active =
 
 {
   project === undefined ? (
-    <NotFound
-      title="No such Project"
-      description="This address leads to no Project of your Workspaces."
-    />
+    <NotFound what="Project" email={signedIn.session.owner.email} />
   ) : (
     <AppPage
       title="New Task"
@@ -76,12 +74,19 @@ const active =
         { name: "New Task", path: `/projects/${project.id}/new-task` },
       ]}
     >
-      <div class="mt-6 max-w-2xl">
+      <p slot="lead">An Agent takes it, and closes it with a result.</p>
+      <div class="mt-6 grid max-w-2xl gap-4">
+        {refused !== undefined && <Refusal refused={refused} />}
         <TaskForm
+          client:load
           values={values}
           idempotencyKey={idempotencyKey}
-          candidates={active?.tasks ?? []}
-          refused={refused}
+          candidates={(active?.tasks ?? []).map(({ id: taskId, title, state }) => ({
+            id: taskId,
+            title,
+            state,
+          }))}
+          cancels={`/projects/${project.id}`}
         />
       </div>
     </AppPage>

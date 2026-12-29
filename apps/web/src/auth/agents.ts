@@ -34,6 +34,8 @@ export type OwnedAgent = z.infer<typeof OwnedAgent>;
 /** A Project as `GET /auth/agents` lists it, with its last write and active Leases. */
 export const OwnedProject = z.object({
   id: z.string(),
+  /** Its Workspace; optional while an older API answers. */
+  workspace_id: z.string().optional(),
   slug: z.string(),
   name: z.string(),
   /** When the last write in the Project happened; optional while an older API answers. */
@@ -54,6 +56,11 @@ export const AgentsPage = z.object({
 });
 
 export type AgentsPage = z.infer<typeof AgentsPage>;
+
+/** Whether the Owner has an Agent of their own: claimed, and not revoked. */
+export function ownsAgent(page: AgentsPage): boolean {
+  return page.agents.some((agent) => agent.revoked_at === null);
+}
 
 /** The signed-in Owner's Agents, asked of the API with the Owner's cookies. */
 export async function readAgents(api: Api, request: Request): Promise<AgentsPage> {

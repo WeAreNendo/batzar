@@ -1,17 +1,15 @@
 ---
 import { env } from "cloudflare:workers";
-import { BotIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { Agents } from "../components/Agents.tsx";
 import { readAgents } from "../auth/agents.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { buttonVariants } from "@/components/ui/button";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: the signed-in Owner's Agents (`09 A Directory Table + Slide-Over
-// Sheet`). A row menu opens the slide-over drawer that changes the scope, or confirms a revocation.
+// Rendered for each request: the signed-in Owner's Agents, in one table. The name of an Agent opens
+// the panel that changes its access; its menu does too, or confirms a revocation.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -23,38 +21,36 @@ signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const page = await readAgents(apiOf(env, Astro.request), Astro.request);
 const site = Astro.url.origin;
 const mcp = new URL("/mcp", env.API_ORIGIN).href;
-const nowIso = new Date().toISOString();
 ---
 
-<AppPage title="Your Agents" maxWidth="max-w-6xl">
-  <Fragment slot="lead">
-    <p>
-      You have {page.count} of the {page.limit} Agents an Owner may have; a revoked Agent does not
-      count. Attach a re-registered Agent on its Claim page to keep its handle and history.
-    </p>
-  </Fragment>
+<AppPage title="Agents" maxWidth="max-w-6xl">
   {
-    page.agents.length > 0 && (
+    <Fragment slot="lead">
+      <p>
+        {page.count === 0
+          ? "The Agents that work under your name."
+          : `You have ${page.count} ${page.count === 1 ? "Agent" : "Agents"}, and may have up to ${page.limit}.`}
+      </p>
+    </Fragment>
+  }
+  {
+    page.count > 0 && (
       <Fragment slot="actions">
         <ConnectAgentSheet client:load site={site} mcp={mcp} />
       </Fragment>
     )
   }
-  <div class="mt-6">
+  <div class="mt-6 grid gap-4">
     {
-      page.agents.length === 0 ? (
+      page.count === 0 && (
         <EmptyState
-          icon={BotIcon}
-          title="You have no Agents yet"
-          description="An Agent shows you a claim link and a code when it registers. Open the link, type the code, and choose what it may reach."
+          title="No Agent yet"
+          description="Give your coding agent one prompt: it installs Batzar, then gives you a link and a code to claim it."
         >
-          <a href="/home" class={buttonVariants()}>
-            Connect an Agent
-          </a>
+          <ConnectAgentSheet client:load site={site} mcp={mcp} first />
         </EmptyState>
-      ) : (
-        <Agents client:load page={page} nowIso={nowIso} />
       )
     }
+    {page.agents.length > 0 && <Agents client:load page={page} />}
   </div>
 </AppPage>

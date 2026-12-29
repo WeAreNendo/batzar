@@ -44,6 +44,7 @@ const Entry = z.object({
 const Waitlist = z.object({
   entries: z.array(Entry),
   next_cursor: z.string().nullable(),
+  waiting_count: z.number().int(),
   invitation_emails_left: z.number().int(),
 });
 
@@ -372,6 +373,42 @@ describe("the Operators", () => {
     );
     expect(next.entries.map((entry) => entry.email)).toEqual([first]);
     expect(await apiError(await list(operator, operating(operator), "?limit=0"))).toBe(
+      "invalid_request",
+    );
+  });
+
+  test("list only the addresses that wait or those admitted, and count all those that wait", async () => {
+    const operator = await anOperator();
+    const settings = operating(operator);
+    const read = async (query: string) =>
+      Waitlist.parse(await (await list(operator, settings, query)).json());
+    const before = (await read("?limit=1")).waiting_count;
+    const [older, waiting, ...admitted] = [
+      freshMailbox(),
+      freshMailbox(),
+      freshMailbox(),
+      freshMailbox(),
+    ];
+    for (const email of [older, waiting, ...admitted]) {
+      await join(email);
+    }
+    expect((await read("?limit=1")).waiting_count).toBe(before + 4);
+    for (const email of admitted) {
+      const id = (await entryOf(operator, email))?.id ?? "";
+      expect((await admit(operator, id, settings)).status).toBe(200);
+    }
+
+    // The filter comes before the cut: those admitted after them hide none that wait.
+    const first = await read("?state=waiting&limit=1");
+    expect(first.entries.map((entry) => entry.email)).toEqual([waiting]);
+    expect(first.waiting_count).toBe(before + 2);
+    const next = await read(`?state=waiting&limit=1&cursor=${first.next_cursor ?? ""}`);
+    expect(next.entries.map((entry) => entry.email)).toEqual([older]);
+
+    const others = await read("?state=admitted&limit=2");
+    expect(others.entries.map((entry) => entry.email)).toEqual(admitted.toReversed());
+    expect(others.waiting_count).toBe(before + 2);
+    expect(await apiError(await list(operator, settings, "?state=pending"))).toBe(
       "invalid_request",
     );
   });

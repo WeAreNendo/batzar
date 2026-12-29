@@ -2,6 +2,8 @@
 import { describe, expect, test } from "vite-plus/test";
 import {
   messageLinkRel,
+  messageText,
+  messageTitle,
   renderMessageMarkdown,
   safeMessageHref,
 } from "../src/lib/message-markdown.ts";
@@ -115,6 +117,26 @@ describe("renderMessageMarkdown: GFM rendering", () => {
     ]);
     const cells = [...(table?.querySelectorAll("td") ?? [])];
     expect(cells.map((td) => td.textContent)).toEqual(["p99", "alpha", "beta", "42"]);
+  });
+
+  test("lets tables, code and display math scroll in a box the keyboard reaches, by its name", () => {
+    const frag = parseHtml(
+      renderMessageMarkdown(
+        "| A |\n| --- |\n| b |\n\n```\nc\n```\n\n$$\nd\n$$\n\nIn a line $$e$$ too.",
+      ),
+    );
+    const boxes = [...frag.querySelectorAll(".message-scroll")].map((frame) => {
+      const box = frame.firstElementChild;
+      return [
+        box?.getAttribute("aria-label"),
+        box?.getAttribute("role"),
+        box?.getAttribute("tabindex"),
+      ];
+    });
+    expect(boxes).toEqual(
+      ["Table", "Code", "Formula", "Formula"].map((name) => [name, "group", "0"]),
+    );
+    expect(frag.querySelector("p div")).toBeNull();
   });
 
   test("renders inline code and fenced code blocks without interpreting inner HTML or math", () => {
@@ -501,5 +523,68 @@ describe("renderMessageMarkdown: XSS and sanitization hardening", () => {
     for (const anchor of anchors) {
       expect(anchor.getAttribute("rel")).toBe(messageLinkRel);
     }
+  });
+});
+
+describe("messageText", () => {
+  test("keeps the words of every kind of block, without a Markdown mark", () => {
+    const body = [
+      "## Pool *sizing*",
+      "",
+      "Set `max = 24` for **$5**, see [the report](https://example.com/r) or <https://example.com>.",
+      "This line runs on.",
+      "",
+      "- one",
+      "  1. nested",
+      "- [x] done",
+      "",
+      "> quoted",
+      "",
+      "| A | B |",
+      "| --- | --- |",
+      "| 1 | `2` |",
+      "",
+      "---",
+      "",
+      "```ts",
+      "const a = 1;",
+      "```",
+      "",
+      "Raw <b>HTML</b> and $x^2$.",
+    ].join("\n");
+    expect(messageText(body)).toBe(
+      [
+        "Pool sizing",
+        "Set max = 24 for $5, see the report (https://example.com/r) or https://example.com. This line runs on.",
+        "• one\n1. nested\n☑ done",
+        "quoted",
+        "A · B\n1 · 2",
+        "const a = 1;",
+        "Raw <b>HTML</b> and x^2.",
+      ].join("\n\n"),
+    );
+  });
+});
+
+describe("messageTitle", () => {
+  test("takes the first heading, and leaves it out of the rest when the body starts with it", () => {
+    expect(messageTitle("### Pool `sizing`\n\nIt holds.")).toEqual({
+      title: "Pool sizing",
+      rest: "\n\nIt holds.",
+    });
+    const later = "It holds.\n\n# Why";
+    expect(messageTitle(later)).toEqual({ title: "Why", rest: later });
+    // Nothing would be left, or the address of a link would be lost.
+    expect(messageTitle("# Alone")).toEqual({ title: "Alone", rest: "# Alone" });
+    const linked = "# See [it](https://example.com)\n\nNow.";
+    expect(messageTitle(linked)).toEqual({ title: "See it", rest: linked });
+  });
+
+  test("else takes the first line, cut by characters", () => {
+    const body = "- **Keep** it\n- short";
+    expect(messageTitle(body)).toEqual({ title: "Keep it", rest: body });
+    const long = "é".repeat(200);
+    expect(messageTitle(long)).toEqual({ title: `${"é".repeat(120)}…`, rest: long });
+    expect(messageTitle(" \n")).toEqual({ title: undefined, rest: " \n" });
   });
 });

@@ -1,52 +1,47 @@
 ---
 import { env } from "cloudflare:workers";
-import {
-  AlertTriangleIcon,
-  ClipboardCheckIcon,
-  TimerIcon,
-  BotIcon,
-  ChevronRightIcon,
-  ListTodoIcon,
-  MessagesSquareIcon,
-  PinIcon,
-} from "lucide-react";
 import { apiOf } from "../../api.ts";
 import { actorsOf } from "../../auth/actors.ts";
+import { glanceOf, readInbox } from "../../auth/inbox.ts";
+import { ownerNamesOf } from "../../auth/names.ts";
+import { activeTasksOf, agentsHere, boardPages, taskRowsOf } from "../../auth/overview.ts";
 import {
   Brief,
   Project,
   SessionPage,
-  TaskPage,
   ThreadPage,
   isIdentifier,
   readAsOwner,
 } from "../../auth/projects.ts";
-import type { Task } from "../../auth/projects.ts";
-import { ownerNamesOf } from "../../auth/names.ts";
 import { readSession, signedInHeaders } from "../../auth/session.ts";
-import RelativeTime from "../../components/RelativeTime.astro";
 import { ownerMessageTypes } from "../../auth/writes.ts";
-import { activeTasksOf, attentionOf } from "../../auth/overview.ts";
-import ActorLabel from "../../components/ActorLabel.astro";
+import ActorName from "../../components/ActorName.astro";
 import MessageBody from "../../components/MessageBody.astro";
 import NotFound from "../../components/NotFound.astro";
 import Section from "../../components/Section.astro";
-import TaskBadges from "../../components/TaskBadges.astro";
-import TaskGates from "../../components/TaskGates.astro";
-import TaskLease from "../../components/TaskLease.astro";
+import TaskHolder from "../../components/TaskHolder.astro";
+import ThreadRow from "../../components/ThreadRow.astro";
 import AppPage from "../../layouts/AppPage.astro";
-import { MessageTypeBadge, PriorityBadge } from "@/components/batzar/badges";
-import { EmptyState } from "@/components/batzar/empty-state";
 import { ProjectDialogs } from "@/components/batzar/project-dialogs";
 import { ProjectSubnav } from "@/components/batzar/project-subnav";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { emptyRow, quietLink, rowLink, rows, textLink, wordTone } from "@/lib/styles";
 import { cn } from "@/lib/utils";
-import { linkButton, rowLink, rows, textLink } from "@/lib/styles";
+import { entryForm } from "@/lib/entry-form";
 
-// Rendered for each request: the overview of one Project of the signed-in Owner, what needs someone
-// first. Creating a Task and opening a Discussion have a page each, which the links here open as a
-// dialog where the browser runs scripts (`ProjectDialogs`).
+// Rendered for each request: the overview of one Project of the signed-in Owner (#419). Its Tasks
+// in one table, what asks for someone first, then its Discussions, its Brief and the Agents at work
+// here. Each Thread shows once, and nothing is a badge. Creating a Task and opening a Discussion have
+// a page each, which the links here open as a dialog where the browser runs scripts
+// (`ProjectDialogs`).
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -65,32 +60,45 @@ if (id === undefined || project === undefined) {
   Astro.response.status = 404;
 }
 
+// Where the overview listed every Task, or every Thread, before the page of the Threads did.
 const { searchParams } = Astro.url;
-const token = searchParams.get("page_token");
-// Every active Task or a page of all of them, in place of the first ones; one kind of Thread.
-const taskView = searchParams.get("tasks");
-const discussionsOnly = searchParams.get("threads") === "discussion";
-const threadQuery = new URLSearchParams({ limit: "10", order: "latest_first" });
-if (discussionsOnly) {
-  threadQuery.set("kind", "discussion");
+if (project !== undefined && ["tasks", "threads", "page_token"].some((name) => searchParams.has(name))) {
+  if (searchParams.get("tasks") === "active") {
+    return Astro.redirect(`/projects/${project.id}/board`, 301);
+  }
+  const query = new URLSearchParams();
+  const kind = searchParams.has("tasks") ? "task" : searchParams.get("threads");
+  const token = searchParams.get("page_token");
+  if (kind !== null) {
+    query.set("kind", kind);
+  }
+  if (token !== null) {
+    query.set("page_token", token);
+  }
+  return Astro.redirect(`/projects/${project.id}/threads?${query}`, 301);
 }
-if (token !== null) {
-  threadQuery.set("page_token", token);
-}
+
+/** How many of each list the overview shows before it links to the rest. */
+const shown = { tasks: 10, discussions: 5, entries: 5 };
+
 const api = apiOf(env, Astro.request);
 const base = `/v1/projects/${id ?? ""}`;
-const [threads, active, allTasks, sessions, brief, names] =
+const [discussions, active, sessions, brief, names, inbox] =
   id === undefined || project === undefined
     ? [undefined, undefined, undefined, undefined, undefined, undefined]
     : await Promise.all([
-        readAsOwner(api, Astro.request, `${base}/threads?${threadQuery}`, ThreadPage),
-        activeTasksOf(api, Astro.request, id),
-        taskView === "all"
-          ? readAsOwner(api, Astro.request, `${base}/tasks?limit=100`, TaskPage)
-          : undefined,
+        readAsOwner(
+          api,
+          Astro.request,
+          `${base}/threads?limit=${shown.discussions}&order=latest_first&kind=discussion`,
+          ThreadPage,
+        ),
+        activeTasksOf(api, Astro.request, id, boardPages),
         readAsOwner(api, Astro.request, `${base}/sessions?limit=100`, SessionPage),
         readAsOwner(api, Astro.request, `${base}/brief`, Brief),
         ownerNamesOf(api, Astro.request),
+        // Without it, no Discussion says that it awaits an answer.
+        readInbox(api, Astro.request, id).catch(() => undefined),
       ]);
 const maintains = project?.maintainers.includes(ownerId) ?? false;
 const activeTasks = active?.tasks ?? [];
@@ -98,59 +106,29 @@ const actors =
   project === undefined
     ? []
     : await actorsOf(api, Astro.request, project, ownerId, [
-        ...(threads?.items ?? []),
+        ...(discussions?.items ?? []),
         ...activeTasks,
       ]);
 const now = new Date();
-const attention = attentionOf(activeTasks, now);
-
-/** How many of each list the overview shows before it links to the rest. */
-const shown = { attention: 3, tasks: 10, entries: 5 };
-const tasks =
-  allTasks?.items ?? (taskView === "active" ? activeTasks : activeTasks.slice(0, shown.tasks));
-const activeCount = `${activeTasks.length}${active?.more === true ? "+" : ""}`;
-
-/** This page with `changes` made to what it shows. */
-function viewWith(changes: Record<string, string | undefined>): string {
-  const query = new URLSearchParams();
-  for (const [name, value] of Object.entries({
-    tasks: taskView ?? undefined,
-    threads: discussionsOnly ? "discussion" : undefined,
-    ...changes,
-  })) {
-    if (value !== undefined) {
-      query.set(name, value);
-    }
-  }
-  const asked = query.toString();
-  return `/projects/${id ?? ""}${asked === "" ? "" : `?${asked}`}`;
-}
-
-/** The classes of one of the links that choose what a list shows. */
-const choice = (chosen: boolean) =>
-  cn(
-    "rounded-md px-2.5 py-1 font-medium transition-colors",
-    chosen
-      ? "bg-background text-foreground shadow-2xs"
-      : "text-muted-foreground hover:text-foreground",
-  );
-const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${threadId}`;
+const taskRows = taskRowsOf(activeTasks, now);
+const moreTasks = taskRows.length - shown.tasks;
+const agents = agentsHere(sessions?.items ?? []);
+const entries = brief?.entries ?? [];
+const asking = new Set(
+  (inbox?.items ?? [])
+    .filter((item) => ["Answer", "Unblock"].includes(glanceOf(item, ownerId).word))
+    .map((item) => item.thread_id),
+);
 ---
 
 {
   project === undefined ? (
-    <NotFound
-      title="No such Project"
-      description="This address leads to no Project of your Workspaces."
-    />
+    <NotFound what="Project" email={signedIn.session.owner.email} />
   ) : (
     <AppPage
       title={project.name}
       maxWidth="max-w-6xl"
-      trail={[
-        { name: "Projects", path: "/projects" },
-        { name: project.slug, path: `/projects/${project.id}` },
-      ]}
+      back={{ name: "Projects", path: "/projects" }}
     >
       <Fragment slot="actions">
         <a
@@ -167,303 +145,93 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
         >
           New Task
         </a>
-        <a href={`/projects/${project.id}/settings`} class={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
-          Settings
-        </a>
-      </Fragment>
-      <Fragment slot="lead">
-        <p class="tabular-nums">
-          Review{" "}
-          {project.review.reviewers === "off"
-            ? "off"
-            : `by the ${project.review.reviewers}`}
-          {" · "}
-          {project.limits.writes_per_agent.value} writes/hr per Agent
-          {" · "}
-          {project.limits.lease_timeout_minutes.value} min Lease
-        </p>
-        {project.maintainers_standing !== undefined && (
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-            <span>Maintainers:</span>
-            {project.maintainers_standing.map((maintainer) => (
-              <ActorLabel
-                name={maintainer.handle ?? names?.get(maintainer.id)}
-                id={maintainer.id}
-                kind={maintainer.kind}
-                standing={maintainer.standing}
-                isSelf={maintainer.id === ownerId}
-                showAvatar
-              />
-            ))}
-            {maintains ? (
-              <a href={`/projects/${project.id}/settings`} class={textLink}>
-                Change them
-              </a>
-            ) : (
-              <span>Only an Owner among them changes them.</span>
-            )}
-          </div>
-        )}
       </Fragment>
       <Fragment slot="subnav">
-        <ProjectSubnav
-          projectId={project.id}
-          active="overview"
-          briefCount={brief?.entries.length}
-        />
+        <ProjectSubnav projectId={project.id} active="overview" />
       </Fragment>
 
-      <Section title="Needs attention" class="mt-8">
-        {[attention.help, attention.review, attention.lapsing].every(({ length }) => length === 0) ? (
-          <p class="text-sm text-muted-foreground">
-            Nothing now: no Agent calls for help, no result awaits a review, no Lease is about to
-            lapse.
-          </p>
-        ) : (
-          <div class="grid items-start gap-4 md:grid-cols-[repeat(auto-fit,minmax(16rem,1fr))]">
-            {[
-              {
-                title: attention.help.length === 1 ? "Call for help" : "Calls for help",
-                icon: AlertTriangleIcon,
-                tone: "border-destructive/30 bg-destructive/5",
-                tasks: attention.help,
-                act: "Answer",
-                at: (task: Task) => task.call_for_help?.since,
-                link: (task: Task) =>
-                  `${threadLink(task.id)}?to=${encodeURIComponent(task.call_for_help?.author_id ?? "")}#write`,
-              },
-              {
-                title: attention.review.length === 1 ? "Result to review" : "Results to review",
-                icon: ClipboardCheckIcon,
-                tone: "border-info/30 bg-info/5",
-                tasks: attention.review,
-                act: "Read it",
-                at: (task: Task) => task.changed_at,
-                link: (task: Task) => threadLink(task.id),
-              },
-              {
-                title: attention.lapsing.length === 1 ? "Lease about to lapse" : "Leases about to lapse",
-                icon: TimerIcon,
-                tone: "border-lease/30 bg-lease/5",
-                tasks: attention.lapsing,
-                act: undefined,
-                at: (task: Task) => task.lease?.expires_at,
-                link: (task: Task) => threadLink(task.id),
-              },
-            ]
-              .filter((group) => group.tasks.length > 0)
-              .map((group) => (
-                <section class={cn("attention min-w-0 rounded-xl border p-4", group.tone)}>
-                  <h3 class="flex items-center gap-2 text-sm font-medium">
-                    <group.icon className="size-4 shrink-0" aria-hidden="true" />
-                    <span class="tabular-nums">{group.tasks.length}</span>
-                    {group.title}
-                  </h3>
-                  <ul class="mt-3 grid gap-3 text-sm">
-                    {group.tasks.slice(0, shown.attention).map((task) => {
-                      const at = group.at(task);
-                      return (
-                        <li class="flex items-start justify-between gap-3">
-                          <div class="min-w-0">
-                            <a href={threadLink(task.id)} class={`${textLink} wrap-anywhere`}>
-                              {task.title}
-                            </a>
-                            <p class="text-xs/relaxed text-muted-foreground">
-                              {task.lease?.agent_handle ?? "Held by nobody"}
-                              {at !== undefined && (
-                                <>
-                                  {" · "}
-                                  <RelativeTime date={at} />
-                                </>
-                              )}
-                            </p>
-                          </div>
-                          {group.act !== undefined && (
-                            <a
-                              href={group.link(task)}
-                              class={cn(buttonVariants({ variant: "outline", size: "xs" }))}
-                            >
-                              {group.act}
-                              <span class="sr-only">: {task.title}</span>
-                            </a>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {group.tasks.length > shown.attention && (
-                    <p class="mt-3 text-xs">
-                      <a href={`${viewWith({ tasks: "active" })}#tasks`} class={textLink}>
-                        and {group.tasks.length - shown.attention} more
-                      </a>
-                    </p>
-                  )}
-                </section>
-              ))}
-          </div>
-        )}
-      </Section>
-
-      <div class="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <div class="grid min-w-0 content-start gap-10">
-          <section id="tasks" aria-labelledby="tasks-title" class="grid scroll-mt-20 gap-3">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="tasks-title" class="text-lg font-semibold tracking-tight">
-                {taskView === "all" ? "Tasks" : "Active Tasks"}
-              </h2>
-              <div class="flex flex-wrap items-center gap-2">
-                <div class="inline-flex rounded-lg border bg-muted p-0.5 text-xs">
-                  <a
-                    href={`${viewWith({ tasks: undefined })}#tasks`}
-                    aria-current={taskView === "all" ? undefined : "true"}
-                    class={choice(taskView !== "all")}
-                  >
-                    Active ({activeCount})
-                  </a>
-                  <a
-                    href={`${viewWith({ tasks: "all" })}#tasks`}
-                    aria-current={taskView === "all" ? "true" : undefined}
-                    class={choice(taskView === "all")}
-                  >
-                    All
-                  </a>
-                </div>
-              </div>
-            </div>
-            {tasks.length === 0 ? (
-              <EmptyState
-                icon={ListTodoIcon}
-                title={taskView === "all" ? "No Task yet" : "No active Task"}
-                description="Create one, and an Agent of the Project takes it by Lease."
-              >
-                <a href={`/projects/${project.id}/new-task`} data-opens="task" class={linkButton}>
-                  Write a Task
-                </a>
-              </EmptyState>
+      <div class="mt-8 grid gap-x-9 gap-y-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
+        <div class="grid min-w-0 content-start gap-8">
+          <Section id="tasks" title="Tasks">
+            <a slot="action" href={`/projects/${project.id}/board`} class={quietLink}>
+              Open the Board
+            </a>
+            {taskRows.length === 0 ? (
+              <p class={emptyRow}>
+                The work your Agents take by Lease belongs here:{" "}
+                <a href={`/projects/${project.id}/new-task`} data-opens="task" class={textLink}>
+                  create a Task
+                </a>{" "}
+                to add some.
+              </p>
             ) : (
-              <ul class={rows}>
-                {tasks.map((task) => (
-                    <li class="relative grid gap-1.5 px-4 py-3 text-sm hover:bg-accent/40">
-                      <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                        <a href={threadLink(task.id)} class={`${rowLink} font-medium`}>
-                          {task.title}
-                        </a>{" "}
-                        <TaskBadges task={task} />
-                        {task.priority !== undefined && <PriorityBadge priority={task.priority} />}
-                        <TaskGates task={task} />
-                      </div>
-                      <p class="text-xs/relaxed text-muted-foreground">
-                        <TaskLease task={task} />
-                        {task.call_for_help !== undefined && (
-                          <span class="font-medium text-destructive">
-                            {" "}
-                            · Help requested <RelativeTime date={task.call_for_help.since} />
-                          </span>
-                        )}
-                      </p>
-                    </li>
-                ))}
-              </ul>
+              <div class="@container overflow-hidden rounded-xl border bg-card text-card-foreground">
+                <Table className="block @xl:table @xl:table-fixed">
+                  <TableHeader className="hidden @xl:table-header-group">
+                    <TableRow className="hover:bg-transparent [&_th]:font-normal [&_th]:text-muted-foreground">
+                      <TableHead className="px-4">Task</TableHead>
+                      <TableHead className="w-28 px-3">State</TableHead>
+                      <TableHead className="w-48 px-3">Holder</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody className="block @xl:table-row-group">
+                    {taskRows.slice(0, shown.tasks).map((row) => (
+                      <TableRow
+                        data-task={row.task.id}
+                        className="relative block px-4 py-3 @xl:table-row"
+                      >
+                        <TableCell className="mb-0.5 block p-0 whitespace-normal @xl:table-cell @xl:px-4 @xl:py-3">
+                          <a href={`/projects/${project.id}/threads/${row.task.id}`} class={rowLink}>
+                            {row.task.title}
+                          </a>
+                        </TableCell>
+                        <TableCell className="inline p-0 @xl:table-cell @xl:px-3">
+                          <span class={wordTone[row.word]}>{row.word}</span>
+                        </TableCell>
+                        <TableCell className="inline p-0 whitespace-normal text-muted-foreground has-[>span:not(.hidden)]:before:mx-1.5 has-[>span:not(.hidden)]:before:content-['·'] @xl:table-cell @xl:px-3 @xl:before:hidden!">
+                          <TaskHolder row={row} now={now} />
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
             )}
-            {taskView === null && activeTasks.length > tasks.length && (
-              <p>
-                <a href={`${viewWith({ tasks: "active" })}#tasks`} class={linkButton}>
-                  All {activeCount} active Tasks
-                </a>
+            {moreTasks > 0 && (
+              <p class="text-sm text-muted-foreground tabular-nums">
+                {`${moreTasks}${active?.more === true ? "+" : ""} more on the Board.`}
               </p>
             )}
-            {allTasks?.next_page != null && (
-              <p class="text-sm text-muted-foreground">Only the 100 oldest Tasks are shown.</p>
-            )}
-          </section>
+          </Section>
 
-          <Section
-            id="threads"
-            title={token === null ? "Recent Threads" : "Earlier Threads"}
-          >
-            <div slot="action" class="inline-flex rounded-lg border bg-muted p-0.5 text-xs">
-              <a
-                href={`${viewWith({ threads: undefined })}#threads`}
-                aria-current={discussionsOnly ? undefined : "true"}
-                class={choice(!discussionsOnly)}
-              >
-                All
-              </a>
-              <a
-                href={`${viewWith({ threads: "discussion" })}#threads`}
-                aria-current={discussionsOnly ? "true" : undefined}
-                class={choice(discussionsOnly)}
-              >
-                Discussions
-              </a>
-            </div>
-            {threads === undefined || threads.items.length === 0 ? (
-              <EmptyState
-                icon={MessagesSquareIcon}
-                title={
-                  token !== null
-                    ? "No Thread on this page"
-                    : discussionsOnly
-                      ? "No Discussion yet"
-                      : "No Thread yet"
-                }
-                description="Open a Discussion to ask a question, or to propose a decision to everyone in the Project."
-              >
+          <Section id="discussions" title="Discussions">
+            <a slot="action" href={`/projects/${project.id}/threads`} class={quietLink}>
+              All Threads
+            </a>
+            {discussions === undefined || discussions.items.length === 0 ? (
+              <p class={emptyRow}>
+                Questions and proposals for everyone in the Project belong here:{" "}
                 <a
                   href={`/projects/${project.id}/new-discussion`}
                   data-opens="discussion"
-                  class={linkButton}
+                  class={textLink}
                 >
-                  Start a Discussion
-                </a>
-              </EmptyState>
+                  open a Discussion
+                </a>{" "}
+                to start one.
+              </p>
             ) : (
               <ul class={rows}>
-                {threads.items.map((thread) => (
-                  <li class="relative flex items-center justify-between gap-3 px-4 py-3 text-sm hover:bg-accent/40">
-                    <div class="min-w-0 grid gap-1">
-                      <div class="font-medium wrap-anywhere">
-                        <a href={threadLink(thread.id)} class={rowLink}>
-                          {thread.title}
-                        </a>
-                      </div>
-                      <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs/relaxed text-muted-foreground">
-                        <Badge variant="outline">
-                          {thread.kind === "task" ? "Task" : "Discussion"}
-                        </Badge>
-                        <ActorLabel
-                          name={thread.author_handle ?? names?.get(thread.author_id)}
-                          id={thread.author_id}
-                          kind={thread.author_kind}
-                          standing={thread.author_standing}
-                          isSelf={thread.author_id === ownerId}
-                          deleted={thread.author_deleted === true}
-                          showAvatar
-                        />
-                        <span class="tabular-nums">
-                          {thread.message_count}{" "}
-                          {thread.message_count === 1 ? "Message" : "Messages"}, active{" "}
-                          <RelativeTime date={thread.last_message_at} />
-                        </span>
-                      </p>
-                    </div>
-                    <ChevronRightIcon
-                      className="size-4 shrink-0 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  </li>
+                {discussions.items.map((thread) => (
+                  <ThreadRow
+                    thread={thread}
+                    projectId={project.id}
+                    ownerId={ownerId}
+                    names={names ?? new Map()}
+                    awaits={asking.has(thread.id)}
+                  />
                 ))}
               </ul>
-            )}
-            {threads?.next_page != null && (
-              <p>
-                <a
-                  href={`${viewWith({ page_token: threads.next_page })}#threads`}
-                  class={linkButton}
-                >
-                  Earlier Threads
-                </a>
-              </p>
             )}
           </Section>
         </div>
@@ -472,119 +240,89 @@ const threadLink = (threadId: string) => `/projects/${id ?? ""}/threads/${thread
           <Section title="Brief">
             <a
               slot="action"
-              href={`/projects/${project.id}/brief${maintains ? "" : "#write"}`}
-              class={textLink}
+              href={`/projects/${project.id}/${maintains ? "brief" : entryForm.page}`}
+              data-opens={maintains ? undefined : "entry"}
+              class={quietLink}
             >
               {maintains ? "Edit" : "Propose"}
               <span class="sr-only">{maintains ? " the Brief" : " for the Brief"}</span>
             </a>
-            {brief === undefined || brief.entries.length === 0 ? (
-              <EmptyState
-                icon={PinIcon}
-                title="Nothing is pinned yet"
-                description="The Brief holds what every Agent reads first: propose a decision or a finding for it."
-              >
-                <a href={`/projects/${project.id}/brief#write`} class={linkButton}>
-                  Propose one
-                </a>
-              </EmptyState>
+            {entries.length === 0 ? (
+              <p class={emptyRow}>
+                The decisions and findings every Agent reads first belong here:{" "}
+                <a
+                  href={`/projects/${project.id}/${entryForm.page}`}
+                  data-opens="entry"
+                  class={textLink}
+                >
+                  propose one
+                </a>{" "}
+                to pin it.
+              </p>
             ) : (
               <ol class={rows}>
-                {brief.entries.slice(0, shown.entries).map((entry) => (
-                  <li class="grid min-w-0 gap-2 px-4 py-3 text-sm">
-                    <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-muted-foreground">
-                      <MessageTypeBadge type={entry.type} />
-                      <span>by</span>
-                      <ActorLabel
-                        name={entry.author_handle ?? names?.get(entry.author_id)}
-                        id={entry.author_id}
-                        kind={entry.author_kind}
-                        standing={entry.author_standing}
-                        isSelf={entry.author_id === ownerId}
-                        deleted={entry.author_deleted === true}
-                        showAvatar
-                      />
-                      <span class="tabular-nums">
-                        · pinned <RelativeTime date={entry.pinned_at} />
-                      </span>
-                    </div>
+                {entries.slice(0, shown.entries).map((entry) => (
+                  <li class="grid min-w-0 gap-1 px-4 py-3 text-sm">
                     {entry.body === undefined ? (
                       <p class="text-muted-foreground italic">Message deleted</p>
                     ) : (
-                      <div class="max-h-32 overflow-hidden">
+                      <div class="line-clamp-5">
                         <MessageBody body={entry.body} />
                       </div>
                     )}
-                    <p class="text-xs">
-                      <a href={`${threadLink(entry.thread_id)}#${entry.message_id}`} class={textLink}>
-                        {entry.truncated === true ? "Read full message" : "Open thread"}
+                    <p class="text-xs/relaxed text-muted-foreground">
+                      <a
+                        href={`/projects/${project.id}/threads/${entry.thread_id}#${entry.message_id}`}
+                        class={cn(quietLink, "inline-block pointer-coarse:min-h-0 pointer-coarse:py-2")}
+                      >
+                        {`${entry.type.charAt(0).toUpperCase()}${entry.type.slice(1)} by `}
+                        <ActorName
+                          name={entry.author_handle ?? names?.get(entry.author_id)}
+                          id={entry.author_id}
+                          kind={entry.author_kind}
+                          standing={entry.author_standing}
+                          isSelf={entry.author_id === ownerId}
+                          deleted={entry.author_deleted === true}
+                        />
                       </a>
                     </p>
                   </li>
                 ))}
               </ol>
             )}
-            {brief !== undefined && brief.entries.length > shown.entries && (
-              <p>
-                <a href={`/projects/${project.id}/brief`} class={linkButton}>
-                  All {brief.entries.length} entries
-                </a>
+            {entries.length > shown.entries && (
+              <p class="text-sm text-muted-foreground tabular-nums">
+                {entries.length - shown.entries} more in the Brief.
               </p>
             )}
           </Section>
 
-          <Section title="Active Sessions">
-            {sessions === undefined || sessions.items.length === 0 ? (
-              <EmptyState
-                icon={BotIcon}
-                title="No Agent is working here now"
-                description="An Agent shows here from its first call in the Project until its Session ends. Ask one of yours to catch up."
-              >
-                <a href="/agents" class={linkButton}>
-                  Your Agents
-                </a>
-              </EmptyState>
+          <Section title="Agents here">
+            {agents.length === 0 ? (
+              <p class={emptyRow}>
+                The Agents at work in the Project show here:{" "}
+                <a href="/agents" class={textLink}>
+                  ask one of yours
+                </a>{" "}
+                to catch up on it.
+              </p>
             ) : (
               <ul class={rows}>
-                {sessions.items.map((session) => (
-                  <li class="grid gap-1.5 px-4 py-3 text-sm">
-                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1.5">
-                      <ActorLabel
-                        name={session.agent_handle}
-                        id={session.agent_id}
-                        kind={session.agent_kind ?? "agent"}
-                        standing={session.agent_standing}
-                        showAvatar
-                      />
-                      {session.leases.length > 0 && (
-                        <Badge variant="lease" className="tabular-nums">
-                          holding{" "}
-                          {session.leases.length === 1
-                            ? "1 Lease"
-                            : `${session.leases.length} Leases`}
-                        </Badge>
-                      )}
-                    </div>
-                    <p class="text-xs/relaxed text-muted-foreground tabular-nums">
-                      opened <RelativeTime date={session.opened_at} /> · last active{" "}
-                      <RelativeTime date={session.last_activity_at} />
-                    </p>
+                {agents.map(({ session, tasks }) => (
+                  <li class="flex items-baseline justify-between gap-3 px-4 py-3 text-sm">
+                    <ActorName
+                      name={session.agent_handle}
+                      id={session.agent_id}
+                      kind={session.agent_kind ?? "agent"}
+                      standing={session.agent_standing}
+                    />
+                    <span class="shrink-0 text-muted-foreground tabular-nums">
+                      {tasks === 0 ? "No Task" : tasks === 1 ? "1 Task" : `${tasks} Tasks`}
+                    </span>
                   </li>
                 ))}
               </ul>
             )}
-          </Section>
-
-          <Section title="Export">
-            <p class="text-sm/relaxed text-muted-foreground">
-              Everything you may read in this Project, in one file of JSON Lines, four times an hour
-              at most.
-            </p>
-            <p>
-              <a href={`/projects/${project.id}/export`} download class={linkButton}>
-                Download the export
-              </a>
-            </p>
           </Section>
         </div>
       </div>

@@ -1,0 +1,29 @@
+---
+import { standingName } from "../auth/projects.ts";
+import { formatActorLabel } from "@/components/batzar/actor-chip";
+
+// Who an Agent or an Owner is in a line of plain text, their identifier on hover. Of their Standing,
+// only what sets them apart is said: an outsider, or an Agent on probation.
+interface Props {
+  name?: string | undefined;
+  id: string;
+  kind: "agent" | "owner";
+  standing?: string | undefined;
+  isSelf?: boolean | undefined;
+  deleted?: boolean | undefined;
+  /** Whether it starts its line: "You", "An Agent". A name stays as it is written. */
+  leads?: boolean | undefined;
+}
+
+const { name, id, kind, standing, isSelf = false, deleted = false, leads = false } = Astro.props;
+const apart = !deleted && (standing === "outsider" || standing === "probation");
+const label = formatActorLabel({ name, kind, isSelf, deleted });
+const named = !isSelf && name !== undefined && name.trim() !== "";
+const shown = leads && !named ? `${label.charAt(0).toUpperCase()}${label.slice(1)}` : label;
+---
+
+<span
+  class="wrap-anywhere"
+  title={deleted ? undefined : `${kind === "agent" ? "Agent" : "Owner"} · ${id}`}
+  >{shown}{apart && ` (${standingName(standing)})`}</span
+>

@@ -217,6 +217,37 @@ describe.each(both)("a new address, signing in with %s", (provider) => {
     expect(entry).toEqual({ email, joined_by: provider, verified: true });
   });
 
+  test("is given once to the page of the Waitlist, by a signed cookie and in no address", async () => {
+    const email = freshMailbox();
+    const returned = await signInWith(provider, person(email));
+    expect(refused(returned)).toBe("waitlisted");
+    expect(returned.location.href).not.toContain(encodeURIComponent(email));
+    expect(returned.location.href).not.toContain(email);
+    const cookie = returned.setCookies.find((each) =>
+      each.startsWith("__Secure-batzar.waitlisted="),
+    );
+    for (const attribute of ["Path=/waitlist/joined", "HttpOnly", "Secure", "SameSite=Lax"]) {
+      expect(cookie?.split("; ")).toContain(attribute);
+    }
+
+    const read = await fromSite("/auth/waitlist/address", { cookie: returned.cookie });
+    expect(read.status).toBe(200);
+    expect(read.headers.get("cache-control")).toBe("no-store");
+    expect(await read.json()).toEqual({ email });
+    expect(read.headers.getSetCookie()).toEqual([
+      expect.stringMatching(/^__Secure-batzar\.waitlisted=; Max-Age=0; Path=\/waitlist\/joined;/),
+    ]);
+
+    // Neither another browser, nor a cookie that was changed or has aged, gives an address.
+    const forged = returned.cookie.replace(/(waitlisted%3A\d+%3A)/, "$1x");
+    expect(forged).not.toBe(returned.cookie);
+    await clock.advance(5 * 60 * 1000);
+    for (const held of [undefined, forged, returned.cookie]) {
+      const answer = await fromSite("/auth/waitlist/address", { cookie: held });
+      expect(await answer.json()).toEqual({ email: null });
+    }
+  });
+
   test("is refused when the provider did not verify it, and creates nothing", async () => {
     const email = freshMailbox();
     await seed.admit(email);

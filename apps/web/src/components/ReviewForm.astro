@@ -2,28 +2,40 @@
 import type { SteerValues } from "../auth/tasks.ts";
 import { newKey } from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
-import Choice from "./Choice.astro";
 import Refusal from "./Refusal.astro";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
-import { card, textLink } from "@/lib/styles";
+import { textLink } from "@/lib/styles";
 
-// The form an Owner reviews the result of a Task with. No verdict is chosen for them. It posts to
-// the page that shows it, at its own anchor, so that a refusal shows where the Owner was.
+// The form an Owner reviews the result of a Task with, in the card of that result, below it. No
+// verdict is chosen for them. It posts to the page that shows it, at its own anchor, so that a
+// refusal shows where the Owner was.
 interface Props {
   values: SteerValues;
   refused?: WriteRefused | undefined;
   /** Whether an approved Task returns to its holder, who lands the work, rather than being done. */
   returned: boolean;
+  /** The Agent that holds the Task, if one still does. */
+  holder?: string | undefined;
   /** The Message in which the Author corrected the result, and whether this page shows it. */
   correction?: { readonly id: string; readonly shown: boolean } | undefined;
 }
-const { values, refused, returned, correction } = Astro.props;
+const { values, refused, returned, holder, correction } = Astro.props;
+const verdicts = [
+  {
+    value: "approve",
+    title: "Approve",
+    means: returned
+      ? `The Task goes back to ${holder ?? "its holder"}, to land the work.`
+      : "The Task is done.",
+  },
+  { value: "request_changes", title: "Ask for changes", means: "The Task goes back to work." },
+] as const;
 ---
 
-<form id="review" method="post" action="#review" class={`${card} grid scroll-mt-20 gap-4`}>
-  <h3 class="font-medium">Review its result</h3>
+<form id="review" method="post" action="#review" class="grid scroll-mt-20 gap-4 border-t pt-4">
+  <h3 class="text-base font-semibold">Your review</h3>
   {refused !== undefined && <Refusal refused={refused} />}
   {
     correction !== undefined && (
@@ -39,26 +51,26 @@ const { values, refused, returned, correction } = Astro.props;
   }
   <input type="hidden" name="intent" value="review" />
   <input type="hidden" name="idempotency_key" value={newKey()} />
-  <FieldSet className="gap-2.5">
-    <FieldLegend variant="label">Your verdict</FieldLegend>
-    <Choice
-      type="radio"
-      name="verdict"
-      value="approve"
-      required
-      checked={values.verdict === "approve"}
-    >
-      {returned ? "Approve it: the Task goes back to its holder, to land the work" : "Approve it: the Task is done"}
-    </Choice>
-    <Choice
-      type="radio"
-      name="verdict"
-      value="request_changes"
-      required
-      checked={values.verdict === "request_changes"}
-    >
-      Ask for changes: the Task goes back to work
-    </Choice>
+  <FieldSet className="gap-0">
+    <FieldLegend className="sr-only">Your verdict</FieldLegend>
+    {
+      verdicts.map(({ value, title, means }) => (
+        <label class="flex cursor-pointer items-start gap-2.5 py-1.5 text-sm/5 pointer-coarse:min-h-11">
+          <input
+            type="radio"
+            name="verdict"
+            value={value}
+            required
+            checked={values.verdict === value}
+            class="mt-0.5 size-4 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          />
+          <span class="flex min-w-0 flex-wrap gap-x-2.5">
+            <span class="font-medium">{title}</span>
+            <span class="text-muted-foreground">{means}</span>
+          </span>
+        </label>
+      ))
+    }
   </FieldSet>
   <Field>
     <FieldLabel htmlFor="steer-review">What you checked, or what to change</FieldLabel>
