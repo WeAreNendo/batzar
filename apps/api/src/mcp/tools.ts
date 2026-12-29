@@ -86,6 +86,10 @@ type Structured = NonNullable<CallToolResult["structuredContent"]>;
 /** A tool, as the endpoint registers it and the tests read it. */
 export interface Tool {
   readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  /** What it takes, the Session and the idempotency key included. */
+  readonly input: z.ZodObject;
   readonly effect: Effect;
   readonly operations: ReadonlyArray<Operation>;
   register(
@@ -123,14 +127,17 @@ function tool<Input extends z.ZodObject, Output extends z.ZodObject>(
   // Every write takes an idempotency key, except the one that opens a Session.
   const keyed = !spec.effect.readOnlyHint && spec.opensSession !== true;
   const Arguments = z.object({ session, idempotency_key: idempotencyKey });
+  const input: z.ZodObject = spec.input.extend(
+    keyed ? { session, idempotency_key: idempotencyKey } : { session },
+  );
   return {
     name: spec.name,
+    title: spec.title,
+    description: spec.description,
+    input,
     effect: spec.effect,
     operations: spec.operations,
     register(mcp, operations) {
-      const input: z.ZodObject = spec.input.extend(
-        keyed ? { session, idempotency_key: idempotencyKey } : { session },
-      );
       const output: z.ZodObject = spec.output;
       mcp.registerTool(
         spec.name,

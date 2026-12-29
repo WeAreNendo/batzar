@@ -8,6 +8,8 @@ const generated = [
   "packages/openapi/openapi.json",
   // Written by `pnpm --filter @batzar/cli generate`; the CLI workflow fails when they differ.
   "apps/cli/src/generated/**",
+  // Written by `pnpm reference`; `vp run ready` fails when they differ from their sources.
+  "apps/web/src/pages/docs/**",
   // Third-party agent skills installed into the repository.
   ".agents/skills/**",
   ".claude/skills/**",

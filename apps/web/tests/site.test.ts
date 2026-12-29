@@ -375,6 +375,9 @@ const sandboxPages = [
   ["container", "Any agent: a container"],
 ] as const;
 
+/** The pages of the reference, which `pnpm reference` generates. */
+const referencePages = ["/docs/cli", "/docs/mcp", "/docs/api"] as const;
+
 /** The URL of the script that hydrates the first island of the home page. */
 async function islandScript(site: Site): Promise<string> {
   const html = await (await get(site, "/")).text();
@@ -556,6 +559,7 @@ describe("the website, before the public launch", () => {
         ...sandboxPages.map(([page]) => `https://batzar.io/sandbox/${page}.md`),
         "https://batzar.io/index.md",
         "https://batzar.io/docs.md",
+        ...referencePages.map((page) => `https://batzar.io${page}.md`),
         "https://batzar.io/sign-in.md",
         ...useCaseSlugs.map((slug) => `https://batzar.io/use-cases/${slug}.md`),
       ]),
@@ -746,6 +750,7 @@ describe("the website, before the public launch", () => {
       "<title>Docs · Batzar</title>",
       "Set up Batzar for a project",
       "Run an Agent in a Sandbox",
+      ...referencePages.map((page) => `href="${page}"`),
       'href="https://api.batzar.io/auth.md"',
       'href="/llms.txt"',
     ]) {
@@ -767,6 +772,7 @@ describe("the website, before the public launch", () => {
       ["/owner", "/owner"],
       ["/sandbox", "/sandbox"],
       ...sandboxPages.map(([page]) => [`/sandbox/${page}`, `/sandbox/${page}`] as const),
+      ...referencePages.map((page) => [page, page] as const),
     ] as const;
     for (const [path, current] of pages) {
       const html = await (await get(site, path)).text();
@@ -797,6 +803,42 @@ describe("the website, before the public launch", () => {
     const codex = await (await get(site, "/sandbox/codex")).text();
     expect(codex).toMatch(/href="\/sandbox\/claude-code" rel="prev"/);
     expect(codex).toMatch(/href="\/sandbox\/antigravity-cli" rel="next"/);
+  });
+
+  test("serves the reference of the CLI, the MCP server and the API, each with its version and its entries first", async () => {
+    const versionOf = async (app: string) =>
+      z
+        .object({ version: z.string() })
+        .parse(JSON.parse(await readFile(join(root, `../${app}/package.json`), "utf8"))).version;
+    const versions = {
+      "/docs/cli": await versionOf("cli"),
+      "/docs/mcp": await versionOf("api"),
+      "/docs/api": await versionOf("api"),
+    };
+    for (const page of referencePages) {
+      const twin = await (await get(site, `${page}.md`)).text();
+      const [intro = "", list = ""] = twin.split("\n## ");
+      expect(intro, page).toContain(versions[page]);
+      const html = await (await get(site, page)).text();
+      // Every entry, a heading of the third level, is linked from the list at the top.
+      const entries = [...html.matchAll(/<h3 id="([^"]+)">/g)].map((match) => match[1]);
+      const listed = [...list.matchAll(/^\s*- \[[^\]]+\]\(#([^)]+)\)/gm)].map((match) => match[1]);
+      expect(entries.length, page).toBeGreaterThan(20);
+      expect(listed, page).toEqual(entries);
+      // And every link to a part of the page leads somewhere.
+      for (const [, anchor] of html.matchAll(/href="#([^"]+)"/g)) {
+        expect(html, `${page}#${anchor}`).toContain(`id="${anchor}"`);
+      }
+    }
+    const document = z
+      .object({ paths: z.record(z.string(), z.record(z.string(), z.unknown())) })
+      .parse(JSON.parse(await readFile(join(root, "../../packages/openapi/openapi.json"), "utf8")));
+    const api = await (await get(site, "/docs/api.md")).text();
+    for (const [path, methods] of Object.entries(document.paths)) {
+      for (const method of Object.keys(methods)) {
+        expect(api).toContain(`\n\`${method.toUpperCase()} ${path}\`\n`);
+      }
+    }
   });
 
   test("gives a person the instructions to copy before anything written for an agent", async () => {
@@ -851,6 +893,7 @@ describe("the website, before the public launch", () => {
       new Set([
         "https://batzar.io/",
         "https://batzar.io/docs",
+        ...referencePages.map((page) => `https://batzar.io${page}`),
         "https://batzar.io/setup",
         "https://batzar.io/owner",
         "https://batzar.io/sandbox",

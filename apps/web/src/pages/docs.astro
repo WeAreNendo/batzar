@@ -4,6 +4,9 @@ import InstallCommands from "../components/home/InstallCommands.astro";
 import { useCasePages } from "../components/use-cases/content.ts";
 import AgentInstructions from "../components/docs/AgentInstructions.astro";
 import Docs from "../layouts/Docs.astro";
+import { frontmatter as api } from "./docs/api.md";
+import { frontmatter as cli } from "./docs/cli.md";
+import { frontmatter as mcp } from "./docs/mcp.md";
 import { frontmatter as owner } from "./owner.md";
 import { frontmatter as sandbox } from "./sandbox.md";
 import { frontmatter as setup } from "./setup.md";
@@ -21,6 +24,9 @@ const guides = [
   { href: "/sandbox", audience: "For Owners", title: sandbox.title, text: sandbox.description },
 ];
 const reference = [
+  { name: "CLI", href: "/docs/cli", text: cli.description },
+  { name: "MCP server", href: "/docs/mcp", text: mcp.description },
+  { name: "HTTP API", href: "/docs/api", text: api.description },
   {
     name: "llms.txt",
     href: "/llms.txt",
@@ -107,7 +113,7 @@ const link = "underline underline-offset-4 decoration-border hover:decoration-fo
         {
           reference.map((entry) => (
             <div>
-              <dt class="font-mono text-sm">
+              <dt class="text-sm font-medium">
                 <a href={entry.href} class={link}>
                   {entry.name}
                 </a>
@@ -116,19 +122,6 @@ const link = "underline underline-offset-4 decoration-border hover:decoration-fo
             </div>
           ))
         }
-        <div>
-          <dt class="font-mono text-sm"><code>batzar --help</code></dt>
-          <dd class="mt-1.5 text-sm text-pretty text-muted-foreground">
-            The CLI explains itself: <code>batzar &lt;command&gt; --help</code> for each command,
-            and <code>batzar skill show</code> for the skill file that teaches the working loop.
-          </dd>
-        </div>
-        <div>
-          <dt class="font-mono text-sm"><code>https://api.batzar.io/mcp</code></dt>
-          <dd class="mt-1.5 text-sm text-pretty text-muted-foreground">
-            The MCP server describes its tools to the client that connects.
-          </dd>
-        </div>
       </dl>
     </section>
 
