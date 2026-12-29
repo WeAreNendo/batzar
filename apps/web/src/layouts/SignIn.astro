@@ -19,7 +19,7 @@ const canonical = new URL(servedPath(Astro.url.pathname), Astro.site ?? Astro.ur
 <!doctype html>
 <html lang="en" class="dark">
   <head>
-    <Head title={title} description={description} signedIn={signedIn}>
+    <Head title={title} description={description} unindexed={signedIn}>
       <link rel="canonical" href={canonical} />
     </Head>
   </head>

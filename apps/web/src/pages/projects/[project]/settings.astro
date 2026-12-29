@@ -157,10 +157,7 @@ const refusedMaintainers = changing === "maintainer_add" || changing === "mainta
 
 {
   project === undefined || policy === undefined ? (
-    <NotFound
-      title="No such Project"
-      description="This address leads to no Project of your Workspaces."
-    />
+    <NotFound what="Project" email={signedIn.session.owner.email} />
   ) : (
     <AppPage
       title={`Settings of ${project.name}`}

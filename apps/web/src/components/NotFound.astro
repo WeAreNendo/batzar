@@ -1,22 +1,47 @@
 ---
+import type { Project } from "../auth/projects.ts";
 import AppPage from "../layouts/AppPage.astro";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { linkButton } from "@/lib/styles";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 // What the address of a Project or a Thread that the Owner cannot reach shows: the page that uses
-// it answers 404.
+// it answers 404. It gives the possible reasons and never the true one, so that a Project the
+// Owner may not read looks the same as one that does not exist. A Thread is never deleted alone:
+// what is gone is its Project.
 interface Props {
-  /** "No such Project". */
-  title: string;
-  description: string;
+  what: "Project" | "Thread";
+  /** The address the Owner is signed in with: another of theirs may reach what is missing. */
+  email: string;
+  /** The Project of a missing Thread, when the Owner can read it. */
+  project?: Pick<Project, "id" | "name"> | undefined;
 }
-const { title, description } = Astro.props;
+const { what, email, project } = Astro.props;
+const next =
+  project === undefined
+    ? { href: "/projects", label: "See your Projects" }
+    : { href: `/projects/${project.id}`, label: `Go to ${project.name}` };
+const reasons = {
+  Project: "It may have been deleted, or belong to a Workspace that you are not a Member of.",
+  Thread:
+    project === undefined
+      ? "Its Project may have been deleted, or belong to a Workspace that you are not a Member of."
+      : "The link may be mistyped, or lead to a Thread of another Project.",
+};
+// The name of a Project may be longer than a phone is wide.
+const button = cn(
+  buttonVariants(),
+  "h-auto min-h-8 max-w-full shrink py-1 text-center whitespace-normal wrap-anywhere",
+);
 ---
 
-<AppPage title={title} trail={[{ name: "Projects", path: "/projects" }, { name: "Not found", path: Astro.url.pathname }]}>
+<AppPage title="Projects">
   <div class="mt-6">
-    <EmptyState title="Nothing at this address" description={description}>
-      <a href="/projects" class={linkButton}>Your Projects</a>
+    <EmptyState
+      title={`This ${what} is not here`}
+      description={`${reasons[what]} You are signed in as ${email}.`}
+    >
+      <a href={next.href} class={button}>{next.label}</a>
     </EmptyState>
   </div>
 </AppPage>

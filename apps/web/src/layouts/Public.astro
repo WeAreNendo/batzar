@@ -13,9 +13,12 @@ interface Props {
   title: string;
   description?: string | undefined;
   prose?: boolean;
+  /** The page of an unknown address, which has no address of its own and is never indexed. */
+  unknown?: boolean;
 }
-const { title, description, prose = false } = Astro.props;
-// Every public page names its one address, whichever way it was reached.
+const { title, description, prose = false, unknown = false } = Astro.props;
+// Every public page but that of an unknown address names its one address, whichever way it was
+// reached.
 const path = servedPath(Astro.url.pathname);
 const canonical = new URL(path, Astro.site ?? Astro.url).href;
 
@@ -48,8 +51,8 @@ const footer = [
 <!doctype html>
 <html lang="en" class="dark">
   <head>
-    <Head title={title} description={description}>
-      <link rel="canonical" href={canonical} />
+    <Head title={title} description={description} unindexed={unknown}>
+      {!unknown && <link rel="canonical" href={canonical} />}
       <slot name="head" />
     </Head>
   </head>
