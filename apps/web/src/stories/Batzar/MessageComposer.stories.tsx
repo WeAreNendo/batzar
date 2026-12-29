@@ -48,7 +48,7 @@ type Story = StoryObj<typeof meta>;
 /** In a Thread: a body and one click, the rest optional. */
 export const InAThread: Story = {};
 
-/** The button says what the type chosen does. */
+/** What comes of the type chosen shows below the row. */
 export const AskingAQuestion: Story = {
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(canvas.getByRole("radio", { name: /Question/ }));

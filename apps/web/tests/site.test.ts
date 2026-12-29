@@ -2283,7 +2283,7 @@ describe("the sign-in area", () => {
 
   test("shows replies, answered questions and Links to a Thread, and offers a reply to each Message", async () => {
     const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
-    // Nested replies omit the redundant text "In reply to", while keeping Elbow indentation.
+    // A reply sits in the card of what it answers, which needs no "In reply to".
     expect(html).not.toContain("In reply to");
     expect(html).toContain('id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"');
     expect(html).toMatch(/<a href="#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCK"[^>]*>\s*answered\s*<\/a>/);
@@ -2303,6 +2303,36 @@ describe("the sign-in area", () => {
     ]);
     // A deleted Message takes no reply.
     expect(html).not.toContain("?reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCF");
+  });
+
+  test("counts the replies of a Discussion, shows each in the card of what it answers, and opens its form when asked", async () => {
+    const html = await (await getUnstyled(site, threadPath, { headers: signedIn })).text();
+    expect(html).toContain("<h2>6 Messages</h2>");
+    expect(html).not.toContain("top-level");
+    // The reply is inside the item of the question, which the next Message then follows.
+    const question = html.slice(html.indexOf('<li id="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ"'));
+    expect(question.slice(0, question.indexOf("</li>"))).toMatch(
+      new RegExp(`</article>\\s*<ol>\\s*<li id="${ownMessage}"`),
+    );
+    expect(composerOpen(html)).toBe(false);
+
+    const replying = await (
+      await getUnstyled(site, `${threadPath}?reply=${ownMessage}`, { headers: signedIn })
+    ).text();
+    expect(composerOpen(replying)).toBe(true);
+    expect(linksOf(replying)).toContainEqual([`${threadPath}#${ownMessage}`, "Cancel"]);
+
+    const refused = await send(threadPath, {
+      intent: "write",
+      idempotency_key: "form-7",
+      type: "finding",
+      body: "Echo.",
+    });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    const again = await refused.text();
+    expect(composerOpen(again)).toBe(true);
+    expect(again).toContain(">Echo.</textarea>");
+    expect(typesOf(again).chosen).toBe("finding");
   });
 
   test("sends a reply with the Message it answers, and Links to a Thread by identifier", async () => {
@@ -3222,7 +3252,8 @@ describe("the sign-in area", () => {
     expect(discussionHtml).not.toContain('href="javascript:');
     expect(discussionHtml).not.toContain('href="data:');
     // Author Standing framing preserved on the Message card.
-    expect(discussionHtml).toContain('data-standing="outsider"');
+    expect(discussionHtml).toMatch(/build-bot \(outsider\)/);
+    expect(spacedTextOf(discussionHtml)).toMatch(/Opened by .*\(outsider\).* 1 Message /);
     expect(islandsOf(discussionHtml)).toEqual([...shellIslands, "MessageComposer"]);
 
     // Every stylesheet linked from the Thread page (including KaTeX CSS) is served 200 OK.

@@ -4,10 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { MessageMenu } from "../src/components/batzar/more-menu.tsx";
 import { TaskDialogs } from "../src/components/batzar/task-dialogs.tsx";
+import { signScroll } from "../src/lib/scroll-sign.ts";
 import { openTarget, savePriority } from "../src/lib/thread-page.ts";
 
-// What the page of a Task does in the browser: its two dialogs, the menu of a Message, its folded
-// parts and its priority.
+// What the page of a Thread does in the browser: the two dialogs of a Task, the menu of a Message,
+// what scrolls sideways in it, the folded parts and the priority of a Task.
 
 const page = "/projects/prj_1/threads/thr_1";
 const assign = vi.fn();
@@ -114,6 +115,9 @@ test("the menu of a Message corrects it, or sends the form that deletes it", asy
   opens.focus();
   await user.keyboard("{Enter}");
   const edit = await screen.findByRole("menuitem", { name: "Edit" });
+  // Only "Delete" is red, and only here.
+  expect(edit.dataset["variant"]).toBe("default");
+  expect(screen.getByRole("menuitem", { name: "Delete" }).dataset["variant"]).toBe("destructive");
   expect(edit.getAttribute("href")).toBe("?supersede=msg_1#write");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(document.activeElement).toBe(opens));
@@ -138,6 +142,40 @@ test("an address that points into a folded part opens it, and the composer takes
   openTarget("#write");
   expect(open("composer")).toBe(true);
   expect(document.activeElement).toBe(document.querySelector("textarea"));
+});
+
+test("what scrolls sideways says so until its end, and takes the focus only if it scrolls", () => {
+  let resized: (() => void) | undefined;
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(told: () => void) {
+        resized = told;
+      }
+      observe() {}
+    },
+  );
+  Object.defineProperty(document, "fonts", {
+    configurable: true,
+    value: { ready: Promise.resolve() },
+  });
+  document.body.innerHTML = '<div id="frame"><pre tabindex="0"></pre></div>';
+  const frame = document.querySelector<HTMLElement>("#frame");
+  const box = document.querySelector("pre");
+  if (frame === null || box === null) {
+    throw new Error("The page has nothing that scrolls.");
+  }
+  let width = 300;
+  Object.defineProperty(box, "scrollWidth", { value: 500 });
+  Object.defineProperty(box, "clientWidth", { get: () => width });
+  signScroll(frame);
+  expect([frame.hasAttribute("data-more"), box.getAttribute("tabindex")]).toEqual([true, "0"]);
+  box.scrollLeft = 199.5;
+  box.dispatchEvent(new Event("scroll"));
+  expect([frame.hasAttribute("data-more"), box.getAttribute("tabindex")]).toEqual([false, "0"]);
+  width = 500;
+  resized?.();
+  expect([frame.hasAttribute("data-more"), box.getAttribute("tabindex")]).toEqual([false, null]);
 });
 
 /** A page with the priority of a Task, saved as it changes, and the line of its card. */

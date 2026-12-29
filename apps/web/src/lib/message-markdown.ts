@@ -335,6 +335,20 @@ const rehypeNeutralizeImages: Plugin<[], HastRoot> = () => (tree) => {
   mapRootElements(tree, (children) => neutralizeImageElements(children, false));
 };
 
+/**
+ * Wraps `box`, whose content may be wider than the page, so that it scrolls on its own: the keyboard
+ * reaches it, `name` names it, and `scroll-sign.ts` shows on the wrapper that some is left to see.
+ */
+function scrolls(tagName: "div" | "span", name: string, box: Element): Element {
+  box.properties = { ...box.properties, tabIndex: 0, role: "group", ariaLabel: name };
+  return {
+    type: "element",
+    tagName,
+    properties: { className: ["message-scroll"] },
+    children: [box],
+  };
+}
+
 function sanitizeElementLinksAndTables(children: Array<ElementContent>): Array<ElementContent> {
   const next: Array<ElementContent> = [];
   for (const child of children) {
@@ -355,12 +369,18 @@ function sanitizeElementLinksAndTables(children: Array<ElementContent>): Array<E
       continue;
     }
     if (child.tagName === "table") {
-      next.push({
-        type: "element",
-        tagName: "div",
-        properties: { className: ["message-table-scroll"] },
-        children: [child],
-      });
+      next.push(
+        scrolls("div", "Table", {
+          type: "element",
+          tagName: "div",
+          properties: { className: ["message-table-scroll"] },
+          children: [child],
+        }),
+      );
+      continue;
+    }
+    if (child.tagName === "pre") {
+      next.push(scrolls("div", "Code", child));
       continue;
     }
     next.push(child);
@@ -368,7 +388,7 @@ function sanitizeElementLinksAndTables(children: Array<ElementContent>): Array<E
   return next;
 }
 
-/** Enforces safe URL schemes + `rel` on every anchor and wraps tables for horizontal scrolling. */
+/** Enforces safe URL schemes + `rel` on every anchor, and lets tables and code scroll sideways. */
 const rehypeEnforceLinksAndWrappers: Plugin<[], HastRoot> = () => (tree) => {
   mapRootElements(tree, sanitizeElementLinksAndTables);
 };
@@ -461,20 +481,20 @@ function renderKatexElement(tex: string, mode: "display" | "inline-display" | "i
   }
 
   if (mode === "display") {
-    return {
+    return scrolls("div", "Formula", {
       type: "element",
       tagName: "div",
       properties: { className: ["message-math-display"] },
       children,
-    };
+    });
   }
   if (mode === "inline-display") {
-    return {
+    return scrolls("span", "Formula", {
       type: "element",
       tagName: "span",
       properties: { className: ["message-math-inline-display"] },
       children,
-    };
+    });
   }
   return {
     type: "element",

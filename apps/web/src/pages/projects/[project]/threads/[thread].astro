@@ -50,7 +50,7 @@ import {
   requestOf,
   titlesOf,
 } from "../../../../auth/task-card.ts";
-import ActorLabel from "../../../../components/ActorLabel.astro";
+import ActorName from "../../../../components/ActorName.astro";
 import Composer from "../../../../components/Composer.astro";
 import NotFound from "../../../../components/NotFound.astro";
 import Refusal from "../../../../components/Refusal.astro";
@@ -60,13 +60,13 @@ import TaskCard from "../../../../components/TaskCard.astro";
 import ThreadBranch from "../../../../components/ThreadBranch.astro";
 import AppPage from "../../../../layouts/AppPage.astro";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { compactId } from "@/lib/format";
 import { messageTitle } from "@/lib/message-markdown";
 import { buildMessageTree, flattenMessageTree } from "@/lib/thread-tree";
 import { linkButton } from "@/lib/styles";
 
 // Rendered for each request: a Thread of one of the signed-in Owner's Projects. A Task has its card
-// beside its Messages, or folded into one line above them on a phone (#423); each fact is said once.
+// beside its Messages, or folded into one line above them on a phone (#423); a Discussion has its
+// Messages alone (#424). Each fact is said once.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -358,10 +358,10 @@ const reviewedShownAs =
   reviewed === undefined
     ? undefined
     : flattenMessageTree(roots).find(
-        ({ node }) =>
+        (node) =>
           node.message.id === reviewed.id ||
           node.revisions.some((revision) => revision.id === reviewed.id),
-      )?.node.message.id;
+      )?.message.id;
 // The correction of the result under review, unless the page folds the result under it.
 const correction =
   reviewed?.superseded_by !== undefined &&
@@ -416,6 +416,11 @@ const composing =
   repliesTo !== undefined ||
   supersedes !== undefined ||
   (refused !== undefined && writing);
+const replaced = supersedes ?? repliesTo;
+const cancels = composing
+  ? `${threadHref(threadId ?? "")}${after === null ? "" : `?${new URLSearchParams({ after })}`}${replaced === undefined ? "" : `#${replaced}`}`
+  : undefined;
+const shownMessages = flattenMessageTree(roots).length;
 ---
 
 {
@@ -427,48 +432,29 @@ const composing =
   ) : (
     <AppPage
       title={thread.title}
-      maxWidth={task === undefined ? "max-w-5xl" : "max-w-6xl"}
-      back={
-        thread.kind === "task"
-          ? { name: project.name, path: `/projects/${project.id}` }
-          : undefined
-      }
-      trail={
-        thread.kind === "task"
-          ? undefined
-          : [
-              { name: "Projects", path: "/projects" },
-              { name: project.name, path: `/projects/${project.id}` },
-              { name: "Discussion", path: threadHref(thread.id) },
-            ]
-      }
+      maxWidth={task === undefined ? "max-w-3xl" : "max-w-6xl"}
+      back={{ name: project.name, path: `/projects/${project.id}` }}
     >
       {thread.kind === "discussion" && (
-      <div slot="lead" class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-        <span>A Discussion opened by</span>
-        <ActorLabel
-          name={thread.author_handle ?? names.get(thread.author_id)}
-          id={thread.author_id}
-          kind={thread.author_kind}
-          standing={thread.author_standing}
-          isSelf={thread.author_id === ownerId}
-          deleted={thread.author_deleted === true}
-        />
-        <RelativeTime date={thread.created_at} />
-        <span
-          title={thread.id}
-          class="rounded border bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-        >
-          {compactId(thread.id)}
-        </span>
-      </div>
+        <p slot="lead">
+          Opened by{" "}
+          <ActorName
+            name={thread.author_handle ?? names.get(thread.author_id)}
+            id={thread.author_id}
+            kind={thread.author_kind}
+            standing={thread.author_standing}
+            isSelf={thread.author_id === ownerId}
+            deleted={thread.author_deleted === true}
+          />
+          , <RelativeTime date={thread.created_at} />
+        </p>
       )}
 
       <div
         class:list={[
           "grid",
           task === undefined
-            ? "mt-8 max-w-3xl gap-10"
+            ? "mt-8"
             : "mt-6 gap-x-9 gap-y-5 xl:mt-9 xl:grid-cols-[minmax(0,1fr)_20rem] xl:items-start",
         ]}
       >
@@ -500,7 +486,13 @@ const composing =
         )}
 
         <div class:list={["grid min-w-0 gap-4", task !== undefined && "xl:col-start-1 xl:row-start-1"]}>
-          <Section title="Messages">
+          <Section
+            title={
+              task !== undefined || shownMessages === 0
+                ? "Messages"
+                : `${shownMessages} ${shownMessages === 1 ? "Message" : "Messages"}`
+            }
+          >
             {refused !== undefined && !writing && <Refusal refused={refused} />}
             {thread.items.length === 0 ? (
               <EmptyState
@@ -577,6 +569,7 @@ const composing =
             superseded={corrected}
             repliesTo={repliesTo}
             replyLost={replyLost}
+            cancels={cancels}
             refused={writing ? refused : undefined}
           />
         </div>

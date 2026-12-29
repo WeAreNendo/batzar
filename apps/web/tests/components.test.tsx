@@ -43,7 +43,7 @@ import { signedInPage } from "../src/auth/landing.ts";
 import type { Actor } from "../src/lib/actors.ts";
 import { expandRows } from "../src/lib/expand-rows.ts";
 import { plainTextExcerpt } from "../src/lib/format.ts";
-import { buildMessageTree } from "../src/lib/thread-tree.ts";
+import { buildMessageTree, flattenMessageTree } from "../src/lib/thread-tree.ts";
 import { formatAbsoluteTime, formatRelativeTime, hydrateRelativeTimes } from "../src/lib/time.ts";
 import { ThemeToggle } from "../src/components/batzar/theme-toggle.tsx";
 import { Mark, Wordmark } from "../src/components/batzar/wordmark.tsx";
@@ -851,6 +851,15 @@ describe("extracted Design System components", () => {
     expect(result.roots[0]?.revisions.map((rev) => rev.id)).toEqual(["m1"]);
     expect(result.roots[0]?.children.map((child) => child.message.id)).toEqual(["m3"]);
     expect(result.roots[3]?.children.map((child) => child.message.id)).toEqual(["c2"]);
+    // What a page counts: replies too, without the revision folded in "m2".
+    expect(flattenMessageTree(result.roots).map((node) => node.message.id)).toEqual([
+      "m2",
+      "m3",
+      "m4",
+      "m5",
+      "c1",
+      "c2",
+    ]);
   });
 
   test("formatRelativeTime covers past, future, calendar fallback, prefix, and invalid values", () => {
@@ -928,6 +937,12 @@ function sent(): Record<string, FormDataEntryValue> {
   return form === null ? {} : Object.fromEntries(new FormData(form));
 }
 
+/** What a screen reader says of the type `name` after its name. */
+function described(name: string): string | null | undefined {
+  const by = screen.getByRole("radio", { name }).getAttribute("aria-describedby");
+  return document.getElementById(by ?? "")?.textContent;
+}
+
 describe("the forms that write a Message", () => {
   const values = { title: "", type: "note", body: "", links: "", to: "", ackRequired: false };
   const props = {
@@ -939,9 +954,9 @@ describe("the forms that write a Message", () => {
   test("a Thread's takes a body alone, as a note, with the same fields as ever", async () => {
     const user = userEvent.setup();
     render(<MessageComposer {...props} />);
-    await user.type(screen.getByLabelText("Message"), "Thanks.");
+    await user.type(screen.getByLabelText("Your Message"), "Thanks.");
     expect(document.querySelector("form")?.checkValidity()).toBe(true);
-    expect(screen.getByRole("button", { name: "Post note" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Post" })).toBeTruthy();
     expect(sent()).toEqual({
       intent: "write",
       idempotency_key: "key-1",
@@ -952,13 +967,12 @@ describe("the forms that write a Message", () => {
     });
   });
 
-  test("a Thread's names its button after the type chosen, and folds its Links", async () => {
+  test("a Thread's says what comes of each type, and folds its Links", async () => {
     const user = userEvent.setup();
     render(<MessageComposer {...props} repliesTo="msg_1" />);
-    await user.click(screen.getByRole("radio", { name: /Question/ }));
-    expect(screen.getByRole("button", { name: "Ask question" })).toBeTruthy();
+    expect(described("Question")).toContain("answered by the first reply");
+    await user.click(screen.getByRole("radio", { name: "Question" }));
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("button", { name: "Report finding" })).toBeTruthy();
     expect(sent()).toMatchObject({ type: "finding", replies_to: "msg_1" });
     const links = document.querySelector("details");
     expect(links?.open).toBe(false);
@@ -966,11 +980,51 @@ describe("the forms that write a Message", () => {
     expect(links?.open).toBe(true);
   });
 
-  test("a correction keeps its wording, whatever its type", async () => {
+  test("asks for an acknowledgement once there is someone to give it, and names them", async () => {
     const user = userEvent.setup();
-    render(<MessageComposer {...props} supersedes="msg_1" />);
-    await user.click(screen.getByRole("radio", { name: /Decision/ }));
+    const bots = ["build-bot", "coder-bot"].map((name, index) => ({
+      id: `agt_01JFX00000000000000000020${index}`,
+      kind: "agent" as const,
+      name,
+    }));
+    render(
+      <MessageComposer {...props} actors={bots} values={{ ...values, to: bots[0]?.id ?? "" }} />,
+    );
+    const box = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "build-bot must acknowledge it",
+    });
+    await user.click(box);
+    expect(sent()).toMatchObject({ to: bots[0]?.id, ack_required: "on" });
+    await user.type(screen.getByRole("combobox", { name: "To" }), "coder");
+    await user.click(await screen.findByRole("option", { name: /coder-bot/ }));
+    expect(box.closest("label")?.textContent).toBe("They must acknowledge it");
+    for (const { name } of bots) {
+      await user.click(screen.getByRole("button", { name: `Remove ${name}` }));
+    }
+    expect(box.checked).toBe(false);
+    expect(box.closest("label")?.classList.contains("hidden")).toBe(true);
+    expect(sent()).not.toHaveProperty("ack_required");
+  });
+
+  test("a correction keeps its wording, and leads back to what it corrects", async () => {
+    const user = userEvent.setup();
+    render(<MessageComposer {...props} supersedes="msg_1" cancels="/thread#msg_1" />);
+    await user.click(screen.getByRole("radio", { name: "Decision" }));
     expect(screen.getByRole("button", { name: "Write the correction" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Cancel" }).getAttribute("href")).toBe("/thread#msg_1");
+  });
+
+  test("a form opened in place folds away on Cancel, with the focus on what opened it", async () => {
+    const user = userEvent.setup();
+    render(
+      <details open data-testid="write">
+        <summary>Write a Message</summary>
+        <MessageComposer {...props} />
+      </details>,
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByTestId<HTMLDetailsElement>("write").open).toBe(false);
+    expect(document.activeElement?.textContent).toBe("Write a Message");
   });
 
   test("a Discussion's asks first what to do, and waits for it", async () => {

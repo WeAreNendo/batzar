@@ -119,6 +119,26 @@ describe("renderMessageMarkdown: GFM rendering", () => {
     expect(cells.map((td) => td.textContent)).toEqual(["p99", "alpha", "beta", "42"]);
   });
 
+  test("lets tables, code and display math scroll in a box the keyboard reaches, by its name", () => {
+    const frag = parseHtml(
+      renderMessageMarkdown(
+        "| A |\n| --- |\n| b |\n\n```\nc\n```\n\n$$\nd\n$$\n\nIn a line $$e$$ too.",
+      ),
+    );
+    const boxes = [...frag.querySelectorAll(".message-scroll")].map((frame) => {
+      const box = frame.firstElementChild;
+      return [
+        box?.getAttribute("aria-label"),
+        box?.getAttribute("role"),
+        box?.getAttribute("tabindex"),
+      ];
+    });
+    expect(boxes).toEqual(
+      ["Table", "Code", "Formula", "Formula"].map((name) => [name, "group", "0"]),
+    );
+    expect(frag.querySelector("p div")).toBeNull();
+  });
+
   test("renders inline code and fenced code blocks without interpreting inner HTML or math", () => {
     const md = [
       "Run `const total = '$5 and $x$'` first.",

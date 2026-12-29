@@ -27,6 +27,8 @@ interface Props {
   repliesTo?: string | undefined;
   /** Whether the Message to reply to is not on this page of the Thread. */
   replyLost: boolean;
+  /** Where to go rather than write it, unless it opened in place. */
+  cancels?: string | undefined;
   refused?: WriteRefused | undefined;
 }
 const {
@@ -38,6 +40,7 @@ const {
   superseded,
   repliesTo,
   replyLost,
+  cancels,
   refused,
 } = Astro.props;
 const heading =
@@ -104,6 +107,7 @@ const heading =
       types={ownerMessageTypes}
       supersedes={supersedes}
       repliesTo={repliesTo}
+      cancels={cancels}
     />
   </div>
 </details>
