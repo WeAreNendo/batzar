@@ -16,6 +16,8 @@ export interface TokenPickerProps<Item extends Choosable> {
   readonly items: ReadonlyArray<Item>;
   /** Those chosen at first. */
   readonly defaultChosen: ReadonlyArray<Item>;
+  /** Those chosen, where the page around it keeps them, as told by `onChosen`. */
+  readonly chosen?: ReadonlyArray<Item> | undefined;
   /** What an item is called: its token, and what a screen reader says of it. */
   readonly nameOf: (item: Item) => string;
   /** Whether an item answers to what was typed. */
@@ -52,6 +54,7 @@ export function TokenPicker<Item extends Choosable>({
   id,
   items,
   defaultChosen,
+  chosen: kept,
   nameOf,
   answersTo,
   mark = (item) => <span className="min-w-0 pl-0.5 wrap-anywhere">{nameOf(item)}</span>,
@@ -67,7 +70,8 @@ export function TokenPicker<Item extends Choosable>({
   onChosen,
   fields,
 }: TokenPickerProps<Item>) {
-  const [chosen, setChosen] = useState<Array<Item>>(() => [...defaultChosen]);
+  const [own, setOwn] = useState<ReadonlyArray<Item>>(defaultChosen);
+  const chosen = kept ?? own;
   const [typed, setTyped] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const anchor = useRef<HTMLDivElement>(null);
@@ -80,9 +84,9 @@ export function TokenPicker<Item extends Choosable>({
   }, [typed, chosen, unchosen, missing]);
 
   const choose = (next: Array<Item>) => {
-    const kept = single ? next.slice(-1) : next;
-    setChosen(kept);
-    onChosen?.(kept);
+    const taken = single ? next.slice(-1) : next;
+    setOwn(taken);
+    onChosen?.(taken);
   };
   /** Chooses those that `text` names whole, if any. */
   const chooseIn = (text: string): boolean => {
@@ -103,7 +107,7 @@ export function TokenPicker<Item extends Choosable>({
       filter={answersTo}
       itemToStringLabel={nameOf}
       isItemEqualToValue={(one, other) => one.id === other.id}
-      value={chosen}
+      value={[...chosen]}
       onValueChange={(next, details) => {
         // Escape closes the list; pressed again, it would drop everything chosen.
         if (details.reason === "escape-key") {

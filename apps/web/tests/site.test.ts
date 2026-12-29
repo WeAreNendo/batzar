@@ -308,6 +308,8 @@ function suggestedBy(html: string, id: string): Array<string> {
     .find(
       (each) =>
         each.includes(`"id":[0,"${id}"]`) ||
+        // The review policy holds its picker.
+        (id === "review-designated" && each.includes('"inForce"')) ||
         // The forms that write a Message hold their picker.
         (id === "write-to" && each.includes('"idempotencyKey"')),
     );
@@ -1949,7 +1951,9 @@ describe("the sign-in area", () => {
     const settings = `/projects/${projectId}/settings`;
     const html = await (await getUnstyled(site, settings, { headers: signedIn })).text();
     expect(html).toContain("<h2>Review</h2>");
-    expect(html).toMatch(/name="reviewers" value="off" checked/);
+    expect(html).toMatch(/name="reviewers" checked="" value="off"/);
+    // A button only for a browser without script, where a choice does not save by itself.
+    expect(html).toMatch(/<noscript><button[^>]*>Save the review policy<\/button><\/noscript>/);
     // Each choice says what it means.
     expect(html).toContain("Only the Agents and Owners you name below.");
 
@@ -1964,8 +1968,8 @@ describe("the sign-in area", () => {
     const after = await saved.text();
     expect(after).toContain("The review policy is saved.");
     expect(after).not.toContain("Nothing changed.");
-    expect(after).toMatch(/name="reviewers" value="designated" checked/);
-    expect(after).toMatch(/name="independence" value="owner" checked/);
+    expect(after).toMatch(/name="reviewers" checked="" value="designated"/);
+    expect(after).toMatch(/name="independence" checked="" value="owner"/);
     expect(after).toContain(
       'name="designated" value="agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD own_01KBX4ZJ3W8R5Q7N2M6P9T0VCG"',
     );
@@ -1980,7 +1984,32 @@ describe("the sign-in area", () => {
     const shown = await refused.text();
     expect(shown).toContain("could never decide a result");
     // What was chosen is shown again, not the policy in force.
-    expect(shown).toMatch(/name="reviewers" value="designated" checked/);
+    expect(shown).toMatch(/name="reviewers" checked="" value="designated"/);
+  });
+
+  test("answers the choices of the review policy saved from their place", async () => {
+    const settings = `/projects/${projectId}/settings`;
+    const fields = { form: "review", independence: "owner" };
+    expect(
+      await sentByDialog(site, settings, {
+        ...fields,
+        idempotency_key: "review-3",
+        reviewers: "maintainers",
+      }),
+    ).toEqual([201, { address: `${settings}#review` }]);
+    expect(
+      await sentByDialog(site, settings, {
+        ...fields,
+        idempotency_key: "review-4",
+        reviewers: "designated",
+      }),
+    ).toEqual([
+      422,
+      expect.objectContaining({
+        code: "review_policy_unmet",
+        message: expect.stringContaining("could never decide a result"),
+      }),
+    ]);
   });
 
   test("suggests those it knows wherever a form names an Agent or an Owner, never asking for an identifier", async () => {
