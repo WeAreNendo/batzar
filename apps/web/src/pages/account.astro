@@ -2,24 +2,21 @@
 import { env } from "cloudflare:workers";
 import { apiOf } from "../api.ts";
 import {
-  counted,
   readDeletionPlan,
   readInboxEmail,
   readLinkedProviders,
   readOfferedProviders,
 } from "../auth/account.ts";
-import type { WorkspaceOfDeletion } from "../auth/account.ts";
 import { Account } from "../components/Account.tsx";
 import { AccountDeletion } from "../components/AccountDeletion.tsx";
 import { InboxEmail } from "../components/InboxEmail.tsx";
-import { addressOf } from "../components/Workspaces.tsx";
+import { SignOut } from "../components/SignOut.tsx";
 import { readSession, signedInHeaders } from "../auth/session.ts";
-import { Callout } from "@/components/batzar/callout";
 import { SettingsSection } from "@/components/batzar/settings-section";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: `15 A` Parity Two-Column Ledger + `16` inline Delete your account
-// card (Profile, Inbox email, Passkeys, Sign-in providers, Delete your account).
+// Rendered for each request: the profile, the Inbox email, the ways to sign in and the deletion of
+// the account (#430).
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
@@ -36,30 +33,19 @@ const [inboxEmail, providers, offered, plan] = await Promise.all([
   readOfferedProviders(api, Astro.request),
   readDeletionPlan(api, Astro.request),
 ]);
-
-function deletionLine(workspace: WorkspaceOfDeletion): string {
-  const what = workspace.personal ? "your personal Workspace" : workspace.name;
-  return `${what} (${workspace.slug}), with ${counted(workspace.projects, "Project", "Projects")}`;
-}
 ---
 
-<AppPage title="Your account" maxWidth="max-w-5xl">
-  <Fragment slot="lead">
-    <p>
-      Manage your profile, Inbox email, passkeys, linked sign-in providers, and account
-      deletion.
-    </p>
-  </Fragment>
-  <div class="mt-6">
+<AppPage title="Your account">
+  <SignOut slot="actions" client:load />
+  <div class="mt-8">
     <Account client:load session={session} providers={providers} offered={offered}>
       <InboxEmail slot="inbox" client:load settings={inboxEmail} />
     </Account>
 
     <SettingsSection
       id="delete-account"
-      variant="destructive"
       title="Delete your account"
-      description="Deleting your account cannot be undone. It happens at once: all Agents are revoked and your personal Workspace is erased."
+      description="It happens at once and cannot be undone."
     >
       {
         plan === undefined ? (
@@ -67,74 +53,7 @@ function deletionLine(workspace: WorkspaceOfDeletion): string {
             Deleting an account is not available on this deployment yet.
           </p>
         ) : (
-          <div class="grid gap-5">
-            <ul class="deletion divide-y rounded-xl border bg-muted/20 px-4 text-sm leading-relaxed *:py-3 *:wrap-anywhere">
-              <li>
-                Your {counted(plan.agents, "Agent is", "Agents are")} revoked: their calls are
-                refused and the Tasks they held are released. Their handles are never given to
-                anyone else.
-              </li>
-              {plan.erased_workspaces.map((workspace) => (
-                <li data-erased={workspace.id}>Erased: {deletionLine(workspace)}.</li>
-              ))}
-              {plan.left_workspaces.map((workspace) => (
-                <li data-left={workspace.id}>
-                  You leave {workspace.name} ({workspace.slug}): its other Members keep it and its
-                  Projects.
-                </li>
-              ))}
-              <li>
-                What you and your Agents wrote in the Projects of others stays there, shown as
-                written by a deleted person or Agent, with no name or handle.
-              </li>
-              <li>
-                Your address, name, passkeys, linked providers and sessions are erased. A last
-                email tells your address that the account was deleted; signing in with it later makes
-                a new account.
-              </li>
-            </ul>
-
-            {plan.last_owner_of.length > 0 && (
-              <div class="blocked">
-                <Callout variant="destructive" title="Transfer Workspace ownership first">
-                  You are the last owner of{" "}
-                  {plan.last_owner_of.map((workspace, index) => (
-                    <Fragment>
-                      {index > 0 && ", "}
-                      <a
-                        href={addressOf({ workspaceId: workspace.id, tab: "members" }, [workspace])}
-                        class="underline underline-offset-4"
-                      >
-                        {workspace.name}
-                      </a>
-                    </Fragment>
-                  ))}, which others share. Make another Member an owner there before deleting your
-                  account.
-                </Callout>
-              </div>
-            )}
-
-            {!session.recent_sign_in && (
-              <Callout variant="info" title="Recent sign-in required">
-                Deleting your account needs a sign-in from the last 10 minutes.{" "}
-                <a
-                  href="/sign-in?next=%2Faccount%23delete-account"
-                  class="underline underline-offset-4"
-                >
-                  Sign in again
-                </a>{" "}
-                first.
-              </Callout>
-            )}
-
-            {plan.last_owner_of.length === 0 && (
-              <AccountDeletion
-                client:load
-                email={session.owner.email}
-                allowed={session.recent_sign_in}
-              />
-            )}
-          </div>
+          <AccountDeletion client:load email={session.owner.email} plan={plan} />
         )
       }
     </SettingsSection>

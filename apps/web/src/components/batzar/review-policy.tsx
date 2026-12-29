@@ -5,6 +5,8 @@ import { reviewChoices } from "../../auth/settings.ts";
 import type { ReviewChoice } from "../../auth/settings.ts";
 import type { Project } from "../../auth/projects.ts";
 import { ActorPicker } from "./actor-picker.tsx";
+import { RefusedReason, SavedSign } from "./saved-sign.tsx";
+import type { SaveStatus } from "./saved-sign.tsx";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import type { Actor } from "@/lib/actors";
@@ -22,12 +24,6 @@ export interface ReviewPolicyProps {
   readonly shown: Policy;
   /** The Agents and Owners that the picker suggests. */
   readonly actors: ReadonlyArray<Actor>;
-}
-
-interface Status {
-  readonly state: "saving" | "saved" | "refused";
-  /** Why the change was refused. */
-  readonly reason?: string;
 }
 
 const groups = ["reviewers", "designated", "independence", "after_approval"] as const;
@@ -58,32 +54,12 @@ function formOf(policy: Policy): FormData {
   return form;
 }
 
-/** Beside the title of a group, what became of its last change; a screen reader hears it. */
-function SavedSign({ status }: { readonly status: Status | undefined }) {
-  return (
-    <span role="status" className="text-sm font-normal text-muted-foreground">
-      {status?.state === "saving" && "Saving…"}
-      {status?.state === "saved" && "Saved"}
-    </span>
-  );
-}
-
-function RefusedReason({ status }: { readonly status: Status | undefined }) {
-  return (
-    status?.state === "refused" && (
-      <p role="alert" className="text-sm text-destructive">
-        Not saved. {status.reason}
-      </p>
-    )
-  );
-}
-
 interface ChoicesProps {
   readonly name: Exclude<Group, "designated">;
   readonly title: string;
   readonly choices: ReadonlyArray<ReviewChoice>;
   readonly chosen: string;
-  readonly status: Status | undefined;
+  readonly status: SaveStatus | undefined;
   readonly onPick: (value: string, withArrows: boolean) => void;
   /** Told when the focus leaves the group. */
   readonly onLeave: () => void;
@@ -155,7 +131,7 @@ function Choices({
  */
 export function ReviewPolicy({ path, idempotencyKey, inForce, shown, actors }: ReviewPolicyProps) {
   const [picked, setPicked] = useState(shown);
-  const [statuses, setStatuses] = useState<Partial<Record<Group, Status>>>({});
+  const [statuses, setStatuses] = useState<Partial<Record<Group, SaveStatus>>>({});
   const form = useRef<HTMLFormElement>(null);
   // What the queue reads between two answers, ahead of what the screen last drew.
   const wanted = useRef(shown);
@@ -169,7 +145,7 @@ export function ReviewPolicy({ path, idempotencyKey, inForce, shown, actors }: R
     wanted.current = policy;
     setPicked(policy);
   };
-  const say = (named: ReadonlyArray<Group>, status: Status | undefined) => {
+  const say = (named: ReadonlyArray<Group>, status: SaveStatus | undefined) => {
     setStatuses((before) => ({
       ...before,
       ...Object.fromEntries(named.map((group) => [group, status])),

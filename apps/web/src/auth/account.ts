@@ -49,11 +49,6 @@ export async function readDeletionPlan(
   return DeletionPlan.parse(await response.json());
 }
 
-/** A count with its noun, in the singular for one. */
-export function counted(count: number, one: string, many: string): string {
-  return `${String(count)} ${count === 1 ? one : many}`;
-}
-
 /**
  * The signed-in Owner's Inbox email (#103), from the API's `GET /auth/account/inbox-email`:
  * whether it goes out, how long after the first item that waits, and the delays they may choose.

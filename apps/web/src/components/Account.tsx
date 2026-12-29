@@ -1,57 +1,29 @@
+import { PencilIcon, PlusIcon } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
 import { useState } from "react";
 import type { LinkedProvider, OfferedProvider } from "../auth/account.ts";
-import { call, change, signOut } from "../auth/client.ts";
+import { attempt, call, change } from "../auth/client.ts";
 import { leaveForProvider } from "../auth/landing.ts";
 import { addPasskeyHere } from "../auth/passkeys.ts";
 import { providerRefusal } from "../auth/refusals.ts";
 import type { AccountSession } from "../auth/session.ts";
-import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
+import { ActionDialog } from "@/components/batzar/action-dialog";
+import type { ActionDialogProps, Outcome } from "@/components/batzar/action-dialog";
 import { BusyButton } from "@/components/batzar/busy-button";
-import { Callout } from "@/components/batzar/callout";
-import { GitHubMark, GoogleMark } from "@/components/batzar/provider-marks";
 import { RelativeTime } from "@/components/batzar/relative-time";
 import { SettingsSection } from "@/components/batzar/settings-section";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { AccountRefusal, refusalOf } from "@/components/batzar/sign-in-again";
+import type { AccountAnchor, Stopped } from "@/components/batzar/sign-in-again";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { rows } from "@/lib/styles";
 
-/** The section of the page that a refusal belongs to. */
-type Place = "profile" | "passkeys" | "providers";
+type Passkey = AccountSession["passkeys"][number];
 
 /** Field value of a submitted form. */
 function field(event: FormEvent<HTMLFormElement>, name: string): string {
   return String(new FormData(event.currentTarget).get(name) ?? "").trim();
-}
-
-/** What a passkey is called, or what stands for an empty name. */
-function passkeyName(name: string | null): string {
-  return name === null || name === "" ? "the passkey with no name" : name;
-}
-
-function SignInAgain({ what }: { what: string }) {
-  return (
-    <p>
-      {what} a sign-in from the last 10 minutes. <a href="/sign-in?next=/account">Sign in again</a>{" "}
-      first.
-    </p>
-  );
-}
-
-/** The mark of a provider, if the website knows it. */
-function Mark({ id }: { id: string }) {
-  return (
-    <span className="flex size-5 shrink-0 [&_svg]:size-full">
-      {id === "github" ? <GitHubMark /> : id === "google" ? <GoogleMark /> : null}
-    </span>
-  );
-}
-
-function normalizeOffered(
-  offered: ReadonlyArray<OfferedProvider | string>,
-): Array<OfferedProvider> {
-  return offered.map((entry) =>
-    typeof entry === "string" ? { id: entry.toLowerCase(), name: entry } : entry,
-  );
 }
 
 function providerRedirectUrl(body: unknown): string | undefined {
@@ -64,126 +36,357 @@ function providerRedirectUrl(body: unknown): string | undefined {
     : undefined;
 }
 
-/** The providers linked to the account, plus offered unlinked providers. */
-function Providers({
-  providers,
-  offered,
-  email,
-  busy,
-  linkingId,
-  onlyNonEmailMethod,
-  onLink,
+const row = "grid gap-2 px-4 py-3 sm:px-5";
+
+/** A way to sign in: what it is called, what is known of it, and what one does with it. */
+function Way({
+  name,
+  note,
+  action,
+  refusal,
+  ...props
 }: {
-  providers: Array<LinkedProvider> | undefined;
-  offered: ReadonlyArray<OfferedProvider>;
-  email: string;
-  busy: boolean;
-  linkingId: string | undefined;
-  onlyNonEmailMethod: boolean;
-  onLink: (provider: OfferedProvider) => void;
+  name: ReactNode;
+  note: ReactNode;
+  action?: ReactNode;
+  refusal?: ReactNode;
+  "data-provider"?: string;
+  "data-offered-provider"?: string;
 }) {
-  if (providers === undefined) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        Your linked providers could not be read just now. Reload the page in a moment.
-      </p>
-    );
+  return (
+    <li {...props} className={row}>
+      <div className="flex min-h-9 items-center gap-3">
+        <div className="min-w-0 flex-1 wrap-anywhere">
+          <div className="text-[0.9375rem] font-medium">{name}</div>
+          <p className="text-sm text-muted-foreground">{note}</p>
+        </div>
+        {action}
+      </div>
+      {refusal}
+    </li>
+  );
+}
+
+/** The button of a way to sign in that asks before it takes the way away. */
+function TakeAway({
+  at,
+  path,
+  body,
+  word,
+  name,
+  ...dialog
+}: {
+  at: AccountAnchor;
+  path: string;
+  body: unknown;
+  /** What the button says, such as "Remove". */
+  word: string;
+  /** What it takes away, for a screen reader that hears the button alone. */
+  name: string;
+} & Pick<ActionDialogProps, "title" | "description" | "submit">) {
+  async function run(): Promise<Outcome> {
+    const refused = await attempt(path, body);
+    return refused === undefined ? undefined : { error: refusalOf(refused, at) };
   }
-  const linkedIds = new Set(providers.map((provider) => provider.id));
-  const unlinkedOffered = offered.filter((entry) => !linkedIds.has(entry.id));
+  return (
+    <ActionDialog
+      trigger={{ children: word, size: "default", "aria-label": `${word} ${name}` }}
+      onSubmit={run}
+      {...dialog}
+    />
+  );
+}
+
+/** The field for the name of a passkey, which opens in place of what led to it. */
+function PasskeyNameForm({
+  id,
+  label,
+  name = "",
+  submit,
+  onSend,
+  onCancel,
+}: {
+  id: string;
+  label: string;
+  name?: string;
+  submit: string;
+  /** Answers what stopped it, or nothing once the page is on its way. */
+  onSend: (name: string) => Promise<Stopped | undefined>;
+  onCancel: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [stopped, setStopped] = useState<Stopped>();
+
+  async function send(called: string): Promise<void> {
+    setBusy(true);
+    setStopped(undefined);
+    const failure = await onSend(called);
+    if (failure !== undefined) {
+      setStopped(failure);
+      setBusy(false);
+    }
+  }
 
   return (
-    <div className="grid gap-4">
-      {providers.length === 0 &&
-        (offered.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No provider is linked, and none is offered here to sign in with.
-          </p>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            No provider is linked. To link one, choose{" "}
-            {offered.map((entry) => entry.name).join(" or ")} the next time you sign in, with an
-            account whose verified address is <span className="wrap-anywhere">{email}</span>.
-          </p>
-        ))}
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy) {
+          void send(field(event, "name"));
+        }
+      }}
+    >
+      <Field>
+        <FieldLabel htmlFor={id}>{label}</FieldLabel>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            id={id}
+            name="name"
+            defaultValue={name}
+            placeholder="Work laptop"
+            maxLength={100}
+            autoComplete="off"
+            autoFocus
+            className="min-w-40 flex-1"
+          />
+          <BusyButton type="submit" variant="outline" busy={busy}>
+            {submit}
+          </BusyButton>
+          <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+        <AccountRefusal stopped={stopped} at="passkeys" />
+      </Field>
+    </form>
+  );
+}
 
-      {(providers.length > 0 || unlinkedOffered.length > 0) && (
-        <ul className="divide-y">
-          {providers.map((provider) => (
-            <li
-              key={provider.id}
-              data-provider={provider.id}
-              className="flex items-center gap-3 py-3 text-sm first:pt-0 last:pb-0"
-            >
-              <Mark id={provider.id} />
-              <div className="min-w-0 flex-1">
-                <p className="font-medium">{provider.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  Linked <RelativeTime date={provider.linked_at} prefix="on" />.
-                </p>
-              </div>
-              <ActionDialog
-                trigger={{
-                  children: "Unlink",
-                  variant: "destructive",
-                  size: "default",
-                  disabled: busy || linkingId !== undefined,
-                  "aria-label": `Unlink ${provider.name}`,
-                }}
-                title={`Unlink ${provider.name}?`}
-                description={
-                  onlyNonEmailMethod
-                    ? `Batzar forgets your ${provider.name} account. You have no passkey registered, so after unlinking ${provider.name} you will sign in using a code sent to ${email}.`
-                    : `Batzar forgets your ${provider.name} account. Signing in with ${provider.name} and the same address links it again.`
-                }
-                submit={`Unlink ${provider.name}`}
-                destructive
-                onSubmit={() =>
-                  outcomeOf(
-                    change(`/auth/account/providers/${encodeURIComponent(provider.id)}/unlink`, {}),
-                  )
-                }
-              />
-            </li>
-          ))}
-          {unlinkedOffered.map((entry) => (
-            <li
-              key={entry.id}
-              data-offered-provider={entry.id}
-              className="flex items-center gap-3 py-3 text-sm first:pt-0 last:pb-0"
-            >
-              <Mark id={entry.id} />
-              <div className="min-w-0 flex-1">
-                <p className="font-medium">{entry.name}</p>
-                <p className="text-xs text-muted-foreground">
-                  Not linked · sign in with {entry.name} using{" "}
-                  <span className="wrap-anywhere">{email}</span> to link it.
-                </p>
-              </div>
-              <BusyButton
-                type="button"
-                variant="outline"
-                size="sm"
-                busy={linkingId === entry.id}
-                disabled={busy || (linkingId !== undefined && linkingId !== entry.id)}
-                onClick={() => onLink(entry)}
-              >
-                {linkingId === entry.id ? `Opening ${entry.name}…` : `Link ${entry.name}`}
-              </BusyButton>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+/** A passkey: its name, which opens its field, when it last signed the Owner in, and its removal. */
+function PasskeyWay({
+  passkey,
+  email,
+  onlyWay,
+}: {
+  passkey: Passkey;
+  email: string;
+  /** Whether only the code by email is left without it. */
+  onlyWay: boolean;
+}) {
+  const [renaming, setRenaming] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+  const named = passkey.name === null || passkey.name === "" ? undefined : passkey.name;
+  const called = named ?? "the passkey with no name";
+
+  if (renaming) {
+    return (
+      <li className={row}>
+        <PasskeyNameForm
+          id={`passkey-${passkey.id}`}
+          label="Passkey name"
+          name={named ?? ""}
+          submit="Rename"
+          onSend={(name) => attempt("/auth/passkey/update-passkey", { id: passkey.id, name })}
+          onCancel={() => {
+            setCancelled(true);
+            setRenaming(false);
+          }}
+        />
+      </li>
+    );
+  }
+  return (
+    <Way
+      name={
+        <button
+          type="button"
+          aria-label={named === undefined ? "Name this passkey" : `Rename ${named}`}
+          autoFocus={cancelled}
+          onClick={() => setRenaming(true)}
+          className="group/name inline-flex max-w-full items-center gap-1.5 rounded-sm text-left outline-none hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11"
+        >
+          <span className="min-w-0">{named ?? "No name"}</span>
+          <PencilIcon
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-muted-foreground group-hover/name:text-foreground"
+          />
+        </button>
+      }
+      note={
+        <>
+          Passkey.{" "}
+          {passkey.last_used_at === null ? (
+            "Never used to sign in."
+          ) : (
+            <>
+              Last used <RelativeTime date={passkey.last_used_at} prefix="on" />.
+            </>
+          )}
+        </>
+      }
+      action={
+        <TakeAway
+          at="passkeys"
+          path="/auth/passkey/delete-passkey"
+          body={{ id: passkey.id }}
+          word="Remove"
+          name={called}
+          title={`Remove ${called}?`}
+          description={
+            onlyWay
+              ? `It stops signing you in at once. No other passkey or provider is left: you will sign in with a code sent to ${email}.`
+              : "It stops signing you in at once. The device may still offer it until you delete it there too."
+          }
+          submit="Remove the passkey"
+        />
+      }
+    />
+  );
+}
+
+/** A provider the Owner has not linked: signing in with it links it. */
+function OfferedWay({ provider }: { provider: OfferedProvider }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function link(): Promise<void> {
+    setBusy(true);
+    setError(undefined);
+    const started = await call(`/auth/providers/${encodeURIComponent(provider.id)}/sign-in`, {
+      return_to: "/account#providers",
+    });
+    const url = started.ok ? providerRedirectUrl(started.body) : undefined;
+    if (url === undefined) {
+      setError(
+        started.ok
+          ? `The sign-in with ${provider.name} could not start. Try again in a moment.`
+          : providerRefusal(started, provider.name),
+      );
+      setBusy(false);
+      return;
+    }
+    leaveForProvider();
+    window.location.assign(url);
+  }
+
+  return (
+    <Way
+      data-offered-provider={provider.id}
+      name={provider.name}
+      note="Not linked."
+      action={
+        <BusyButton
+          variant="outline"
+          busy={busy}
+          aria-label={`Link ${provider.name}`}
+          onClick={() => void link()}
+        >
+          Link
+        </BusyButton>
+      }
+      refusal={error !== undefined && <FieldError>{error}</FieldError>}
+    />
+  );
+}
+
+/** Adds a passkey, then reloads the page, which lists it. */
+async function addPasskey(name: string): Promise<Stopped | undefined> {
+  const failure = await addPasskeyHere(name);
+  if (failure === undefined) {
+    window.location.reload();
+  }
+  return failure;
+}
+
+/** The end of the list: a button that opens the field for the name of a new passkey. */
+function AddPasskey() {
+  const [adding, setAdding] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+
+  return adding ? (
+    <PasskeyNameForm
+      id="new-passkey"
+      label="What to call it"
+      submit="Add"
+      onSend={addPasskey}
+      onCancel={() => {
+        setCancelled(true);
+        setAdding(false);
+      }}
+    />
+  ) : (
+    <Button
+      variant="outline"
+      className="justify-self-start"
+      autoFocus={cancelled}
+      onClick={() => setAdding(true)}
+    >
+      <PlusIcon data-icon="inline-start" />
+      Add a passkey
+    </Button>
+  );
+}
+
+function Profile({ owner }: { owner: AccountSession["owner"] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+
+  async function rename(name: string): Promise<void> {
+    setBusy(true);
+    setError(undefined);
+    const failure = await change("/auth/update-user", { name });
+    if (failure !== undefined) {
+      setError(failure);
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy) {
+            void rename(field(event, "name"));
+          }
+        }}
+      >
+        <Field>
+          <FieldLabel htmlFor="owner-name">Name</FieldLabel>
+          <div className="flex gap-2">
+            <Input
+              id="owner-name"
+              name="name"
+              defaultValue={owner.name}
+              maxLength={100}
+              autoComplete="name"
+              aria-describedby="owner-name-note"
+              className="min-w-0 flex-1"
+            />
+            <BusyButton type="submit" variant="outline" busy={busy}>
+              Save
+            </BusyButton>
+          </div>
+          {error !== undefined && <FieldError>{error}</FieldError>}
+          <FieldDescription id="owner-name-note">
+            Shown to the Members of your Workspaces.
+          </FieldDescription>
+        </Field>
+      </form>
+      <dl className="mt-5 text-sm">
+        <dt className="font-medium">Email address</dt>
+        <dd className="mt-0.5 wrap-anywhere">{owner.email}</dd>
+      </dl>
+    </>
   );
 }
 
 /**
- * The signed-in Owner's account (`15 A` Parity Two-Column Ledger): Profile, optional `inbox`
- * slot (`InboxEmail`), Passkeys, Sign-in providers (GitHub & Google), and sign-out.
+ * The signed-in Owner's account (#430): their profile, the `inbox` slot (`InboxEmail`), then every
+ * way to sign in, in one list. What needs a recent sign-in asks for it when it is refused.
  */
 export function Account({
-  session,
+  session: { owner, passkeys },
   providers,
   offered,
   inbox,
@@ -191,273 +394,84 @@ export function Account({
   session: AccountSession;
   /** The providers linked to the account, or `undefined` when the API could not say. */
   providers: Array<LinkedProvider> | undefined;
-  /** Providers offered on this deployment (`OfferedProvider` or legacy provider names). */
-  offered: ReadonlyArray<OfferedProvider | string>;
-  /** Optional Inbox email island slot placed right below Profile. */
+  /** The providers offered on this deployment. */
+  offered: ReadonlyArray<OfferedProvider>;
+  /** The Inbox email island, right below the profile. */
   inbox?: ReactNode;
 }) {
-  const { owner, passkeys } = session;
-  const base = "/auth";
-  const offeredProviders = normalizeOffered(offered);
-  const [busy, setBusy] = useState(false);
-  const [linkingId, setLinkingId] = useState<string>();
-  const [error, setError] = useState<{ at: Place; message: string } | undefined>();
-
-  async function run(at: Place, task: () => Promise<string | undefined>): Promise<void> {
-    setBusy(true);
-    setError(undefined);
-    const failure = await task();
-    if (failure !== undefined) {
-      setError({ at, message: failure });
-      setBusy(false);
-    }
-  }
-
-  function rename(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    const name = field(event, "name");
-    void run("profile", () => change(`${base}/update-user`, { name }));
-  }
-
-  function addPasskey(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    const name = field(event, "name");
-    void run("passkeys", async () => {
-      const failure = await addPasskeyHere(name);
-      if (failure === undefined) {
-        window.location.reload();
-      }
-      return failure;
-    });
-  }
-
-  function renamePasskey(id: string, event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    const name = field(event, "name");
-    void run("passkeys", () => change(`${base}/passkey/update-passkey`, { id, name }));
-  }
-
-  function linkProvider(provider: OfferedProvider): void {
-    if (busy || linkingId !== undefined) {
-      return;
-    }
-    setLinkingId(provider.id);
-    setError(undefined);
-    void call(`/auth/providers/${encodeURIComponent(provider.id)}/sign-in`, {
-      return_to: "/account",
-    }).then((started) => {
-      if (!started.ok) {
-        setError({ at: "providers", message: providerRefusal(started, provider.name) });
-        setLinkingId(undefined);
-        return;
-      }
-      const url = providerRedirectUrl(started.body);
-      if (url === undefined) {
-        setError({
-          at: "providers",
-          message: `The sign-in with ${provider.name} could not start. Try again in a moment.`,
-        });
-        setLinkingId(undefined);
-        return;
-      }
-      leaveForProvider();
-      window.location.assign(url);
-    });
-  }
-
-  const refusal = (at: Place) =>
-    error?.at === at ? <FieldError className="mt-4">{error.message}</FieldError> : null;
-
-  const onlyProvider = (providers?.length ?? 0) === 1 && passkeys.length === 0;
-  const lastNonEmailPasskey = passkeys.length === 1 && (providers?.length ?? 0) === 0;
-
+  const linked = providers ?? [];
+  const others = passkeys.length + linked.length - 1;
   return (
     <div data-island="account">
-      {!session.recent_sign_in && (
-        <div className="pb-6">
-          <Callout
-            variant="info"
-            title="Re-authenticate for sensitive account changes"
-            actions={
-              <a
-                href="/sign-in?next=/account"
-                className="text-sm font-medium underline underline-offset-4"
-              >
-                Sign in again
-              </a>
-            }
-          >
-            Your current sign-in is older than 10 minutes. Adding or removing passkeys, unlinking a
-            provider, or deleting your account will ask you to verify again.
-          </Callout>
-        </div>
-      )}
-
-      <SettingsSection
-        id="profile"
-        title="Profile"
-        description={<p>Your name is shown to the Members of your Workspaces.</p>}
-      >
-        <form onSubmit={rename} className="grid gap-4">
-          <Field>
-            <FieldLabel htmlFor="owner-name">Name</FieldLabel>
-            <div className="flex flex-wrap gap-2">
-              <Input
-                id="owner-name"
-                name="name"
-                defaultValue={owner.name}
-                maxLength={100}
-                autoComplete="name"
-                className="min-w-40 flex-1"
-              />
-              <BusyButton type="submit" busy={busy}>
-                Save the name
-              </BusyButton>
-            </div>
-          </Field>
-        </form>
-        {refusal("profile")}
-        <dl className="mt-5 grid gap-4 text-sm sm:grid-cols-2">
-          <div className="min-w-0">
-            <dt className="text-muted-foreground">Email address</dt>
-            <dd className="mt-0.5 wrap-anywhere">{owner.email}</dd>
-          </div>
-          <div className="min-w-0">
-            <dt className="text-muted-foreground">Personal Workspace</dt>
-            <dd className="mt-0.5 wrap-anywhere">
-              {session.personal_workspace === null
-                ? "None"
-                : `${session.personal_workspace.name} (${session.personal_workspace.slug})`}
-            </dd>
-          </div>
-        </dl>
-        <div className="mt-5 border-t pt-4">
-          <BusyButton variant="outline" busy={busy} onClick={() => void run("profile", signOut)}>
-            Sign out
-          </BusyButton>
-        </div>
+      <SettingsSection id="profile" title="Profile" className="border-t-0 pt-0">
+        <Profile owner={owner} />
       </SettingsSection>
 
       {inbox}
 
-      <SettingsSection
-        id="passkeys"
-        title="Passkeys"
-        description={
-          <>
-            <p>
-              Sign in with one touch. An email tells you each time a passkey is added or removed.
-            </p>
-            {session.recent_sign_in ? null : (
-              <SignInAgain what="Adding or removing a passkey needs" />
-            )}
-          </>
-        }
-      >
-        {passkeys.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No passkey yet. Add one to sign in with one touch on this device.
-          </p>
-        ) : (
-          <ul className="divide-y">
-            {passkeys.map((passkey) => (
-              <li key={passkey.id} className="grid gap-2 py-4 first:pt-0">
-                <div className="flex flex-wrap gap-2">
-                  <form
-                    onSubmit={(event) => renamePasskey(passkey.id, event)}
-                    className="flex min-w-52 flex-1 gap-2"
-                  >
-                    <Input
-                      name="name"
-                      aria-label="Passkey name"
-                      defaultValue={passkey.name ?? ""}
-                      maxLength={100}
-                    />
-                    <BusyButton type="submit" variant="outline" busy={busy}>
-                      Rename
-                    </BusyButton>
-                  </form>
-                  <ActionDialog
-                    trigger={{
-                      children: "Remove",
-                      variant: "destructive",
-                      size: "default",
-                      disabled: busy,
-                      "aria-label": `Remove ${passkeyName(passkey.name)}`,
-                    }}
-                    title={`Remove ${passkeyName(passkey.name)}?`}
-                    description={
-                      lastNonEmailPasskey
-                        ? `It stops signing you in at once. You have no sign-in provider linked, so you will fall back to emailed sign-in codes on ${owner.email}.`
-                        : "It stops signing you in at once. The device may still offer it until you delete it there too."
-                    }
-                    submit="Remove the passkey"
-                    destructive
-                    onSubmit={() =>
-                      outcomeOf(change("/auth/passkey/delete-passkey", { id: passkey.id }))
-                    }
-                  />
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Added <RelativeTime date={passkey.created_at} prefix="on" />.{" "}
-                  {passkey.last_used_at === null ? (
-                    "Never used to sign in."
-                  ) : (
+      {/* One section, with the anchor of each of the two it was before. */}
+      <div id="providers">
+        <SettingsSection
+          id="passkeys"
+          title="Signing in"
+          description={<p>Batzar emails you each time a passkey is added or removed.</p>}
+          unstyledBody
+        >
+          <div className={rows}>
+            <ul className="divide-y">
+              <Way name="A code by email" note="It always works." />
+              {passkeys.map((passkey) => (
+                <PasskeyWay
+                  key={passkey.id}
+                  passkey={passkey}
+                  email={owner.email}
+                  onlyWay={others === 0 && providers !== undefined}
+                />
+              ))}
+              {linked.map((provider) => (
+                <Way
+                  key={provider.id}
+                  data-provider={provider.id}
+                  name={provider.name}
+                  note={
                     <>
-                      Last used <RelativeTime date={passkey.last_used_at} prefix="on" />.
+                      Linked <RelativeTime date={provider.linked_at} prefix="on" />.
                     </>
-                  )}
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-        <form onSubmit={addPasskey} className="mt-2 border-t pt-4 first:mt-4">
-          <Field>
-            <FieldLabel htmlFor="new-passkey">Name of the new passkey</FieldLabel>
-            <div className="flex flex-wrap gap-2">
-              <Input
-                id="new-passkey"
-                name="name"
-                placeholder="Work laptop"
-                maxLength={100}
-                className="min-w-40 flex-1"
-              />
-              <BusyButton type="submit" busy={busy}>
-                Add a passkey on this device
-              </BusyButton>
+                  }
+                  action={
+                    <TakeAway
+                      at="providers"
+                      path={`/auth/account/providers/${encodeURIComponent(provider.id)}/unlink`}
+                      body={{}}
+                      word="Unlink"
+                      name={provider.name}
+                      title={`Unlink ${provider.name}?`}
+                      description={
+                        others === 0
+                          ? `Batzar forgets your ${provider.name} account. No passkey or other provider is left: you will sign in with a code sent to ${owner.email}.`
+                          : `Batzar forgets your ${provider.name} account. Signing in with ${provider.name} and the same address links it again.`
+                      }
+                      submit={`Unlink ${provider.name}`}
+                    />
+                  }
+                />
+              ))}
+              {providers === undefined ? (
+                <li className={`${row} text-sm text-muted-foreground`}>
+                  Your linked providers could not be read just now. Reload the page in a moment.
+                </li>
+              ) : (
+                offered
+                  .filter(({ id }) => !linked.some((provider) => provider.id === id))
+                  .map((provider) => <OfferedWay key={provider.id} provider={provider} />)
+              )}
+            </ul>
+            <div className={row}>
+              <AddPasskey />
             </div>
-          </Field>
-        </form>
-        {refusal("passkeys")}
-      </SettingsSection>
-
-      <SettingsSection
-        id="providers"
-        title="Sign-in providers"
-        description={
-          <>
-            <p>
-              The providers that sign you in. A code sent to {owner.email} always works, whatever
-              you unlink.
-            </p>
-            {session.recent_sign_in || providers === undefined || providers.length === 0 ? null : (
-              <SignInAgain what="Unlinking a provider needs" />
-            )}
-          </>
-        }
-      >
-        <Providers
-          providers={providers}
-          offered={offeredProviders}
-          email={owner.email}
-          busy={busy}
-          linkingId={linkingId}
-          onlyNonEmailMethod={onlyProvider}
-          onLink={linkProvider}
-        />
-        {refusal("providers")}
-      </SettingsSection>
+          </div>
+        </SettingsSection>
+      </div>
     </div>
   );
 }

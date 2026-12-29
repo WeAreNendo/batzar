@@ -4,7 +4,7 @@ import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
 
 /**
  * Where a signed-in Owner lands: the page of this site that sent them to sign in, such as the
- * claim page, named by `next`; otherwise their home, the guided start or the dashboard.
+ * claim page or a section of the account page, named by `next`; otherwise their home, the guided start or the dashboard.
  */
 export function signedInPage(
   location: Pick<Location, "search" | "origin"> = window.location,
@@ -14,7 +14,7 @@ export function signedInPage(
     const target = new URL(next, location.origin);
     // A path that starts with two slashes would lead to another site.
     if (target.origin === location.origin && !target.pathname.startsWith("//")) {
-      return `${target.pathname}${target.search}`;
+      return `${target.pathname}${target.search}${target.hash}`;
     }
   }
   return "/home";

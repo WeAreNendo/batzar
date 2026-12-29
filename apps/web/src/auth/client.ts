@@ -124,15 +124,20 @@ async function ask(path: string, init: RequestInit): Promise<Answer> {
 
 /**
  * Makes a change, then reloads the page, which reads what changed again on the server. Answers the
- * message of a refusal, or `undefined` once the page is on its way.
+ * refusal, or `undefined` once the page is on its way.
  */
-export async function change(path: string, body: unknown): Promise<string | undefined> {
+export async function attempt(path: string, body: unknown): Promise<Refused | undefined> {
   const answer = await call(path, body);
   if (!answer.ok) {
-    return answer.message;
+    return answer;
   }
   window.location.reload();
   return undefined;
+}
+
+/** `attempt`, for a page that shows only the message of a refusal. */
+export async function change(path: string, body: unknown): Promise<string | undefined> {
+  return (await attempt(path, body))?.message;
 }
 
 /**

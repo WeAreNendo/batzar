@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 export interface SettingsSectionProps {
   id?: string;
   title: string;
-  description: ReactNode;
+  description?: ReactNode;
   variant?: "default" | "destructive";
   unstyledBody?: boolean;
   className?: string;
@@ -47,9 +47,11 @@ export function SettingsSection({
         >
           {title}
         </h2>
-        <div className="mt-1 max-w-prose space-y-2 text-sm leading-relaxed text-muted-foreground [&_a]:rounded-sm [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4 [&_a]:outline-none [&_a]:focus-visible:ring-3 [&_a]:focus-visible:ring-ring/50">
-          {description}
-        </div>
+        {description !== undefined && (
+          <div className="mt-1 max-w-prose space-y-2 text-sm leading-relaxed text-muted-foreground [&_a]:rounded-sm [&_a]:text-foreground [&_a]:underline [&_a]:underline-offset-4 [&_a]:outline-none [&_a]:focus-visible:ring-3 [&_a]:focus-visible:ring-ring/50">
+            {description}
+          </div>
+        )}
       </div>
       <div className={bodyClass}>{children}</div>
     </section>
