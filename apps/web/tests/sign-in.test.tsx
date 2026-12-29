@@ -652,27 +652,57 @@ describe("Turnstile", () => {
   });
 });
 
+const heading = (): string | null => screen.getByRole("heading", { level: 1 }).textContent;
+
 describe("the passkey offer", () => {
-  test("adds a passkey on this device, then leads where the Owner was going", async () => {
+  const onIphone =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1";
+
+  test("adds a passkey in one click, named after the device, then leads on", async () => {
+    vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(onIphone);
     render(<PasskeyOffer next="/claim?attempt=clk_1" />);
     expect(localStorage.getItem("batzar-passkey-offered")).toBe("yes");
+    expect(heading()).toBe("Sign in with one touch next time?");
+    expect(screen.queryByRole("textbox")).toBeNull();
     await userEvent.click(button("Create a passkey"));
-    await waitFor(() => expect(left).toEqual(["/claim?attempt=clk_1"]));
-    expect(sentTo("/auth/passkey/verify-registration")).toHaveLength(1);
+    await waitFor(() => expect(heading()).toBe("Your passkey is ready"));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(document.body.textContent).toContain("It is named iPhone, Safari in your account.");
+    expect(sentTo("/auth/passkey/verify-registration")).toEqual([
+      { response: { id: "credential" }, name: "iPhone, Safari" },
+    ]);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByRole("link", { name: "Continue" }).getAttribute("href")).toBe(
+      "/claim?attempt=clk_1",
+    );
   });
 
-  test("may be declined, or fail, without holding the Owner back", async () => {
+  test("says so, with nothing to fill in, on a device that already has a passkey", async () => {
     webauthn.prompt = () => Promise.reject(new DOMException("Held", "InvalidStateError"));
     render(<PasskeyOffer next="/home" />);
-    expect(screen.getByRole("link", { name: "Not now" }).getAttribute("href")).toBe("/home");
     await userEvent.click(button("Create a passkey"));
-    expect(await alert()).toBe("This device already holds a passkey for this account.");
-    expect(screen.getByRole("link", { name: "Not now" })).toBeTruthy();
+    await waitFor(() => expect(heading()).toBe("This device already has a passkey"));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByRole("link", { name: "Continue" }).getAttribute("href")).toBe("/home");
+  });
+
+  test("may be cancelled, then tried again or declined", async () => {
+    webauthn.prompt = () => Promise.reject(new DOMException("Closed", "NotAllowedError"));
+    render(<PasskeyOffer next="/home" />);
+    await userEvent.click(button("Create a passkey"));
+    expect(await alert()).toBe("The passkey prompt was closed or timed out.");
+    expect(heading()).toBe("Sign in with one touch next time?");
+    expect(screen.getByRole("link", { name: "Not now" }).getAttribute("href")).toBe("/home");
+    webauthn.prompt = () => Promise.resolve({ id: "credential" });
+    await userEvent.click(button("Create a passkey"));
+    await waitFor(() => expect(heading()).toBe("Your passkey is ready"));
   });
 });
 
 const noteLabel = "What would you use Batzar for?";
-const heading = (): string | null => screen.getByRole("heading", { level: 1 }).textContent;
 const inTab = (context: WaitlistContext): void =>
   sessionStorage.setItem("batzar-waitlist-context", JSON.stringify(context));
 
@@ -904,7 +934,7 @@ describe("local development one-click sign-in", () => {
   });
 });
 
-describe("Wave 4 returning entry and device label", () => {
+describe("Wave 4 returning entry", () => {
   test.each(["github", "google", "passkey", "code"])(
     "says which way was used last (%s), on a button like the others",
     async (method) => {
@@ -918,14 +948,4 @@ describe("Wave 4 returning entry and device label", () => {
       ]);
     },
   );
-
-  test("forwards an optional device label when creating a passkey on offer", async () => {
-    render(<PasskeyOffer next="/home" />);
-    await userEvent.type(screen.getByLabelText("Device label (optional)"), "Studio Mac");
-    await userEvent.click(button("Create a passkey"));
-    await waitFor(() => expect(left).toEqual(["/home"]));
-    expect(sentTo("/auth/passkey/verify-registration")).toEqual([
-      { response: { id: "credential" }, name: "Studio Mac" },
-    ]);
-  });
 });

@@ -894,7 +894,8 @@ describe("the sign-in area", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const html = await response.text();
-    expect(html).toContain("ada@example.test");
+    expect(html).toContain("Sign in with one touch next time?");
+    expect(html).not.toContain("ada@example.test");
     expect(html).toContain('href="/claim?attempt=clk_1"');
     const newOwner = await get(site, "/sign-in/passkey", {
       headers: { cookie: "batzar.session_token=new-owner" },
