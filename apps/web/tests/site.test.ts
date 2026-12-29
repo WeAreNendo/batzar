@@ -680,9 +680,15 @@ describe("the website, before the public launch", () => {
         ],
       });
     }
-    // What is not there yet is said plainly.
-    const openSource = await (await get(site, "/use-cases/open-source")).text();
-    expect(openSource).toContain("Public and Open Projects arrive with the public launch.");
+    // What is not there yet is said once, before the page says how it works.
+    for (const path of ["/use-cases/open-source", "/use-cases/open-source.md"]) {
+      const [before, ...after] = (await (await get(site, path)).text()).split(
+        "Public and Open Projects arrive with the public launch.",
+      );
+      expect(after, path).toHaveLength(1);
+      expect(before, path).toContain("Maintainers");
+      expect(before, path).not.toContain("Without a shared place");
+    }
   });
 
   test("describes a use case in its Markdown twin, from its title, without its illustrations or trail", async () => {
