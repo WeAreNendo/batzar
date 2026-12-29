@@ -8,11 +8,13 @@ import type { TunableLimit } from "../limits.ts";
 import { shownLimits, snake, tuneWorkspace } from "./workspace-limits.ts";
 import { invitationsOf, mayInvite, shownInvitation } from "./invitations.ts";
 import {
+  changeMemberRole,
   changeWorkspace,
   countCreatedWorkspaces,
   createWorkspace,
   invalidChoice,
   removeFromWorkspace,
+  workspaceRoles,
   workspacesOfOwner,
   workspacesPerOwner,
 } from "./workspaces.ts";
@@ -33,11 +35,17 @@ import {
  *   an `admin` (issue #105), and pushes them to each of its Projects.
  * - `POST /auth/workspaces/:id/members/:owner/remove` removes another Member, for an `owner` or an
  *   `admin` (issue #95); only an `owner` removes an `owner`.
+ * - `POST /auth/workspaces/:id/members/:owner/role` gives another Member a role, for an `owner`
+ *   (issue #410).
  * - `POST /auth/workspaces/:id/leave` takes the signed-in Owner out of a team Workspace (#95).
  *
- * A Workspace keeps at least one `owner`: its last one neither leaves nor is removed.
+ * A Workspace keeps at least one `owner`: its last one neither leaves nor is removed, and nobody
+ * changes their own role.
  */
 type WorkspacesContext = Context<ApiEnv>;
+
+/** The role a Member is given (issue #410). */
+const MemberRole = z.object({ role: z.enum(workspaceRoles) });
 
 const NewWorkspace = z.object({ name: z.string(), slug: z.string() });
 /** A limit the change sets, between its floor and its platform ceiling, or unsets with `null`. */
@@ -111,6 +119,16 @@ function slugTaken(c: WorkspacesContext, slug: string) {
   );
 }
 
+function memberNotFound(c: WorkspacesContext) {
+  return failure(
+    c,
+    404,
+    "member_not_found",
+    "No Member of the Workspace has this identifier: they may have left it, or been removed.",
+    "Reload the page to see its Members.",
+  );
+}
+
 /**
  * What a departure from a Workspace answers (#95): the Owner who left or was removed, or why not.
  */
@@ -161,13 +179,7 @@ async function departure(c: WorkspacesContext, memberId: string | undefined) {
         "Ask one of its owners.",
       );
     case "member_not_found":
-      return failure(
-        c,
-        404,
-        "member_not_found",
-        "No Member of the Workspace has this identifier: they may have left it, or been removed.",
-        "Reload the page to see its Members.",
-      );
+      return memberNotFound(c);
     case "last_owner":
       return failure(
         c,
@@ -176,7 +188,7 @@ async function departure(c: WorkspacesContext, memberId: string | undefined) {
         leaving
           ? "You are the last owner of the Workspace, which always keeps one."
           : "This Member is the last owner of the Workspace, which always keeps one.",
-        "Its last owner stays a Member until the Workspace can be deleted, which is not possible yet.",
+        "Make another Member an owner first. A Workspace cannot be deleted yet, so its only Member stays.",
       );
     default:
       c.header("Cache-Control", "no-store");
@@ -188,7 +200,72 @@ async function departure(c: WorkspacesContext, memberId: string | undefined) {
   }
 }
 
+/** What a change of a Member's role answers (issue #410): their new role, or why it stays. */
+async function roleChange(c: WorkspacesContext, memberId: string) {
+  const signedIn = await ownerOfChange(c);
+  if (!signedIn.ok) {
+    return signedIn.refusal;
+  }
+  const body = await readJson(c, MemberRole);
+  if (body === undefined) {
+    return invalid(
+      c,
+      "Send a JSON object with the field role: owner, admin or member.",
+      '{"role":"owner"}',
+    );
+  }
+  const workspaceId = c.req.param("id") ?? "";
+  const changed = await changeMemberRole(
+    c.env,
+    signedIn.value.ownerId,
+    workspaceId,
+    memberId,
+    body.role,
+  );
+  switch (changed) {
+    case "workspace_not_found":
+      return failure(
+        c,
+        404,
+        "workspace_not_found",
+        "You belong to no Workspace with this identifier.",
+        "Choose among the Workspaces the page lists.",
+      );
+    case "workspace_personal":
+      return failure(
+        c,
+        403,
+        "workspace_personal",
+        "A personal Workspace has one Member, its Owner, whose role never changes.",
+        "Change the roles of Members in a team Workspace.",
+      );
+    case "role_required":
+      return failure(
+        c,
+        403,
+        "workspace_role_required",
+        "Only an owner of the Workspace changes another Member's role.",
+        "Ask one of its owners.",
+      );
+    case "own_role":
+      return failure(
+        c,
+        403,
+        "own_role",
+        "An owner changes the role of another Member, never their own.",
+        "Ask another owner of the Workspace to change yours.",
+      );
+    case "member_not_found":
+      return memberNotFound(c);
+    default:
+      c.header("Cache-Control", "no-store");
+      return c.json({ workspace_id: workspaceId, owner_id: memberId, role: body.role });
+  }
+}
+
 export function registerWorkspaces(api: Api): void {
+  api.post("/auth/workspaces/:id/members/:owner/role", (c) => roleChange(c, c.req.param("owner")));
+
   api.post("/auth/workspaces/:id/members/:owner/remove", (c) => departure(c, c.req.param("owner")));
 
   api.post("/auth/workspaces/:id/leave", (c) => departure(c, undefined));

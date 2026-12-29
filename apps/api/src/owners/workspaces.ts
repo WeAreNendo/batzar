@@ -1,5 +1,5 @@
 import type { Stores } from "../stores.ts";
-import type { AccountStore, Departure, WorkspaceName } from "../accounts/store.ts";
+import type { AccountStore, Departure, RoleChange, WorkspaceName } from "../accounts/store.ts";
 import { Directory, isPublishedIdentifier } from "../directory.ts";
 import type { PublishedName } from "../directory.ts";
 import { newId } from "../ids.ts";
@@ -14,10 +14,11 @@ import type { Env } from "../env.ts";
  * the Workspace or changes another Member's role; a `member` works in it. A Workspace always keeps
  * at least one `owner`.
  */
-export type WorkspaceRole = "owner" | "admin" | "member";
+export const workspaceRoles = ["owner", "admin", "member"] as const;
+export type WorkspaceRole = (typeof workspaceRoles)[number];
 
 function isRole(role: string | undefined): role is WorkspaceRole {
-  return role === "owner" || role === "admin" || role === "member";
+  return workspaceRoles.some((known) => known === role);
 }
 
 /** Whether a role lets its Member rename the Workspace, change its slug and tune its brakes. */
@@ -332,4 +333,18 @@ export async function removeFromWorkspace(
   memberId: string,
 ): Promise<Departure> {
   return env.STORES.accounts.workspaces.remove(workspaceId, actorId, memberId, Date.now());
+}
+
+/**
+ * Gives `memberId` another role in a team Workspace, on behalf of `actorId`, one of its `owner`s
+ * (issue #410): see `WorkspaceStore.setRole`.
+ */
+export async function changeMemberRole(
+  env: Env,
+  actorId: string,
+  workspaceId: string,
+  memberId: string,
+  role: WorkspaceRole,
+): Promise<RoleChange> {
+  return env.STORES.accounts.workspaces.setRole(workspaceId, actorId, memberId, role);
 }

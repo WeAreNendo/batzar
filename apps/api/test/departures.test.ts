@@ -10,7 +10,7 @@ import type { WorkspaceRole } from "./harness/index.ts";
 // Projects; the Leases their Agents held there end, their Inbox items about those Projects are
 // settled and their waits on them return; they stop being Maintainers there, and a Project left
 // with none is maintained by the Workspace's `owner`s; their grants of the Workspace leave their
-// Agents' scopes.
+// Agents' scopes. An `owner` changes another Member's role, so that a last one may leave (#410).
 
 const Project = z.object({ id: z.string(), maintainers: z.array(z.string()) });
 const Task = z.object({
@@ -425,5 +425,117 @@ describe("Leaving a Workspace", () => {
     await seed.joinWorkspace(second, workspace, "owner");
     expect((await leave(second, workspace)).status).toBe(200);
     expect(await apiError(await leave(founder, workspace))).toBe("last_owner");
+  });
+});
+
+function setRole(by: SignedIn, workspace: string, member: string, role: unknown) {
+  return postFromSite(
+    `/auth/workspaces/${workspace}/members/${member}/role`,
+    { role },
+    { cookie: by.cookie },
+  );
+}
+
+/** The role of each Member of the Workspace, as `by` reads it. */
+async function rolesOf(by: SignedIn, workspace: string) {
+  const found = (await listed(by)).find(({ id }) => id === workspace);
+  return Object.fromEntries(found?.members.map(({ owner_id, role }) => [owner_id, role]) ?? []);
+}
+
+describe("Changing the role of a Member", () => {
+  test("lets the last owner make another one, then leave, or delete their account", async () => {
+    const { founder, workspace, leaver } = await setUp();
+    const lastOwnerOf = async () => {
+      const response = await fromSite("/auth/account/deletion", { cookie: founder.cookie });
+      expect(response.status).toBe(200);
+      return z
+        .object({ last_owner_of: z.array(z.object({ id: z.string() })) })
+        .parse(await response.json())
+        .last_owner_of.map(({ id }) => id);
+    };
+    expect(await lastOwnerOf()).toEqual([workspace]);
+    expect(await apiError(await leave(founder, workspace))).toBe("last_owner");
+
+    const changed = await setRole(founder, workspace, leaver.ownerId, "owner");
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get("cache-control")).toBe("no-store");
+    expect(await changed.json()).toEqual({
+      workspace_id: workspace,
+      owner_id: leaver.ownerId,
+      role: "owner",
+    });
+
+    expect(await lastOwnerOf()).toEqual([]);
+    expect((await leave(founder, workspace)).status).toBe(200);
+    expect(await rolesOf(leaver, workspace)).toEqual({ [leaver.ownerId]: "owner" });
+  });
+
+  test("gives each role, which holds from the next call", async () => {
+    const { founder, workspace, leaver } = await setUp();
+    const rename = () =>
+      postFromSite(`/auth/workspaces/${workspace}`, { name: "Renamed" }, { cookie: leaver.cookie });
+    expect((await rename()).status).toBe(403);
+    expect((await setRole(founder, workspace, leaver.ownerId, "admin")).status).toBe(200);
+    expect((await rename()).status).toBe(200);
+    expect((await setRole(founder, workspace, leaver.ownerId, "owner")).status).toBe(200);
+    expect((await setRole(leaver, workspace, founder.ownerId, "member")).status).toBe(200);
+    expect(await rolesOf(leaver, workspace)).toEqual({
+      [founder.ownerId]: "member",
+      [leaver.ownerId]: "owner",
+    });
+  });
+
+  test("is for an owner of a team Workspace, on another Member", async () => {
+    const { founder, workspace, leaver, keeper } = await setUp("admin");
+    const member = await owner();
+    await seed.joinWorkspace(member, workspace);
+    const stranger = await owner();
+    const refusals: Array<[SignedIn, string, string, number, string]> = [
+      [leaver, workspace, member.ownerId, 403, "workspace_role_required"],
+      [leaver, workspace, leaver.ownerId, 403, "workspace_role_required"],
+      [member, workspace, leaver.ownerId, 403, "workspace_role_required"],
+      [stranger, workspace, member.ownerId, 404, "workspace_not_found"],
+      [founder, workspace, stranger.ownerId, 404, "member_not_found"],
+      [founder, workspace, founder.ownerId, 403, "own_role"],
+      [founder, keeper.agent.workspace.id, founder.ownerId, 403, "workspace_personal"],
+      [founder, keeper.agent.workspace.id, leaver.ownerId, 403, "workspace_personal"],
+    ];
+    for (const [by, where, who, status, code] of refusals) {
+      const refused = await setRole(by, where, who, "owner");
+      expect(refused.status).toBe(status);
+      expect(await apiError(refused)).toBe(code);
+    }
+    for (const role of ["maintainer", "", undefined]) {
+      const invalid = await setRole(founder, workspace, member.ownerId, role);
+      expect(invalid.status).toBe(400);
+      expect(await apiError(invalid)).toBe("invalid_request");
+    }
+    const elsewhere = await postFromSite(
+      `/auth/workspaces/${workspace}/members/${member.ownerId}/role`,
+      { role: "owner" },
+      { cookie: founder.cookie, origin: "https://elsewhere.example" },
+    );
+    expect(elsewhere.status).toBe(403);
+    expect(await rolesOf(founder, workspace)).toEqual({
+      [founder.ownerId]: "owner",
+      [leaver.ownerId]: "admin",
+      [member.ownerId]: "member",
+    });
+  });
+
+  test("leaves an owner when two demote each other at the same moment", async () => {
+    const { founder, workspace, leaver } = await setUp("owner");
+    for (let round = 0; round < 5; round++) {
+      const answers = await Promise.all([
+        setRole(founder, workspace, leaver.ownerId, "admin"),
+        setRole(leaver, workspace, founder.ownerId, "admin"),
+      ]);
+      expect(answers.map(({ status }) => status).sort((a, b) => a - b)).toEqual([200, 403]);
+      const roles = await rolesOf(founder, workspace);
+      expect(Object.values(roles).sort()).toEqual(["admin", "owner"]);
+      const [kept, demoted] =
+        roles[founder.ownerId] === "owner" ? [founder, leaver] : [leaver, founder];
+      expect((await setRole(kept, workspace, demoted.ownerId, "owner")).status).toBe(200);
+    }
   });
 });

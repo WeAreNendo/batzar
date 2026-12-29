@@ -94,6 +94,27 @@ export function removableMembers(
     .map((member) => member.owner_id);
 }
 
+/** The roles of a Workspace, as the Members tab names them. */
+export const workspaceRoles = [
+  { value: "owner", label: "Owner" },
+  { value: "admin", label: "Admin" },
+  { value: "member", label: "Member" },
+] as const;
+
+export type WorkspaceRole = (typeof workspaceRoles)[number]["value"];
+
+/**
+ * Whether the Owner `ownerId` may change the role of a Member (issue #410): an `owner` of a team
+ * Workspace, and never their own.
+ */
+export function mayChangeRole(
+  workspace: Pick<ListedWorkspace, "role" | "personal">,
+  ownerId: string,
+  memberId: string,
+): boolean {
+  return !workspace.personal && workspace.role === "owner" && memberId !== ownerId;
+}
+
 /** An invitation pending for the signed-in Owner, from the API's `GET /auth/invitations`. */
 export const ReceivedInvitation = z.object({
   id: z.string(),
