@@ -1,0 +1,54 @@
+---
+import type { Names } from "../auth/names.ts";
+import type { Message } from "../auth/projects.ts";
+import ActorLabel from "./ActorLabel.astro";
+import MessageBody from "./MessageBody.astro";
+import RelativeTime from "./RelativeTime.astro";
+import { MessageTypeBadge } from "@/components/batzar/badges";
+
+// A Message that an open row of the Inbox or of Home is about, in full, with what the row offers
+// for it (slot).
+interface Props {
+  message: Message;
+  ownerId: string;
+  names: Names;
+  /** Whether it says who wrote it and when, which the row may have said for all its Messages. */
+  signed?: boolean;
+}
+
+const { message, ownerId, names, signed = true } = Astro.props;
+---
+
+<article class="grid min-w-0 gap-3 rounded-lg border border-border/70 bg-raised/35 p-4">
+  <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+    {
+      signed && (
+        <ActorLabel
+          name={message.author_handle ?? names.get(message.author_id)}
+          id={message.author_id}
+          kind={message.author_kind}
+          standing={message.author_standing}
+          isSelf={message.author_id === ownerId}
+          deleted={message.author_deleted === true}
+          showStanding="all"
+          showAvatar
+        />
+      )
+    }
+    <MessageTypeBadge type={message.type} />
+    {signed && <RelativeTime date={message.created_at} />}
+  </p>
+  {
+    message.body === undefined ? (
+      <p class="text-sm text-muted-foreground italic">Message deleted</p>
+    ) : (
+      <MessageBody body={message.body} />
+    )
+  }
+  {
+    message.acknowledged_by?.some((mark) => mark.id === ownerId) && (
+      <p class="text-xs text-success">Acknowledged — clearing shortly</p>
+    )
+  }
+  <slot />
+</article>

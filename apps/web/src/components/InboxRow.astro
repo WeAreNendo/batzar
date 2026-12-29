@@ -3,19 +3,18 @@ import type { InboxRow } from "../auth/inbox.ts";
 import { awaitsAcknowledgement, mayReply, threadLink } from "../auth/inbox.ts";
 import type { ShownItem } from "../auth/inbox.ts";
 import type { Names } from "../auth/names.ts";
-import { newKey } from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
 import ActorLabel from "./ActorLabel.astro";
-import MessageBody from "./MessageBody.astro";
+import HandleForm from "./HandleForm.astro";
+import InboxMessage from "./InboxMessage.astro";
 import Refusal from "./Refusal.astro";
 import RelativeTime from "./RelativeTime.astro";
+import ReplyFields from "./ReplyFields.astro";
 import { formatActorLabel } from "@/components/batzar/actor-chip";
 import { MessageTypeBadge } from "@/components/batzar/badges";
 import { KindBadge } from "@/components/batzar/kind-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
-import { Textarea } from "@/components/ui/textarea";
 import { plainTextExcerpt } from "@/lib/format";
 import { textLink } from "@/lib/styles";
 
@@ -125,64 +124,22 @@ const review = items.find((each) => each.item.kind === "review_requested");
     {
       row.messages.map((each) => {
         const { message } = each;
-        const field = `reply-${message.id}`;
         const refusal = reply?.to === message.id ? reply : undefined;
-        const author = message.author_handle ?? names.get(message.author_id);
+        const author = formatActorLabel({
+          name: message.author_handle ?? names.get(message.author_id),
+          kind: message.author_kind,
+          isSelf: message.author_id === ownerId,
+          deleted: message.author_deleted === true,
+        });
         return (
-          <article class="grid min-w-0 gap-3 rounded-lg border border-border/70 bg-raised/35 p-4">
-            <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              <ActorLabel
-                name={author}
-                id={message.author_id}
-                kind={message.author_kind}
-                standing={message.author_standing}
-                isSelf={message.author_id === ownerId}
-                deleted={message.author_deleted === true}
-                showStanding="all"
-                showAvatar
-              />
-              <MessageTypeBadge type={message.type} />
-              <RelativeTime date={message.created_at} />
-            </p>
-            {message.body === undefined ? (
-              <p class="text-sm text-muted-foreground italic">Message deleted</p>
-            ) : (
-              <MessageBody body={message.body} />
-            )}
-            {message.acknowledged_by?.some((mark) => mark.id === ownerId) && (
-              <p class="text-xs text-success">Acknowledged — clearing shortly</p>
-            )}
+          <InboxMessage message={message} ownerId={ownerId} names={names}>
             {mayReply(each, ownerId) && (
               <form method="post" class="grid gap-3">
                 {refusal !== undefined && <Refusal refused={refusal.refused} />}
-                <input type="hidden" name="intent" value="reply" />
-                <input type="hidden" name="idempotency_key" value={refusal?.key ?? newKey()} />
-                <input type="hidden" name="project_id" value={each.item.project_id} />
-                <input type="hidden" name="thread_id" value={each.item.thread_id} />
-                <input type="hidden" name="replies_to" value={message.id} />
-                <Field>
-                  <FieldLabel htmlFor={field}>
-                    Reply to{" "}
-                    {formatActorLabel({
-                      name: author,
-                      kind: message.author_kind,
-                      isSelf: message.author_id === ownerId,
-                      deleted: message.author_deleted === true,
-                    })}
-                  </FieldLabel>
-                  <Textarea
-                    id={field}
-                    name="body"
-                    required
-                    rows={2}
-                    defaultValue={refusal?.body ?? ""}
-                    aria-describedby={`${field}-note`}
-                  />
-                  <FieldDescription id={`${field}-note`}>
-                    Sending it takes this Message out of your Inbox. For Links or other addressees,{" "}
-                    <a href={threadLink(each, true)}>reply in the Thread</a>.
-                  </FieldDescription>
-                </Field>
+                <ReplyFields to={each} intent="reply" label={`Reply to ${author}`} typed={refusal}>
+                  Sending it takes this Message out of your Inbox. For Links or other addressees,{" "}
+                  <a href={threadLink(each, true)}>reply in the Thread</a>.
+                </ReplyFields>
                 <div>
                   <Button type="submit" size="sm">
                     Reply
@@ -190,16 +147,8 @@ const review = items.find((each) => each.item.kind === "review_requested");
                 </div>
               </form>
             )}
-            {toAcknowledge(each) && (
-              <form method="post">
-                <input type="hidden" name="item_id" value={each.item.id} />
-                <input type="hidden" name="idempotency_key" value={newKey()} />
-                <Button type="submit" size="sm" variant="outline">
-                  Acknowledge
-                </Button>
-              </form>
-            )}
-          </article>
+            {toAcknowledge(each) && <HandleForm items={[each]}>Acknowledge</HandleForm>}
+          </InboxMessage>
         );
       })
     }
@@ -215,15 +164,9 @@ const review = items.find((each) => each.item.kind === "review_requested");
     }
     {
       toHandle.length > 0 && (
-        <form method="post">
-          {toHandle.map((each) => (
-            <input type="hidden" name="item_id" value={each.item.id} />
-          ))}
-          <input type="hidden" name="idempotency_key" value={newKey()} />
-          <Button type="submit" size="sm" variant="outline">
-            {toHandle.length === 1 ? "Mark handled" : `Mark ${toHandle.length} handled`}
-          </Button>
-        </form>
+        <HandleForm items={toHandle}>
+          {toHandle.length === 1 ? "Mark handled" : `Mark ${toHandle.length} handled`}
+        </HandleForm>
       )
     }
     <a href={threadLink(first)} class={buttonVariants({ size: "sm", variant: "ghost" })}>

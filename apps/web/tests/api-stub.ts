@@ -204,6 +204,9 @@ const agentsPage = {
       revoked_at: null,
       working_in: { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", name: "The <b>website</b>" },
       active_leases: 1,
+      leases_in: [
+        { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA", name: "The <b>website</b>", active_leases: 1 },
+      ],
     },
     {
       id: "agt_gone",
@@ -216,6 +219,7 @@ const agentsPage = {
       revoked_at: "2026-12-02T10:00:00.000Z",
       working_in: null,
       active_leases: 0,
+      leases_in: [],
     },
   ],
   count: 1,
@@ -247,7 +251,11 @@ const manyProjectsAgentsPage = {
     {
       ...agentsPage.agents[0],
       working_in: { id: tenthProjectId, name: "Tenth busy" },
-      active_leases: 2,
+      active_leases: 3,
+      leases_in: [
+        { id: tenthProjectId, name: "Tenth busy", active_leases: 2 },
+        { id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0V11", name: "Eleventh active", active_leases: 1 },
+      ],
     },
     agentsPage.agents[1],
   ],
@@ -286,7 +294,9 @@ const manyProjectsAgentsPage = {
 /** Pre-#298 `GET /auth/agents` shape without activity fields, for rolling-deploy safety. */
 const legacyAgentsPage = {
   ...agentsPage,
-  agents: agentsPage.agents.map(({ working_in: _w, active_leases: _l, ...agent }) => agent),
+  agents: agentsPage.agents.map(
+    ({ working_in: _w, active_leases: _l, leases_in: _i, ...agent }) => agent,
+  ),
   projects: agentsPage.projects.map(
     ({ last_activity_at: _a, active_leases: _l, ...project }) => project,
   ),
@@ -1166,6 +1176,9 @@ const projectPages = new Map<string, object>(
         created_at: "2026-12-07T08:02:00.000Z",
         body: "The docs are written.",
         verified: "They build.",
+        links: [
+          { type: "pull_request", url: "https://github.com/acme/site/pull/7", title: "The docs" },
+        ],
       },
     ]),
     [`/v1/projects/${projectId}/tasks/${longReviewedTask.id}`]: longReviewedTask,

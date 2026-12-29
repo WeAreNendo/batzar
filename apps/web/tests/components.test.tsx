@@ -986,6 +986,48 @@ describe("the rows of the Inbox", () => {
     await user.keyboard("{/Meta}");
     expect(row?.dataset.open).toBeUndefined();
   });
+
+  test("expand one at a time on Home, with the focus left on the title", async () => {
+    const user = userEvent.setup();
+    const scrolled = vi.fn<() => void>();
+    Element.prototype.scrollIntoView = scrolled;
+    render(
+      <ul>
+        <li data-row="" data-open="">
+          <a data-expand="" href="#thread">
+            Which bundler?
+          </a>
+          <div data-panel="" id="panel">
+            <textarea aria-label="Reply" />
+          </div>
+        </li>
+        <li data-row="">
+          <a data-expand="" href="#task">
+            Write the docs
+          </a>
+          <div data-panel="" id="other">
+            <textarea aria-label="Other reply" />
+          </div>
+        </li>
+      </ul>,
+    );
+    expandRows(document, { one: true });
+    const first = screen.getByRole("link", { name: "Which bundler?" });
+    const second = screen.getByRole("link", { name: "Write the docs" });
+    expect(first.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(document.body);
+
+    second.focus();
+    await user.keyboard("{Enter}");
+    expect(second.getAttribute("aria-expanded")).toBe("true");
+    expect(first.getAttribute("aria-expanded")).toBe("false");
+    expect(first.closest("li")?.dataset.open).toBeUndefined();
+    expect(document.activeElement).toBe(second);
+    expect(scrolled).toHaveBeenCalledOnce();
+
+    await user.keyboard("{Enter}");
+    expect(document.querySelectorAll("[data-open]")).toHaveLength(0);
+  });
 });
 
 /** The suggestion that Enter would choose. */

@@ -577,6 +577,12 @@ export interface ProjectSummaryActivity {
 export interface AgentActivity {
   readonly workingIn: { readonly id: string; readonly name: string } | undefined;
   readonly activeLeases: number;
+  /** The Projects its non-lapsed Leases are in, with how many it holds in each (#416). */
+  readonly leasesIn: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly leases: number;
+  }>;
 }
 
 /**
@@ -613,8 +619,8 @@ export interface ProjectStore {
   readonly recheckReviews: (workspaceIds: ReadonlyArray<string>, now: number) => Promise<void>;
   /**
    * Reads each non-deleted Project among `projectIds` with its last write time and active Lease
-   * count, and for each Agent in `agentIds`, a Project where one of its Sessions is active and how
-   * many non-lapsed Leases it holds across those Projects, at `now` (#298).
+   * count, and for each Agent in `agentIds`, a Project where one of its Sessions is active, how
+   * many non-lapsed Leases it holds across those Projects and in which, at `now` (#298, #416).
    */
   readonly activityOf: (
     projectIds: ReadonlyArray<string>,

@@ -220,6 +220,14 @@ function echoed(html: string): Echoed {
   };
 }
 
+/** The rows of the Inbox or of Home that a page shows open. */
+function openIn(html: string): Array<string> {
+  return html
+    .split('<li id="itm_')
+    .slice(1)
+    .filter((row) => /^[^>]*\bdata-open/.test(row));
+}
+
 /** The use cases, in the order of the home page, each with its page at `/use-cases/<slug>`. */
 const useCaseSlugs = ["research", "one-repository", "fleet", "team", "open-source"];
 
@@ -1054,30 +1062,61 @@ describe("the sign-in area", () => {
     expect(html).toContain("8 items await you across your Projects.");
     expect(html).toMatch(/<a href="\/inbox"[^>]*>Open the Inbox/);
     const inboxFrom = html.slice(html.indexOf('<ul class="inbox'));
-    const inbox = inboxFrom.slice(0, inboxFrom.indexOf("</ul>"));
+    const inbox = inboxFrom.slice(0, inboxFrom.indexOf('id="projects-title"'));
     // One row for each Thread, led by what it asks, the most urgent first and then the oldest.
-    const rows = inbox.split("<li ").slice(1);
-    expect(rows.map((row) => linksOf(row).map(([, text]) => text))).toEqual([
-      ["Review the result", "Write the &lt;b&gt;docs&lt;/b&gt;"],
-      ["Answer the question", "Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?"],
-      ["Answer the question", "A long talk"],
-      ["Open the Thread", "Move to Astro"],
-      ["Read the Message", "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0"],
+    const rows = inbox.split("<li id=").slice(1);
+    expect(rows.map((row) => /<span[^>]*>([^<]+)<\/span>/.exec(row)?.[1])).toEqual([
+      "Review",
+      "Answer",
+      "Answer",
+      "Open",
+      "Read",
+    ]);
+    // Its title leads to its Thread, without the script that makes it expand the row.
+    expect(rows.map((row) => linksOf(row)[0]?.[1])).toEqual([
+      "Write the &lt;b&gt;docs&lt;/b&gt;",
+      "Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?",
+      "A long talk",
+      "Move to Astro",
+      "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0",
+    ]);
+    // Only the first, which is urgent, is open.
+    expect(rows.map((row) => /^[^>]*\bdata-open/.test(row))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
     ]);
     expect(linksOf(html)).toContainEqual(["/inbox", "1 more in the Inbox"]);
     // Every item is ranked by what the Inbox says of it, read over two pages, and only the Threads
     // of the rows shown are read: the one left out, in a Project whose reads fail, is not (#380).
     expect(await brokenReadCount()).toBe(brokenBefore);
-    // The long talk leads with its question, though its note is older, and is handled as a whole.
+    // A result leads to its Task, with its Links; no verdict is given from Home.
+    const review = rows[0] ?? "";
+    expect(linksOf(review)).toContainEqual([
+      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ`,
+      "Review the result",
+    ]);
+    expect(linksOf(review)).toContainEqual(["https://github.com/acme/site/pull/7", "The docs"]);
+    expect(review).not.toContain("<textarea");
+    expect(inbox).not.toContain("verdict");
+    // The long talk leads with its question, though its note is older: one answer, to the question
+    // and for its item alone. The row is marked handled as a whole.
     const long = rows[2] ?? "";
     expect(spacedTextOf(long)).toContain("3 items");
-    expect(linksOf(long)[0]?.[0]).toBe(
-      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI&amp;reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9#write`,
-    );
-    expect(long.match(/name="item_id"/g)).toHaveLength(3);
+    expect(long.match(/<textarea/g)).toHaveLength(1);
+    expect(spacedTextOf(long)).toContain("Your answer to build-bot");
+    const [, answerForm = "", handleForm = ""] = long.split("<form ");
+    expect(answerForm).toContain('name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9"');
+    expect(answerForm.match(/name="item_id" value="([^"]+)"/g)).toEqual([
+      'name="item_id" value="itm_01KBX4ZJ3W8R5Q7N2M6P9T0VDA"',
+    ]);
+    expect(handleForm.match(/name="item_id"/g)).toHaveLength(3);
     expect(spacedTextOf(long)).toContain("Mark handled");
     // Handling a Message to acknowledge acknowledges it, so its button says so.
-    expect(spacedTextOf(rows[1] ?? "")).toContain("Acknowledge and mark handled");
+    expect(rows[1]).toMatch(/Acknowledge\s*<\/button>/);
+    expect(spacedTextOf(rows[1] ?? "")).not.toContain("Mark handled");
     // Who each item comes from, an Owner by the name the reader sees in a Workspace they share.
     expect(spacedTextOf(inbox)).toContain("build-bot");
     expect(spacedTextOf(inbox)).toContain("Bob");
@@ -1099,8 +1138,9 @@ describe("the sign-in area", () => {
     expect(agents).toContain("build-bot");
     expect(agents).toMatch(/Last active <time\b[^>]*\bdatetime="2026-12-06T18:30:00\.000Z"/);
     expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
-    expect(agents).toContain("At work in");
-    expect(agents).toContain("holding 1 Lease");
+    // Its Lease is told where it is, not where its last Session was (#416).
+    expect(spacedTextOf(agents)).toContain("1 Lease in The &lt;b&gt;website&lt;/b&gt;");
+    expect(agents).not.toContain("At work in");
     expect(agents).not.toContain("old-bot");
     expect(html).toMatch(/<a href="\/agents"[^>]*>All Agents/);
   });
@@ -1130,8 +1170,7 @@ describe("the sign-in area", () => {
     expect(projects).toMatch(/Active <time\b[^>]*\bdatetime="2026-12-08T11:00:00\.000Z"/);
 
     const agents = html.slice(html.indexOf('<ul class="agents'));
-    expect(agents).toContain("Tenth busy");
-    expect(agents).toContain("holding 2 Leases");
+    expect(spacedTextOf(agents)).toContain("3 Leases in 2 Projects");
   });
 
   test("renders /home cleanly when an older API omits activity fields during a rolling deploy", async () => {
@@ -2979,6 +3018,82 @@ describe("the sign-in area", () => {
     expect(await secret.text()).not.toContain("ghp_x");
     const gone = await send("/inbox", { ...fields, replies_to: ownMessage, body: "Echo." });
     expect(await gone.text()).toContain("The hint of invalid_request");
+  });
+
+  test("answers from Home: one reply, then the items it settles, and the next row opens", async () => {
+    const taskId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC";
+    const fields = [
+      ["intent", "answer"],
+      ["idempotency_key", "home-answer-1"],
+      ["project_id", projectId],
+      ["thread_id", "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6"],
+      ["replies_to", "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9"],
+      ["next", taskId],
+      ["item_id", "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VDA"],
+    ];
+    const sent = await send("/home", [...fields, ["body", "Yes, close it."]]);
+    expect(sent.status).toBe(303);
+    expect(sent.headers.get("Location")).toBe(`/home?answered=${taskId}`);
+    const after = await (await get(site, `/home?answered=${taskId}`, { headers: signedIn })).text();
+    expect(after).toContain("Your answer is sent.");
+    expect(openIn(after)).toHaveLength(1);
+    expect(openIn(after)[0]).toContain("Move to Astro");
+
+    // Refused, it shows why in its row, on Home, with what was typed and the same key.
+    const refused = await send("/home", [...fields, ["body", "Echo."]]);
+    expect(refused.status).toBe(422);
+    const shown = await refused.text();
+    expect(openIn(shown)).toHaveLength(1);
+    expect(openIn(shown)[0]).toContain("A long talk");
+    expect(openIn(shown)[0]).toContain("The hint of invalid_request");
+    expect(openIn(shown)[0]).toMatch(/<textarea[^>]*>Echo\.<\/textarea>/);
+    expect(openIn(shown)[0]).toContain('name="idempotency_key" value="home-answer-1"');
+    expect(shown).not.toContain("Your answer is sent");
+
+    // Sent, but an item stays: Home says so, and its row offers no second answer.
+    const half = await send("/home", [
+      ...fields,
+      ["item_id", "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VNO"],
+      ["body", "Yes, close it."],
+    ]);
+    expect(half.status).toBe(404);
+    const left = openIn(await half.text());
+    expect(left).toHaveLength(1);
+    expect(left[0]).toContain(
+      "Your answer is sent, but not everything here could be marked handled.",
+    );
+    expect(left[0]).not.toContain("<textarea");
+    expect(spacedTextOf(left[0] ?? "")).toContain("Mark handled");
+  });
+
+  test("acknowledges and marks handled from Home, with an answer only when one is typed", async () => {
+    const taskId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC";
+    const fields = {
+      intent: "acknowledge",
+      idempotency_key: "home-ack-1",
+      project_id: projectId,
+      thread_id: discussionId,
+      replies_to: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT",
+      item_id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCV",
+    };
+    const alone = await send("/home", { ...fields, body: "" });
+    expect(alone.status).toBe(303);
+    expect(alone.headers.get("Location")).toBe("/home");
+    const answered = await send("/home", { ...fields, body: "Seen, thanks." });
+    expect(answered.headers.get("Location")).toBe("/home?answered");
+
+    // A refusal to mark a row handled shows in that row.
+    const gone = await send("/home", {
+      idempotency_key: "home-handle-1",
+      project_id: projectId,
+      thread_id: taskId,
+      item_id: "../projects/x",
+    });
+    expect(gone.status).toBe(404);
+    const html = await gone.text();
+    expect(openIn(html)).toHaveLength(1);
+    expect(openIn(html)[0]).toContain("Move to Astro");
+    expect(openIn(html)[0]).toContain("No such item in your Inbox.");
   });
 
   test("puts every signed-in page in the app shell: the sidebar, the Inbox's count, the account and the theme menu", async () => {

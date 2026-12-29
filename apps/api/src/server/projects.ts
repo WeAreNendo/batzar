@@ -970,8 +970,8 @@ const agentLeaseRows = z.array(
 
 /**
  * Reads each non-deleted Project among `projectIds` with its last write time and active Lease
- * count, and each Agent in `agentIds` with a Project where its Session is active and its total
- * non-lapsed Leases across those Projects, in one read-only transaction (row-level security set
+ * count, and each Agent in `agentIds` with a Project where its Session is active and its
+ * non-lapsed Leases across those Projects, in total and in each, in one read-only transaction (row-level security set
  * per Project, #298).
  */
 async function activityOf(
@@ -1025,6 +1025,7 @@ async function activityOf(
     async (client) => {
       const projects: Array<ProjectSummaryActivity> = [];
       const leaseTotals = new Map<string, number>();
+      const leasesIn = new Map<string, Array<{ id: string; name: string; leases: number }>>();
       const bestWorkingIn = new Map<
         string,
         { id: string; name: string; sessionAt: number; projectLeases: number; projectAt: number }
@@ -1062,6 +1063,9 @@ async function activityOf(
         )) {
           leasesInProject.set(agentId, count);
           leaseTotals.set(agentId, (leaseTotals.get(agentId) ?? 0) + count);
+          const held = leasesIn.get(agentId) ?? [];
+          held.push({ id: row.id, name: row.name, leases: count });
+          leasesIn.set(agentId, held);
         }
 
         const projectSortAt = projectAt ?? -1;
@@ -1097,6 +1101,7 @@ async function activityOf(
         agents.set(agentId, {
           workingIn: working === undefined ? undefined : { id: working.id, name: working.name },
           activeLeases: leaseTotals.get(agentId) ?? 0,
+          leasesIn: leasesIn.get(agentId) ?? [],
         });
       }
       return { projects, agents };

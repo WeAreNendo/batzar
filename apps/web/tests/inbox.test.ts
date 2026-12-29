@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
-import { askOf, byUrgency, rankItems, rowsOf, urgencyOf } from "../src/auth/inbox.ts";
+import { askOf, byUrgency, rankItems, rowsOf, settlingOf, urgencyOf } from "../src/auth/inbox.ts";
 import type { InboxItem, ShownItem } from "../src/auth/inbox.ts";
 
 // What Home says an item asks, and in which order: what the pages cannot show, since the stand-in
@@ -108,6 +108,59 @@ describe("what an item of the Inbox asks on Home", () => {
   });
 });
 
+/** The identifiers of `items`. */
+function idsOf(items: ReadonlyArray<ShownItem>): Array<string> {
+  return items.map((each) => each.item.id);
+}
+
+/** What settles the row that `shown` make, by the identifiers of their items. */
+function settling(shown: Array<ShownItem>) {
+  const [row] = rowsOf(shown);
+  if (row === undefined) {
+    throw new Error("No row.");
+  }
+  const { answer, toAcknowledge, toHandle } = settlingOf(row, owner);
+  return {
+    to: answer?.to.item.id,
+    asked: answer?.asked,
+    settles: idsOf(answer?.settles ?? []),
+    toAcknowledge: idsOf(toAcknowledge),
+    toHandle: idsOf(toHandle),
+  };
+}
+
+describe("what settles a row on Home (#416)", () => {
+  test("answers the latest question, for the call for help too, and leaves the review", () => {
+    const help = item("addressed", { type: "blocker", thread: "thr_s", at: "11:00" });
+    const early = item("addressed", { type: "question", thread: "thr_s", at: "09:00" });
+    const late = item("addressed", { type: "question", thread: "thr_s", at: "10:00" });
+    const note = item("addressed", { type: "note", thread: "thr_s", at: "12:00" });
+    const review = item("review_requested", { type: "result", thread: "thr_s", at: "08:00" });
+    expect(settling([help, early, late, note, review])).toEqual({
+      to: late.item.id,
+      asked: true,
+      settles: idsOf([help, early, late]),
+      toAcknowledge: [],
+      toHandle: idsOf([help, early, late, note, review]),
+    });
+    expect(settling([help, note]).to).toBe(help.item.id);
+  });
+
+  test("offers an answer with an acknowledgement, and none for a note or someone else's question", () => {
+    const ack = item("ack_required", { type: "decision", ack: true, thread: "thr_s" });
+    const note = item("addressed", { type: "note", thread: "thr_s" });
+    expect(settling([ack, note])).toEqual({
+      to: ack.item.id,
+      asked: false,
+      settles: [ack.item.id],
+      toAcknowledge: [ack.item.id],
+      toHandle: [note.item.id],
+    });
+    const theirs = item("addressed", { type: "question", to: "agt_gone", thread: "thr_s" });
+    expect(settling([note, theirs])).toMatchObject({ to: undefined, settles: [] });
+  });
+});
+
 /** An item as the Inbox gives it, with the type of its Message when it is about one. */
 function pointer(
   kind: string,
@@ -171,5 +224,10 @@ describe("how Home ranks the Inbox before reading any Thread (#380)", () => {
       ["thr_a", "08:00"],
     ]);
     expect(ranked.more).toBe(62);
+
+    // The row of a write that was refused stays, however far it ranks.
+    const kept = rankItems(items, owner, 3, "prj_1/thr_d");
+    expect(kept.items.map((each) => each.thread_id)).toContain("thr_d");
+    expect(kept.more).toBe(61);
   });
 });

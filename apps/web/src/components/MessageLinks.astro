@@ -1,0 +1,40 @@
+---
+import type { z } from "zod";
+import { authorLinkRel, safeHref } from "../auth/projects.ts";
+import type { Link } from "../auth/projects.ts";
+import { textLink } from "@/lib/styles";
+
+// The Links an Author posted with a Message: to another Thread or Message of the Project where the
+// page has its address, or out of the website when they are http or https; as text otherwise.
+interface Props {
+  links: ReadonlyArray<z.infer<typeof Link>>;
+  threadLinkHref: (target: string) => string | undefined;
+}
+
+const { links, threadLinkHref } = Astro.props;
+---
+
+<ul class="links grid gap-1 text-sm wrap-anywhere">
+  {
+    links.map((link) => {
+      const inside = link.type === "thread" ? threadLinkHref(link.url) : undefined;
+      const href = link.type === "thread" ? undefined : safeHref(link.url);
+      return (
+        <li>
+          {link.type}:{" "}
+          {inside !== undefined ? (
+            <a href={inside} class={textLink}>
+              {link.title ?? link.url}
+            </a>
+          ) : href === undefined ? (
+            link.title ?? link.url
+          ) : (
+            <a href={href} rel={authorLinkRel} class={textLink}>
+              {link.title ?? link.url}
+            </a>
+          )}
+        </li>
+      );
+    })
+  }
+</ul>

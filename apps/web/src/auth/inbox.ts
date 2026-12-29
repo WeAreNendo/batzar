@@ -183,7 +183,7 @@ async function readThread(
   for (let page = 0; page < threadPages; page++) {
     const query = new URLSearchParams({
       limit: "100",
-      fields: "author_handle,to,ack_required,acknowledged_by",
+      fields: "links,author_handle,to,ack_required,acknowledged_by",
     });
     if (after !== undefined) {
       query.set("after", after);
@@ -341,6 +341,8 @@ export function threadLink({ item, after }: ShownItem, replying = false): string
 export interface Ask {
   /** The action, as a verb. */
   readonly action: string;
+  /** The action in a word or two, which leads a closed row. */
+  readonly word: string;
   /** Where to do it. */
   readonly href: string;
   /** 0 for a call for help or a Lease about to lapse, 1 for a review or a question, 2 for the rest. */
@@ -348,13 +350,13 @@ export interface Ask {
 }
 
 // What the kinds that no Message's type tells apart ask, besides those `askOf` decides.
-const otherAsks = new Map<string, string>([
-  ["addressed", "Read the Message"],
-  ["ack_required", "Read the Message"],
-  ["lease_lapsed", "See the Task"],
-  ["task_ready", "See the Task"],
-  ["task_reviewed", "Read the verdict"],
-  ["task_landed", "See what landed"],
+const otherAsks = new Map<string, Pick<Ask, "action" | "word">>([
+  ["addressed", { action: "Read the Message", word: "Read" }],
+  ["ack_required", { action: "Read the Message", word: "Read" }],
+  ["lease_lapsed", { action: "See the Task", word: "See Task" }],
+  ["task_ready", { action: "See the Task", word: "See Task" }],
+  ["task_reviewed", { action: "Read the verdict", word: "Read verdict" }],
+  ["task_landed", { action: "See what landed", word: "Landed" }],
 ]);
 
 /** The action that `shown` asks of the Owner `ownerId`. */
@@ -362,15 +364,16 @@ export function askOf(shown: ShownItem, ownerId: string): Ask {
   const { item, message } = shown;
   const href = threadLink(shown);
   if (item.kind === "lease_expiring") {
-    return { action: "Check the Lease", href, urgency: 0 };
+    return { action: "Check the Lease", word: "Check Lease", href, urgency: 0 };
   }
   if (item.kind === "review_requested") {
-    return { action: "Review the result", href, urgency: 1 };
+    return { action: "Review the result", word: "Review", href, urgency: 1 };
   }
   if (item.kind === "review_unmet") {
     // The policy is what keeps the result from being reviewed.
     return {
       action: "Change the review policy",
+      word: "Change policy",
       href: `/projects/${item.project_id}/settings#review`,
       urgency: 1,
     };
@@ -379,17 +382,88 @@ export function askOf(shown: ShownItem, ownerId: string): Ask {
     const replies = mayReply(shown, ownerId);
     // A call for help a Maintainer got in someone's place is still theirs to answer.
     if ((message?.type ?? item.message_type) === "blocker") {
-      return { action: "Unblock", href: threadLink(shown, replies), urgency: 0 };
+      return {
+        action: "Unblock",
+        word: "Unblock",
+        href: threadLink(shown, replies),
+        urgency: 0,
+      };
     }
     // A reply acknowledges a question too.
     if (message?.type === "question" && replies) {
-      return { action: "Answer the question", href: threadLink(shown, true), urgency: 1 };
+      return {
+        action: "Answer the question",
+        word: "Answer",
+        href: threadLink(shown, true),
+        urgency: 1,
+      };
     }
     if (message !== undefined && awaitsAcknowledgement(message, ownerId)) {
-      return { action: "Acknowledge", href, urgency: 2 };
+      return { action: "Acknowledge", word: "Acknowledge", href, urgency: 2 };
     }
   }
-  return { action: otherAsks.get(item.kind) ?? "Open the Thread", href, urgency: 2 };
+  const other = otherAsks.get(item.kind) ?? { action: "Open the Thread", word: "Open" };
+  return { ...other, href, urgency: 2 };
+}
+
+/** What settles a row in place, on Home (#416). */
+export interface Settling {
+  /**
+   * The one answer of the row: what it replies to, and the items it settles. A call for help or a
+   * question asks for it; where there is none, it may go with an acknowledgement.
+   */
+  readonly answer:
+    | {
+        readonly to: ShownItem & { readonly message: Message };
+        readonly settles: ReadonlyArray<ShownItem>;
+        readonly asked: boolean;
+      }
+    | undefined;
+  /** The items whose Message the Owner has yet to acknowledge, which handling them does. */
+  readonly toAcknowledge: ReadonlyArray<ShownItem>;
+  /** The others, which are only marked handled. */
+  readonly toHandle: ReadonlyArray<ShownItem>;
+}
+
+/**
+ * What settles `row` for the Owner `ownerId`: an answer to its most recent question, or to its call
+ * for help when it has none, which settles all of them; otherwise an acknowledgement, with an
+ * answer or not. The rest of the row, such as a result to review, is not settled by an answer.
+ */
+export function settlingOf(row: InboxRow, ownerId: string): Settling {
+  const toAcknowledge = row.items.filter(
+    ({ item, message }) =>
+      item.kind === "ack_required" &&
+      message !== undefined &&
+      awaitsAcknowledgement(message, ownerId),
+  );
+  const toHandle = row.items.filter((each) => !toAcknowledge.includes(each));
+  const latestOf = (items: ReadonlyArray<ShownItem>, type?: string) =>
+    row.messages
+      .filter(
+        (each) =>
+          items.some(({ message }) => message?.id === each.message.id) &&
+          (type === undefined || each.message.type === type),
+      )
+      .toSorted((a, b) => b.message.created_at.localeCompare(a.message.created_at))[0];
+  const asking = row.items.filter(
+    (each) =>
+      mayReply(each, ownerId) &&
+      (each.message?.type === "question" || each.message?.type === "blocker"),
+  );
+  const asked = latestOf(asking, "question") ?? latestOf(asking);
+  if (asked !== undefined) {
+    return { answer: { to: asked, settles: asking, asked: true }, toAcknowledge, toHandle };
+  }
+  const acknowledged = latestOf(toAcknowledge);
+  return {
+    answer:
+      acknowledged === undefined
+        ? undefined
+        : { to: acknowledged, settles: toAcknowledge, asked: false },
+    toAcknowledge,
+    toHandle,
+  };
 }
 
 /**
@@ -429,15 +503,21 @@ export interface Ranked {
 
 /**
  * Every item of `items` ranked by `urgencyOf`, then the oldest first, kept for the first `rows`
- * Threads they make, so that only those are read in their Projects.
+ * Threads they make, so that only those are read in their Projects; `keep`, a Thread as `threadOf`
+ * names it, stays even past them.
  */
-export function rankItems(items: ReadonlyArray<InboxItem>, ownerId: string, rows: number): Ranked {
+export function rankItems(
+  items: ReadonlyArray<InboxItem>,
+  ownerId: string,
+  rows: number,
+  keep?: string,
+): Ranked {
   const ranked = items.toSorted(
     (a, b) =>
       urgencyOf(a, ownerId) - urgencyOf(b, ownerId) || a.created_at.localeCompare(b.created_at),
   );
   const threads = [...new Set(ranked.map(threadOf))];
-  const kept = new Set(threads.slice(0, rows));
+  const kept = new Set(threads.filter((thread, index) => index < rows || thread === keep));
   return {
     items: ranked.filter((item) => kept.has(threadOf(item))),
     more: threads.length - kept.size,

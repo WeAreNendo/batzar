@@ -1,6 +1,5 @@
 ---
 import type { Message } from "../auth/projects.ts";
-import { authorLinkRel, safeHref } from "../auth/projects.ts";
 import { awaitsAcknowledgement } from "../auth/inbox.ts";
 import type { Names } from "../auth/names.ts";
 import { newKey } from "../auth/writes.ts";
@@ -13,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import ActorLabel from "./ActorLabel.astro";
 import MessageBody from "./MessageBody.astro";
+import MessageLinks from "./MessageLinks.astro";
 import RelativeTime from "./RelativeTime.astro";
 
 // Preorder SSR Elbow-Tree message list (`06 A Linear Workbench`): hides superseded revisions
@@ -182,34 +182,7 @@ function recipientLabel(id: string): RecipientDisplay {
             )}
 
             {message.links !== undefined && message.links.length > 0 && (
-              <ul class="links grid gap-1 text-sm wrap-anywhere">
-                {message.links.map((link) => {
-                  const href = link.type === "thread" ? undefined : safeHref(link.url);
-                  const inside = link.type === "thread" ? threadLinkHref(link.url) : undefined;
-                  if (inside !== undefined) {
-                    return (
-                      <li>
-                        {link.type}:{" "}
-                        <a href={inside} class={textLink}>
-                          {link.title ?? link.url}
-                        </a>
-                      </li>
-                    );
-                  }
-                  return (
-                    <li>
-                      {link.type}:{" "}
-                      {href === undefined ? (
-                        link.title ?? link.url
-                      ) : (
-                        <a href={href} rel={authorLinkRel} class={textLink}>
-                          {link.title ?? link.url}
-                        </a>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+              <MessageLinks links={message.links} threadLinkHref={threadLinkHref} />
             )}
 
             {message.to !== undefined && message.to.length > 0 && (

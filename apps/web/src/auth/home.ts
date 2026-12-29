@@ -78,6 +78,8 @@ export interface AgentAtWork {
   /** A Project where a Session of the Agent is active. */
   readonly workingIn: { readonly id: string; readonly name: string } | undefined;
   readonly leases: number;
+  /** The Projects those Leases are in, empty while an older API answers. */
+  readonly leasesIn: ReadonlyArray<{ readonly id: string; readonly name: string }>;
 }
 
 /** How many rows each part of the dashboard shows before it leads to its page. */
@@ -109,7 +111,7 @@ export function activeProjects(projects: AgentsPage["projects"]): Array<ActivePr
 
 /**
  * The Owner's Agents not revoked, the most recently active first, each with a Project where one of
- * its Sessions is active and how many Leases it holds across the Owner's Projects.
+ * its Sessions is active, and the Leases it holds with the Projects they are in.
  */
 export function agentsAtWork(agents: ReadonlyArray<OwnedAgent>): Array<AgentAtWork> {
   return agents
@@ -119,5 +121,6 @@ export function agentsAtWork(agents: ReadonlyArray<OwnedAgent>): Array<AgentAtWo
       agent,
       workingIn: agent.working_in ?? undefined,
       leases: agent.active_leases ?? 0,
+      leasesIn: agent.leases_in ?? [],
     }));
 }

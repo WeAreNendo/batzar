@@ -10,15 +10,16 @@ import {
   showItems,
 } from "../auth/inbox.ts";
 import type { ShownItem } from "../auth/inbox.ts";
-import { isIdentifier, readAsOwner } from "../auth/projects.ts";
+import { readAsOwner } from "../auth/projects.ts";
 import { ownerNamesOf } from "../auth/names.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import {
   emptyValues,
+  handleItems,
+  identifierIn,
   keyOf,
   valuesAfter,
   valuesOf,
-  writeAsOwner,
   writeMessage,
 } from "../auth/writes.ts";
 import type { WriteRefused } from "../auth/writes.ts";
@@ -44,11 +45,6 @@ if (signedIn === undefined) {
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const ownerId = signedIn.session.owner.id;
 
-/** Only an identifier goes into a path; anything else names nothing, and the API says so. */
-function identifier(value: unknown): string {
-  return typeof value === "string" && isIdentifier(value) ? value : "missing";
-}
-
 let refused: WriteRefused | undefined;
 /** The reply the API refused, which its row shows again. */
 let reply: { to: string; body: string; key: string; refused: WriteRefused } | undefined;
@@ -57,10 +53,10 @@ if (Astro.request.method === "POST") {
   const key = keyOf(form);
   if (form.get("intent") === "reply") {
     const values = { ...emptyValues, body: valuesOf(form).body };
-    const to = identifier(form.get("replies_to"));
+    const to = identifierIn(form.get("replies_to"));
     const written = await writeMessage(apiOf(env, Astro.request), Astro.request, {
-      projectId: identifier(form.get("project_id")),
-      threadId: identifier(form.get("thread_id")),
+      projectId: identifierIn(form.get("project_id")),
+      threadId: identifierIn(form.get("thread_id")),
       key,
       values,
       repliesTo: to,
@@ -71,20 +67,15 @@ if (Astro.request.method === "POST") {
     refused = written.refused;
     reply = { to, body: valuesAfter(refused, values).body, key, refused };
   } else {
-    const ids = form.getAll("item_id").map(identifier);
-    const all = await Promise.all(
-      (ids.length === 0 ? ["missing"] : ids).map((id) =>
-        writeAsOwner(apiOf(env, Astro.request), Astro.request, {
-          method: "POST",
-          path: `/auth/inbox/${id}/handle`,
-          // Each item is a write of its own, with a key of its own.
-          key: ids.length > 1 ? `${key.slice(0, 200)}-${id}` : key,
-        }),
-      ),
+    const ids = form.getAll("item_id").map(identifierIn);
+    refused = await handleItems(
+      apiOf(env, Astro.request),
+      Astro.request,
+      ids.length === 0 ? ["missing"] : ids,
+      key,
     );
-    refused = all.find((done) => !done.ok)?.refused;
     if (refused === undefined) {
-      return Astro.redirect(form.get("return_to") === "/home" ? "/home" : "/inbox", 303);
+      return Astro.redirect("/inbox", 303);
     }
   }
   Astro.response.status = refused.status;

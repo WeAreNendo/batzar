@@ -1,0 +1,46 @@
+---
+import type { ShownItem } from "../auth/inbox.ts";
+import type { Message } from "../auth/projects.ts";
+import { newKey } from "../auth/writes.ts";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
+
+// The fields of a reply to a Message, written from a row of the Inbox or of Home: what it answers,
+// and what the Owner types, with a note under it (slot).
+interface Props {
+  to: ShownItem & { readonly message: Message };
+  intent: string;
+  label: string;
+  required?: boolean;
+  /** What was typed and the key it was sent with, after a refusal. */
+  typed?: { readonly body: string; readonly key: string } | undefined;
+}
+
+const { to, intent, label, required = true, typed } = Astro.props;
+const field = `reply-${to.message.id}`;
+const described = Astro.slots.has("default");
+---
+
+<input type="hidden" name="intent" value={intent} />
+<input type="hidden" name="idempotency_key" value={typed?.key ?? newKey()} />
+<input type="hidden" name="project_id" value={to.item.project_id} />
+<input type="hidden" name="thread_id" value={to.item.thread_id} />
+<input type="hidden" name="replies_to" value={to.message.id} />
+<Field>
+  <FieldLabel htmlFor={field}>{label}</FieldLabel>
+  <Textarea
+    id={field}
+    name="body"
+    required={required}
+    rows={2}
+    defaultValue={typed?.body ?? ""}
+    aria-describedby={described ? `${field}-note` : undefined}
+  />
+  {
+    described && (
+      <FieldDescription id={`${field}-note`}>
+        <slot />
+      </FieldDescription>
+    )
+  }
+</Field>
