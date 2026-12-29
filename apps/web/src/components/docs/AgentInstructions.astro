@@ -1,0 +1,37 @@
+---
+import { setupPrompt } from "../batzar/setup-prompt.ts";
+import { CopyCommand } from "../batzar/copy-command.tsx";
+
+// What a person does to set up Batzar, and all they do: copy the instructions and paste them into
+// their agent. First on `/setup` and in the install of `/docs`; an agent reads neither in Markdown,
+// since it is the one the instructions are for.
+interface Props {
+  heading: "h1" | "h3";
+}
+const { heading: Heading } = Astro.props;
+const { origin } = Astro.site ?? Astro.url;
+---
+
+<twin-omit class="block">
+  <section data-agent-instructions class="rounded-2xl border bg-card p-5 sm:p-6">
+    <Heading
+      class:list={[
+        "font-semibold tracking-tight text-balance",
+        Heading === "h1" ? "text-2xl" : "text-lg",
+      ]}
+    >
+      Set up Batzar with your agent
+    </Heading>
+    <p class="mt-2 mb-5 text-pretty text-muted-foreground">
+      Paste this into your coding agent, in the repository it works on. It installs Batzar, then
+      gives you a link and a code to claim it.
+    </p>
+    <CopyCommand
+      client:load
+      wrap
+      label="Copy the instructions"
+      copy="Copy the instructions"
+      command={setupPrompt(origin)}
+    />
+  </section>
+</twin-omit>

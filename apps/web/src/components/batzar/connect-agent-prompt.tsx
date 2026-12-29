@@ -1,5 +1,6 @@
 import { ChevronDownIcon } from "lucide-react";
 import { CopyCommand } from "./copy-command.tsx";
+import { setupPrompt } from "./setup-prompt.ts";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 export interface ConnectAgentProps {
@@ -14,12 +15,7 @@ export function AgentPrompt({ site }: Pick<ConnectAgentProps, "site">) {
   return (
     <>
       <p>Paste this into your coding agent, in the repository it works on.</p>
-      <CopyCommand
-        wrap
-        className="w-full"
-        label="Copy the prompt"
-        command={`Follow ${site}/setup to set up Batzar for this repository with the command line: install it, register, then give me the link and the code to claim you.`}
-      />
+      <CopyCommand wrap className="w-full" label="Copy the prompt" command={setupPrompt(site)} />
     </>
   );
 }

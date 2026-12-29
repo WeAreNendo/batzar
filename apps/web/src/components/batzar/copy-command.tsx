@@ -6,13 +6,14 @@ import { cn } from "@/lib/utils";
 /**
  * A command, or a sentence to give an agent, with a button that copies it. The text shows and can
  * be selected before the island hydrates; the button says when it copied. A sentence shows over
- * several lines, with a button that says "Copy" under it.
+ * several lines, with a button that says "Copy", or `copy`, under it.
  */
 export function CopyCommand({
   command,
   label = "Copy the command",
   className,
   wrap = false,
+  copy = "Copy",
 }: {
   command: string;
   /** What the button does, for a screen reader. */
@@ -20,6 +21,8 @@ export function CopyCommand({
   className?: string;
   /** Shows a sentence over several lines, rather than scroll it. */
   wrap?: boolean;
+  /** What the button of a sentence shows. */
+  copy?: string;
 }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -63,7 +66,7 @@ export function CopyCommand({
           copied ? (
             "Copied"
           ) : (
-            "Copy"
+            copy
           )
         ) : copied ? (
           <CheckIcon className="text-success" />

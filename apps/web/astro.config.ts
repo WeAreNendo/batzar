@@ -55,6 +55,8 @@ export default defineConfig({
     markdown({ first: ["/setup.md", "/index.md", "/docs.md"] }),
     sitemap(),
   ],
+  // Its comments, unlike those of the default theme, are readable (WCAG AA).
+  markdown: { shikiConfig: { theme: "github-dark-default" } },
   // Tailwind CSS holds the tokens of the design system (ADR-0031, `src/styles/global.css`).
   vite: { plugins: [tailwindcss()] },
   // Pages are served at `/sign-in`, not `/sign-in/`: static pages are built to `sign-in.html`.

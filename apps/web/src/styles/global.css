@@ -210,10 +210,10 @@
     @apply mt-2 mb-4 text-2xl font-semibold tracking-tight text-balance;
   }
   .prose-base :where(h2) {
-    @apply mt-10 mb-3 text-lg font-semibold tracking-tight;
+    @apply mt-10 mb-3 scroll-mt-20 text-lg font-semibold tracking-tight;
   }
   .prose-base :where(h3, h4) {
-    @apply mt-6 mb-2 font-semibold;
+    @apply mt-6 mb-2 scroll-mt-20 font-semibold;
   }
   .prose-base :where(p, ul, ol, dl, pre, table, blockquote, details) {
     @apply my-4;
