@@ -68,20 +68,27 @@ describe("the panel that connects an Agent", () => {
     await wait();
     const panel = screen.getByRole("dialog", { name: "Connect an Agent" });
     expect(panel.textContent).toContain("Follow https://batzar.test/setup to set up Batzar");
-    expect(screen.getByRole("button", { name: "Copy the prompt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy the prompt" }).textContent).toBe("Copy");
+    expect(screen.getAllByRole("listitem").map((step) => step.textContent)).toEqual([
+      expect.stringMatching(/^1\.Paste this into your coding agent/),
+      "2.Open the link it gives you, and type its code.",
+      expect.stringMatching(/^3\.Choose its name and what it may reach\./),
+    ]);
     const commands = panel.querySelector("details");
     expect(commands?.open).toBe(false);
     expect(commands?.textContent).toContain("curl -fsSL https://batzar.test/install.sh | sh");
     expect(commands?.textContent).toContain("batzar auth register && batzar auth claim");
 
     // The Agents there were are not news.
-    expect(screen.getByRole("status").textContent).toContain("Waiting for you to claim it");
+    expect(screen.getByRole("status").textContent).toBe(
+      "This panel tells you when it is connected.",
+    );
     // A read that fails is asked again.
     delete answers["/auth/agents"];
     await wait();
     answers["/auth/agents"] = agents("build-bot", "docs-bot");
     await wait();
-    expect(screen.getByRole("status").textContent).toContain("docs-bot is claimed");
+    expect(screen.getByRole("status").textContent).toContain("docs-bot is connected");
 
     // It has what it waited for: it asks no more, and the page is read again once it closes.
     const calls = asked.mock.calls.length;
@@ -99,7 +106,7 @@ describe("the panel that connects an Agent", () => {
     expect(asked).toHaveBeenCalledOnce();
     answers["/auth/agents"] = agents("first-bot");
     await wait();
-    expect(screen.getByRole("status").textContent).toContain("first-bot is claimed");
+    expect(screen.getByRole("status").textContent).toContain("first-bot is connected");
   });
 
   test("closed with nothing claimed, it leaves the page as it is", async () => {

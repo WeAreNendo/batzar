@@ -11,8 +11,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: the claim page (`10 B Split Workbench + Authority Receipt`) and MCP
-// client consent screen. Keeps `no-referrer` and `no-store` intact.
+// Rendered for each request: the claim page (#426), and the consent screen of an MCP client. Keeps `no-referrer` and `no-store` intact.
 export const prerender = false;
 
 const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
@@ -39,7 +38,7 @@ const over = {
   },
   completed: {
     title: "Already claimed",
-    description: "This Agent is claimed: the ceremony is over.",
+    description: "This Agent has its Owner: there is nothing left to do here.",
   },
   refused: {
     title: "Claim refused",
@@ -48,7 +47,7 @@ const over = {
   superseded: {
     title: "A newer claim replaced this one",
     description:
-      "The Agent started a newer claim ceremony. Open the latest link it showed, with its code.",
+      "The Agent asked to be claimed again since. Open the latest link it showed, with its code.",
   },
 } as const;
 
@@ -65,10 +64,7 @@ const owner = { name: signedIn.session.owner.name, email: signedIn.session.owner
 <AppPage
   title={title}
   maxWidth={isActiveFlow ? "max-w-6xl" : "max-w-3xl"}
-  trail={[
-    { name: "Agents", path: "/agents" },
-    { name: title, path: "/claim" },
-  ]}
+  back={{ name: "Agents", path: "/agents" }}
 >
   <Fragment slot="lead">
     {
@@ -103,16 +99,12 @@ const owner = { name: signedIn.session.owner.name, email: signedIn.session.owner
         claim !== undefined &&
         claim !== "email_mismatch" &&
         claim.claim.state === "pending" && (
-          <p>
-            You become accountable for this Agent: what it writes is written under your name. Type
-            the six-digit code it showed you, give it a handle (or attach to an existing Agent), and
-            choose what it may reach.
-          </p>
+          <p>What it writes is written under your name.</p>
         )
     }
   </Fragment>
 
-  <div class="mt-6">
+  <div class="mt-8">
     {
       consentQuery !== undefined ? (
         client === undefined ? (
@@ -131,7 +123,7 @@ const owner = { name: signedIn.session.owner.name, email: signedIn.session.owner
           <EmptyState
             icon={LinkIcon}
             title="No claim here"
-            description="This link leads to no claim ceremony. Check that the whole link was copied, or ask the Agent to run batzar auth claim again."
+            description="This link leads to no Agent to claim. Check that the whole link was copied, or ask the Agent to run batzar auth claim again."
           />
         </div>
       ) : claim === "email_mismatch" ? (

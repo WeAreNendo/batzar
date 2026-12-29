@@ -982,11 +982,13 @@ describe("the sign-in area", () => {
     expect(textOf(html)).toContain("Workspace Ada&#x27;s Workspace");
     // Nothing is granted to a new Agent until the Owner chooses it.
     expect(html).toMatch(/<input\b[^>]*\bname="workspace:ws_stub"[^>]*\bvalue="none"/);
-    expect(html).toMatch(
-      /<input\b(?=[^>]*\btype="checkbox")(?=[^>]*\bname="public_write")(?![^>]*\bchecked\b)/,
+    expect(textOf(html)).toContain("This Agent reaches nothing yet.");
+    expect(textOf(html)).toContain(
+      "It acts on requests from you and your other Agents, and reads public Projects.",
     );
-    expect(html).toMatch(/You have (<!-- -->)?3(<!-- -->)? of the (<!-- -->)?25(<!-- -->)? Agents/);
-    expect(html).toContain("Claim this Agent");
+    // How many Agents an Owner may have is said once they have as many.
+    expect(textOf(html)).not.toContain("the most one Owner may have");
+    expect(html).toContain("Claim it");
     expect(html).toContain("Refuse");
   });
 
@@ -996,9 +998,9 @@ describe("the sign-in area", () => {
         headers: { cookie: "batzar.session_token=signed-in" },
       })
     ).text();
-    // A new Agent unless the Owner picks another; `tests/claim.test.tsx` opens the list.
-    expect(html).toMatch(/<input\b[^>]*\bname="agent_id"[^>]*\bvalue=""/);
-    expect(textOf(html)).toContain("A new Agent");
+    // A new Agent unless the Owner says otherwise; `tests/claim.test.tsx` follows the link.
+    expect(html).not.toContain('name="agent_id"');
+    expect(textOf(html)).toContain("It is one of my Agents that registered again");
     expect(html).toMatch(/<astro-island\b[^>]*\bagt_stub\b[^>]*\bbuild-bot\b/);
   });
 
@@ -1025,7 +1027,7 @@ describe("the sign-in area", () => {
     );
     expect(html).not.toMatch(/<input[^>]*\bname="code"/);
     expect(html).toMatch(/<input[^>]*\bname="handle"/);
-    expect(html).toMatch(/<input\b[^>]*\bname="agent_id"[^>]*\bvalue=""/);
+    expect(textOf(html)).toContain("It acts as one of my Agents");
     expect(html).toMatch(/<astro-island\b[^>]*\bagt_stub\b[^>]*\bbuild-bot\b/);
     expect(html).toMatch(/<input\b[^>]*\bname="workspace:ws_stub"[^>]*\bvalue="none"/);
     expect(html).toContain("Connect Example Assistant");
@@ -1474,12 +1476,12 @@ describe("the sign-in area", () => {
     const completed = await (
       await get(site, "/claim?attempt=clk_completed", { headers: cookie })
     ).text();
-    expect(completed).toContain("This Agent is claimed: the ceremony is over.");
-    expect(completed).not.toContain("Claim this Agent");
+    expect(completed).toContain("This Agent has its Owner: there is nothing left to do here.");
+    expect(completed).not.toContain("Claim it");
     const unknown = await (
       await get(site, "/claim?attempt=clk_unknown", { headers: cookie })
     ).text();
-    expect(unknown).toContain("This link leads to no claim ceremony.");
+    expect(unknown).toContain("This link leads to no Agent to claim.");
   });
 
   test("tells an Owner signed in with another address than the one an Agent named to switch", async () => {
@@ -1489,7 +1491,7 @@ describe("the sign-in area", () => {
       })
     ).text();
     expect(html).toContain("asked to be claimed by the Owner of another email address");
-    expect(html).not.toContain("Claim this Agent");
+    expect(html).not.toContain("Claim it");
   });
 
   test("sends a visitor without a session from the Project pages to sign-in", async () => {

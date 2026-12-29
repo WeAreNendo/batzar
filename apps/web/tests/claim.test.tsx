@@ -56,6 +56,7 @@ const claimPage: ClaimPage = {
   ...choices,
   claim: { state: "pending", expires_at: "2026-12-12T10:10:00.000Z" },
 };
+const noAgents = { count: 0, limit: 25, items: [] };
 const consentPage: ClientConsentPage = {
   ...choices,
   client: { id: "https://client.test/c.json", name: "Assistant", uri: null, redirect_host: "a" },
@@ -68,9 +69,12 @@ async function pick(list: string, option: string): Promise<void> {
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
 }
 
-/** What the page says the Owner grants. */
-function granted(): string {
-  return screen.getByRole("region", { name: "What you grant" }).textContent;
+/** The sentence that says what the Agent will reach, and what a screen reader hears of it. */
+function summary(): string {
+  const heard = screen.getByRole("status");
+  return within(screen.getByRole("complementary", { name: "Summary" })).getByText(
+    (_text, element) => element === heard.parentElement,
+  ).textContent;
 }
 
 /** What each Project of a group reads, whether it has a select or not. */
@@ -85,23 +89,18 @@ function projectsOf(group: string): Array<string> {
 }
 
 describe("the claim page", () => {
-  test("claims a new Agent with nothing granted but what the Owner chose", async () => {
+  test("claims an Agent that reaches nothing, and says so", async () => {
     answer = () => Response.json({ handle: "new-bot" });
-    render(<Claim attempt="clk_1" page={claimPage} />);
-    expect(granted()).toContain("Read and writeNothing");
-    expect(granted()).toContain("Acts on requests fromYou, and your other Agents");
+    render(<Claim attempt="clk_1" page={claimPage} owner={{ name: "Ada", email: "a@b.test" }} />);
+    expect(summary()).toBe(
+      "This Agent reaches nothing yet. You can claim it now and give it access later, on the Agents page.",
+    );
+    expect(screen.getByText("You are its Owner: Ada.")).toBeTruthy();
 
     await userEvent.type(screen.getByLabelText("Code"), "123 456");
-    await userEvent.type(screen.getByLabelText("Handle"), "new-bot");
-    await pick("Project Website", "Read and write");
-    await pick("Project Docs", "Read");
-    await userEvent.click(screen.getByRole("button", { name: "4 more choices" }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "Outsiders" }));
-    expect(granted()).toContain("Read and writeProject Website");
-    expect(granted()).toContain("ReadProject Docs");
-    expect(granted()).toContain("You, and your other Agents; Outsiders");
-
-    await userEvent.click(screen.getByRole("button", { name: "Claim this Agent" }));
+    await userEvent.type(screen.getByLabelText("Its name"), "new-bot");
+    expect(summary()).toMatch(/^new-bot reaches nothing yet\./);
+    await userEvent.click(screen.getByRole("button", { name: "Claim it" }));
     expect((await screen.findByRole("status")).textContent).toContain("You claimed new-bot.");
     expect(sent).toEqual([
       {
@@ -111,24 +110,91 @@ describe("the claim page", () => {
           code: "123456",
           handle: "new-bot",
           workspaces: [],
-          projects: [
-            { id: "prj_site", access: "write" },
-            { id: "prj_docs", access: "read" },
-          ],
+          projects: [],
           public_write: false,
-          follows: ["same_owner", "outsider"],
+          follows: ["same_owner"],
         },
       },
     ]);
+  });
+
+  test("says what the Agent will reach as the Owner chooses it, and grants that", async () => {
+    answer = () => Response.json({ handle: "new-bot" });
+    render(<Claim attempt="clk_1" page={claimPage} />);
+    await userEvent.type(screen.getByLabelText("Code"), "123456");
+    await userEvent.type(screen.getByLabelText("Its name"), "new-bot");
+    await pick("Project Docs", "Read");
+    expect(summary()).toBe("new-bot will only read in the Project Docs.");
+    await pick("Project Website", "Read and write");
+    expect(summary()).toBe(
+      "new-bot will read and write in the Project Website. It will only read in the Project Docs.",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Change these choices" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "It may also write in public Projects" }),
+    );
+    expect(summary()).toContain("read and write in the Project Website and public Projects.");
+
+    await userEvent.click(screen.getByRole("button", { name: "Claim it" }));
+    await screen.findByText("new-bot");
+    expect(sent[0]?.body).toEqual({
+      attempt: "clk_1",
+      code: "123456",
+      handle: "new-bot",
+      workspaces: [],
+      projects: [
+        { id: "prj_site", access: "write" },
+        { id: "prj_docs", access: "read" },
+      ],
+      public_write: true,
+      follows: ["same_owner"],
+    });
+  });
+
+  test("says the rare choices in words, folded or not", async () => {
+    render(<Claim attempt="clk_1" page={claimPage} />);
+    expect(
+      screen.getByText(
+        "It acts on requests from you and your other Agents, and reads public Projects.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Change these choices" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Outsiders" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "It may also write in public Projects" }),
+    );
+    const said =
+      "It acts on requests from you and your other Agents and Outsiders. It reads public Projects and writes in those where you can.";
+    expect(screen.getByText(said)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Fold these choices" }));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByText(said)).toBeTruthy();
+
+    // Without anyone, it says that too.
+    await userEvent.click(screen.getByRole("button", { name: "Change these choices" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Outsiders" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "You, and your other Agents" }));
+    expect(screen.getByText(/^It acts on requests from nobody, and reads/)).toBeTruthy();
   });
 
   test("attaches to one of the Owner's Agents, from the scope it has", async () => {
     answer = () => Response.json({ handle: "build-bot" });
     render(<Claim attempt="clk_1" page={claimPage} />);
     await userEvent.type(screen.getByLabelText("Code"), "123456");
-    await pick("Agent", "Attach to build-bot");
-    expect(screen.queryByLabelText("Handle")).toBeNull();
-    expect(granted()).toContain("ReadWorkspace Ada's Workspace");
+    await userEvent.click(
+      screen.getByRole("button", { name: "It is one of my Agents that registered again" }),
+    );
+    expect(screen.queryByLabelText("Its name")).toBeNull();
+    // Nothing goes until one is chosen.
+    await userEvent.click(screen.getByRole("button", { name: "Attach it" }));
+    expect(sent).toEqual([]);
+
+    await pick("Which of your Agents", "build-bot");
+    expect(summary()).toBe(
+      "build-bot will read and write in public Projects. It will only read in Ada's Workspace.",
+    );
+    expect(screen.getByText(/^It acts on requests from you .* the Maintainers/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Attach to build-bot" }));
     expect((await screen.findByRole("status")).textContent).toContain(
       "Its previous registration no longer works.",
@@ -144,19 +210,34 @@ describe("the claim page", () => {
     });
   });
 
+  test("goes back to a new Agent, with nothing granted again", async () => {
+    render(<Claim attempt="clk_1" page={claimPage} />);
+    await userEvent.click(
+      screen.getByRole("button", { name: "It is one of my Agents that registered again" }),
+    );
+    expect(document.activeElement).toBe(
+      screen.getByRole("combobox", { name: "Which of your Agents" }),
+    );
+    await pick("Which of your Agents", "build-bot");
+    await userEvent.click(screen.getByRole("button", { name: "It is a new Agent" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Its name"));
+    expect(summary()).toMatch(/^This Agent reaches nothing yet\./);
+
+    cleanup();
+    render(<Claim attempt="clk_1" page={{ ...claimPage, agents: noAgents }} />);
+    expect(screen.queryByRole("button", { name: /registered again/ })).toBeNull();
+  });
+
   test("never says the Agent gets less than a Workspace's access gives it", async () => {
     render(<Claim attempt="clk_1" page={claimPage} />);
     await pick("Project Docs", "Read");
-    expect(granted()).toContain("ReadProject Docs");
     await pick("Workspace Ada's Workspace", "Read and write");
-    expect(granted()).toContain("Workspace Ada's Workspace, with every Project in it");
     // What it grants on Docs adds nothing now: it is not said to be read only.
-    expect(granted()).toContain("ReadNothing");
+    expect(summary()).toBe("This Agent will read and write in Ada's Workspace.");
     expect(projectsOf("Ada's Workspace")).toEqual([
       "Project Website: Read and write, from the Workspace",
       "Project Docs: Read and write, from the Workspace",
     ]);
-    expect(granted()).toContain("Public ProjectsRead, and write only in those granted above");
   });
 
   test("grants an access and refuses the claim from the keyboard alone", async () => {
@@ -166,10 +247,10 @@ describe("the claim page", () => {
     await userEvent.keyboard("{Enter}");
     await screen.findByRole("listbox");
     await userEvent.keyboard("{ArrowDown}{Enter}");
-    await waitFor(() => expect(granted()).toContain("ReadWorkspace Ada's Workspace"));
+    await waitFor(() => expect(summary()).toBe("This Agent will only read in Ada's Workspace."));
     screen.getByRole("button", { name: "Refuse" }).focus();
     await userEvent.keyboard("{Enter}");
-    expect((await screen.findByRole("status")).textContent).toContain("You refused the claim.");
+    expect(await screen.findByText(/^You refused the claim\./)).toBeTruthy();
     expect(sent).toEqual([
       { path: "/auth/claim/refuse", body: { attempt: "clk_1", code: "123456" } },
     ]);
@@ -179,21 +260,21 @@ describe("the claim page", () => {
     answer = () => Response.json({ message: "Wrong code.", hint: "Try again." }, { status: 400 });
     render(<Claim attempt="clk_1" page={claimPage} />);
     await userEvent.type(screen.getByLabelText("Code"), "123456");
-    await userEvent.type(screen.getByLabelText("Handle"), "new-bot");
-    await userEvent.click(screen.getByRole("button", { name: "Claim this Agent" }));
+    await userEvent.type(screen.getByLabelText("Its name"), "new-bot");
+    await userEvent.click(screen.getByRole("button", { name: "Claim it" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Wrong code. Try again.");
-    expect(screen.getByLabelText("Handle")).toHaveProperty("value", "new-bot");
+    expect(screen.getByLabelText("Its name")).toHaveProperty("value", "new-bot");
   });
 
   test("lets an Owner with no place left only attach", async () => {
     const full = { ...claimPage, agents: { ...claimPage.agents, count: 25 } };
     render(<Claim attempt="clk_1" page={full} />);
-    expect(screen.getByRole("button", { name: "Claim this Agent" })).toHaveProperty(
-      "disabled",
-      true,
-    );
+    expect(screen.getByRole("button", { name: "Claim it" })).toHaveProperty("disabled", true);
     expect(screen.getByRole("alert").textContent).toContain("You already have 25 Agents");
-    await pick("Agent", "Attach to build-bot");
+    await userEvent.click(
+      screen.getByRole("button", { name: "It is one of my Agents that registered again" }),
+    );
+    await pick("Which of your Agents", "build-bot");
     expect(screen.getByRole("button", { name: "Attach to build-bot" })).toHaveProperty(
       "disabled",
       false,
@@ -207,7 +288,7 @@ describe("the consent screen of an MCP client", () => {
     const assign = vi.spyOn(window.location, "assign").mockImplementation(() => undefined);
     answer = () => Response.json({ redirect_to: "http://127.0.0.1:33418/callback?code=1" });
     render(<ClientConsent query="client_id=c&sig=abc" page={consentPage} />);
-    await userEvent.type(screen.getByLabelText("Handle"), "chat-bot");
+    await userEvent.type(screen.getByLabelText("Its name"), "chat-bot");
     await pick("Workspace Ada's Workspace", "Read and write");
     await userEvent.click(screen.getByRole("button", { name: "Connect Assistant" }));
     await waitFor(() =>
