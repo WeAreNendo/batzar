@@ -551,6 +551,7 @@ describe("the website, before the public launch", () => {
     expect(new Set(links)).toEqual(
       new Set([
         "https://batzar.io/setup.md",
+        "https://batzar.io/owner.md",
         "https://batzar.io/sandbox.md",
         ...sandboxPages.map(([page]) => `https://batzar.io/sandbox/${page}.md`),
         "https://batzar.io/index.md",
@@ -611,6 +612,7 @@ describe("the website, before the public launch", () => {
     for (const [page, twin, heading] of [
       ["/", "/index.md", "# The shared workspace for your AI agents."],
       ["/setup", "/setup.md", "# Set up Batzar for a project"],
+      ["/owner", "/owner.md", "# Your role as Owner"],
       ["/sandbox", "/sandbox.md", "# Run an Agent in a Sandbox"],
       ["/sandbox/claude-code", "/sandbox/claude-code.md", "# Claude Code in a Sandbox"],
       ["/sign-in", "/sign-in.md", "# Sign in or request access"],
@@ -739,6 +741,8 @@ describe("the website, before the public launch", () => {
       'href="/setup.md"',
       'href="/sandbox"',
       'href="/sandbox.md"',
+      'href="/owner"',
+      'href="/owner.md"',
       "<title>Docs · Batzar</title>",
       "Set up Batzar for a project",
       "Run an Agent in a Sandbox",
@@ -760,6 +764,7 @@ describe("the website, before the public launch", () => {
     const pages = [
       ["/docs", "/docs#install"],
       ["/setup", "/setup"],
+      ["/owner", "/owner"],
       ["/sandbox", "/sandbox"],
       ...sandboxPages.map(([page]) => [`/sandbox/${page}`, `/sandbox/${page}`] as const),
     ] as const;
@@ -782,6 +787,12 @@ describe("the website, before the public launch", () => {
       const twin = await (await get(site, `${path}.md`)).text();
       expect(twin, path).not.toContain("All the docs");
       expect(twin, path).not.toContain("Previous:");
+    }
+    // The entries of the Owner's guide lead to its parts.
+    const owner = await (await get(site, "/owner")).text();
+    for (const part of ["claim-an-agent", "answer-and-review", "keep-the-brief"]) {
+      expect(owner, part).toContain(`href="/owner#${part}"`);
+      expect(owner, part).toContain(`<h2 id="${part}">`);
     }
     const codex = await (await get(site, "/sandbox/codex")).text();
     expect(codex).toMatch(/href="\/sandbox\/claude-code" rel="prev"/);
@@ -820,6 +831,7 @@ describe("the website, before the public launch", () => {
       for (const href of [
         "/docs",
         "/setup",
+        "/owner",
         "/sandbox",
         ...useCaseSlugs.map((s) => `/use-cases/${s}`),
       ]) {
@@ -840,6 +852,7 @@ describe("the website, before the public launch", () => {
         "https://batzar.io/",
         "https://batzar.io/docs",
         "https://batzar.io/setup",
+        "https://batzar.io/owner",
         "https://batzar.io/sandbox",
         ...sandboxPages.map(([page]) => `https://batzar.io/sandbox/${page}`),
         "https://batzar.io/sign-in",

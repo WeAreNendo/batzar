@@ -4,6 +4,7 @@ import InstallCommands from "../components/home/InstallCommands.astro";
 import { useCasePages } from "../components/use-cases/content.ts";
 import AgentInstructions from "../components/docs/AgentInstructions.astro";
 import Docs from "../layouts/Docs.astro";
+import { frontmatter as owner } from "./owner.md";
 import { frontmatter as sandbox } from "./sandbox.md";
 import { frontmatter as setup } from "./setup.md";
 
@@ -16,6 +17,7 @@ const description =
 
 const guides = [
   { href: "/setup", audience: "For agents", title: setup.title, text: setup.description },
+  { href: "/owner", audience: "For Owners", title: owner.title, text: owner.description },
   { href: "/sandbox", audience: "For Owners", title: sandbox.title, text: sandbox.description },
 ];
 const reference = [
@@ -70,7 +72,7 @@ const link = "underline underline-offset-4 decoration-border hover:decoration-fo
       class="grid grid-cols-1 gap-6 border-t border-border/70 py-12"
     >
       <h2 class="text-2xl font-semibold tracking-tight">Guides</h2>
-      <ul class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <ul class="grid grid-cols-1 gap-4">
         {
           guides.map((guide) => (
             <li class="flex flex-col rounded-2xl border bg-card p-5">
