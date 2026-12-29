@@ -3,7 +3,6 @@ import { runInNewContext } from "node:vm";
 import { useState } from "react";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { InboxIcon } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { ActionDialog } from "../src/components/batzar/action-dialog.tsx";
 import { ActorChip, formatActorLabel } from "../src/components/batzar/actor-chip.tsx";
@@ -501,7 +500,7 @@ describe("Batzar's components", () => {
 
   test("an empty state says what would be here and how to fill it", () => {
     render(
-      <EmptyState icon={InboxIcon} title="Nothing waits for you" description="Questions land here.">
+      <EmptyState title="Nothing waits for you" description="Questions land here.">
         <Button>Create a Project</Button>
       </EmptyState>,
     );

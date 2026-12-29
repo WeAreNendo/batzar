@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { ConnectFirstAgent } from "../src/components/batzar/connect-agent-prompt.tsx";
 import { ConnectAgentSheet } from "../src/components/batzar/connect-agent-sheet.tsx";
 import { FirstStepsWatch } from "../src/components/batzar/first-steps-watch.tsx";
 import { pollEveryMs } from "../src/hooks/use-poll.ts";
@@ -138,9 +139,45 @@ describe("the first steps of Home", () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  test("gives the prompt in the page, and says once it is copied", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const { container } = render(<ConnectFirstAgent site="https://batzar.test" mcp="" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy the prompt" }));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(/^Follow https:\/\/batzar\.test\/setup to set up Batzar/),
+    );
+    expect(container.querySelector("[aria-live=polite]")?.textContent).toBe("Copied");
+  });
+
+  test("leaves the page as it is while the commands are unfolded or text is selected", async () => {
+    answers["/home/steps"] = Response.json({ done: [true, false, false] });
+    const { container } = render(
+      <>
+        <ConnectFirstAgent site="https://batzar.test" mcp="" />
+        <FirstStepsWatch done={[false, false, false]} />
+      </>,
+    );
+    const commands = container.querySelector("details");
+    commands?.setAttribute("open", "");
+    await wait();
+    expect(asked).toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    commands?.removeAttribute("open");
+    document.getSelection()?.selectAllChildren(container);
+    await wait();
+    expect(reload).not.toHaveBeenCalled();
+    document.getSelection()?.removeAllRanges();
+    await wait();
+    expect(reload).toHaveBeenCalled();
+  });
+
   test("asks for nothing while the page is hidden, and no more once signed out", async () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     render(<FirstStepsWatch done={[false, false, false]} />);
+    expect(screen.getByRole("status").textContent).toBe("");
     await wait();
     expect(asked).not.toHaveBeenCalled();
     visibility.mockReturnValue("visible");

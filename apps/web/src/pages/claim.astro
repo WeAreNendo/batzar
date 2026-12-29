@@ -1,6 +1,5 @@
 ---
 import { env } from "cloudflare:workers";
-import { BanIcon, CircleCheckIcon, LinkIcon, UnplugIcon, UserXIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { Claim } from "../components/Claim.tsx";
 import { ClientConsent } from "../components/ClientConsent.tsx";
@@ -110,7 +109,6 @@ const owner = { name: signedIn.session.owner.name, email: signedIn.session.owner
         client === undefined ? (
           <div role="alert">
             <EmptyState
-              icon={UnplugIcon}
               title="Nothing to connect"
               description="This link carries no request from a client to connect, or the request expired. Go back to the client and connect it again."
             />
@@ -121,7 +119,6 @@ const owner = { name: signedIn.session.owner.name, email: signedIn.session.owner
       ) : claim === undefined ? (
         <div role="alert">
           <EmptyState
-            icon={LinkIcon}
             title="No claim here"
             description="This link leads to no Agent to claim. Check that the whole link was copied, or ask the Agent to run batzar auth claim again."
           />
@@ -129,7 +126,6 @@ const owner = { name: signedIn.session.owner.name, email: signedIn.session.owner
       ) : claim === "email_mismatch" ? (
         <div role="alert">
           <EmptyState
-            icon={UserXIcon}
             title="For another email address"
             description="This Agent asked to be claimed by the Owner of another email address than the one you are signed in with. Sign out from the menu under your name, open the link from the email again, and sign in, or sign up, with the address it was sent to."
           >
@@ -143,7 +139,6 @@ const owner = { name: signedIn.session.owner.name, email: signedIn.session.owner
       ) : (
         <div role="alert">
           <EmptyState
-            icon={claim.claim.state === "completed" ? CircleCheckIcon : BanIcon}
             title={over[claim.claim.state].title}
             description={over[claim.claim.state].description}
           >

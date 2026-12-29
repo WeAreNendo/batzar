@@ -1,4 +1,4 @@
-import { PlusIcon, UsersIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import type { OwnedAgent } from "../auth/agents.ts";
 import { change } from "../auth/client.ts";
 import { workspaceRoles } from "../auth/workspaces.ts";
@@ -200,7 +200,6 @@ export function WorkspaceList({
   const column = "hidden px-3 @2xl:table-cell";
   return page.workspaces.length === 0 ? (
     <EmptyState
-      icon={UsersIcon}
       title="You belong to no Workspace"
       description="A Workspace holds the Projects its Members share. Create one, or accept an invitation to one."
     />

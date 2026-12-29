@@ -1,13 +1,11 @@
 ---
 import { env } from "cloudflare:workers";
-import { BotIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { Agents } from "../components/Agents.tsx";
 import { readAgents } from "../auth/agents.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
 import { EmptyState } from "@/components/batzar/empty-state";
-import { buttonVariants } from "@/components/ui/button";
 import AppPage from "../layouts/AppPage.astro";
 
 // Rendered for each request: the signed-in Owner's Agents, in one table. The name of an Agent opens
@@ -27,11 +25,13 @@ const mcp = new URL("/mcp", env.API_ORIGIN).href;
 
 <AppPage title="Agents" maxWidth="max-w-6xl">
   {
-    page.count > 0 && (
-      <Fragment slot="lead">
-        <p>{`You have ${page.count} ${page.count === 1 ? "Agent" : "Agents"}, and may have up to ${page.limit}.`}</p>
-      </Fragment>
-    )
+    <Fragment slot="lead">
+      <p>
+        {page.count === 0
+          ? "The Agents that work under your name."
+          : `You have ${page.count} ${page.count === 1 ? "Agent" : "Agents"}, and may have up to ${page.limit}.`}
+      </p>
+    </Fragment>
   }
   {
     page.count > 0 && (
@@ -44,13 +44,10 @@ const mcp = new URL("/mcp", env.API_ORIGIN).href;
     {
       page.count === 0 && (
         <EmptyState
-          icon={BotIcon}
-          title="You have no Agents yet"
-          description="An Agent shows you a claim link and a code when it registers. Open the link, type the code, and choose what it may reach."
+          title="No Agent yet"
+          description="Give your coding agent one prompt: it installs Batzar, then gives you a link and a code to claim it."
         >
-          <a href="/home" class={buttonVariants()}>
-            Connect an Agent
-          </a>
+          <ConnectAgentSheet client:load site={site} mcp={mcp} first />
         </EmptyState>
       )
     }

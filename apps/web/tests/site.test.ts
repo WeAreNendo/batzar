@@ -341,6 +341,13 @@ function stepsText(html: string): Array<string> {
   return [...html.matchAll(/<li class="step.*?<\/li>/gs)].map(([step]) => spacedTextOf(step));
 }
 
+/** The content of a page, without the shell, as one of the stub's Owners sees it. */
+async function mainOf(site: Site, page: string, owner = "new-owner"): Promise<string> {
+  const cookie = `batzar.session_token=${owner}`;
+  const html = await (await get(site, page, { headers: { cookie } })).text();
+  return html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+}
+
 /** The links of a page marked as the current page. */
 function currentLinks(html: string): Array<string | undefined> {
   return [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)].map((match) => match[1]);
@@ -1039,7 +1046,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fhome");
   });
 
-  test("shows a new Owner the three first steps, the first with one button to connect an Agent", async () => {
+  test("shows a new Owner the three first steps, the first with the prompt to copy", async () => {
     const response = await get(site, "/home", {
       headers: { cookie: "batzar.session_token=new-owner" },
     });
@@ -1047,16 +1054,21 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const html = await response.text();
     expect(html).toContain("Welcome, Grace");
-    expect(html).toContain("0 of 3 done");
+    expect(html).toContain(
+      "Three steps, and your first Agent is at work. Each one ticks by itself.",
+    );
     expect(stepStates(html)).toEqual(["current", "later", "later"]);
     expect(stepsText(html)).toEqual([
-      expect.stringMatching(/^1 Connect an Agent In progress .*Connect an Agent$/),
-      "2 Have a Project To do",
-      "3 Give your Agent its first Task To do",
+      expect.stringMatching(
+        /^1 Connect an Agent .*Paste this into your coding agent, .* Follow http\S+\/setup to set up Batzar .* Copy .*Then open the link it gives you and type its code\. The commands it runs/,
+      ),
+      "2 Have a Project",
+      "3 Give your Agent its first Task",
     ]);
-    expect(islandsOf(html)).toEqual([...shellIslands, "FirstStepsWatch", "ConnectAgentSheet"]);
-    // Without a script, the guide the prompt names is still one link away.
-    expect(linksOf(html)).toContainEqual(["/setup", "read what it follows"]);
+    // In the page: no panel to open, and the commands folded.
+    expect(islandsOf(html)).toEqual([...shellIslands, "ConnectFirstAgent", "FirstStepsWatch"]);
+    expect(html).toMatch(/<details data-commands="true"(?![^>]* open)/);
+    expect(html).not.toMatch(/In progress|of 3 done|Updates by itself/);
     expect(html).not.toContain("Open the Inbox");
   });
 
@@ -1064,13 +1076,12 @@ describe("the sign-in area", () => {
     const html = await (
       await get(site, "/home", { headers: { cookie: "batzar.session_token=claimed-owner" } })
     ).text();
-    expect(html).toContain("1 of 3 done");
     expect(stepStates(html)).toEqual(["done", "current", "later"]);
-    // A step done says what Batzar saw, in place of what to do.
-    expect(html).toContain("You have an Agent of your own.");
-    expect(islandsOf(html)).not.toContain("ConnectAgentSheet");
-    expect(html).toContain("batzar project create");
-    // Or a Project created on the website, in a dialog or, without a script, on its own page.
+    // A step done says what was done, in place of what to do.
+    expect(stepsText(html)[0]).toBe("Connect an Agent Done build-bot is your Agent.");
+    expect(islandsOf(html)).not.toContain("ConnectFirstAgent");
+    expect(html).not.toContain("batzar project create");
+    // A Project created on the website, in a dialog or, without a script, on its own page.
     expect(html).toMatch(
       /<a href="\/projects\/new" data-opens="project"[^>]*>\s*Create a Project\s*<\/a>/,
     );
@@ -1079,14 +1090,23 @@ describe("the sign-in area", () => {
     expect(html).not.toContain("Open the Inbox");
   });
 
+  test("ticks the steps in any order: a Member of a team's Project still connects an Agent", async () => {
+    const html = await (
+      await get(site, "/home", { headers: { cookie: "batzar.session_token=joined-owner" } })
+    ).text();
+    expect(html).toContain("Welcome, Kay");
+    expect(stepStates(html)).toEqual(["current", "done", "later"]);
+    expect(stepsText(html)[1]).toBe("Have a Project Done New, in Platform team.");
+    expect(islandsOf(html)).toContain("ConnectFirstAgent");
+  });
+
   test("asks for a first Task above the dashboard, once there is an Agent and a Project", async () => {
     const fresh = { headers: { cookie: "batzar.session_token=signed-in; projects=fresh" } };
     const html = await (await get(site, "/home", fresh)).text();
-    expect(html).toContain("2 of 3 done");
     expect(stepStates(html)).toEqual(["done", "done", "current"]);
-    const [link] = linksOf(html).filter(([, text]) => text === "Create a Task");
+    const [link] = linksOf(html).filter(([, text]) => text === "Write a Task");
     expect(link?.[0]).toMatch(/^\/projects\/prj_\w+\/new-task$/);
-    expect(html.indexOf("Open the Inbox")).toBeGreaterThan(html.indexOf("Create a Task"));
+    expect(html.indexOf("Open the Inbox")).toBeGreaterThan(html.indexOf("Write a Task"));
   });
 
   test("answers which first steps are done, for Home to follow them", async () => {
@@ -3116,8 +3136,8 @@ describe("the sign-in area", () => {
     expect(response.status).toBe(200);
     const html = await response.text();
     expect(html).toContain("No Project yet");
-    expect(html).toContain("<code>batzar project create</code>");
-    expect(html.match(/<a href="\/projects\/new" data-opens="project">/g)).toHaveLength(2);
+    // One button to create it: none in the header while the list is empty.
+    expect(html.match(/<a href="\/projects\/new" data-opens="project">/g)).toHaveLength(1);
     expect(html).not.toContain("Deleted Projects");
   });
 
@@ -3778,22 +3798,36 @@ describe("the sign-in area", () => {
   });
 
   test("says what would be in an empty Inbox or Agents page, and where to go next, and names the address no invitation is for", async () => {
-    const newOwner = { cookie: "batzar.session_token=new-owner" };
-    const main = async (page: string) => {
-      const html = await (await get(site, page, { headers: newOwner })).text();
-      return html.slice(html.indexOf("<main"), html.indexOf("</main>"));
-    };
-    const inbox = await main("/inbox");
+    const toConnect = ["/home", "Connect an Agent"];
+    const toCreate = ["/projects/new", "Create a Project"];
+
+    const inbox = await mainOf(site, "/inbox");
     expect(inbox).toContain("Nothing awaits you");
-    expect(linksOf(inbox)).toEqual([["/projects", "Your Projects"]]);
-    const agents = await main("/agents");
-    expect(agents).toContain("You have no Agents yet");
-    expect(linksOf(agents)).toEqual([["/home", "Connect an Agent"]]);
+    expect(linksOf(inbox)).toEqual([toConnect]);
+    expect(linksOf(await mainOf(site, "/projects"))).toEqual([toConnect, toCreate]);
+    // Agents has the panel, so its button opens it.
+    const agents = await mainOf(site, "/agents");
+    expect(agents).toContain("No Agent yet");
+    expect(agents).not.toContain("of the 25");
+    expect(islandsOf(agents)).toEqual(["ConnectAgentSheet"]);
+
+    // With an Agent and no Project, only the Project is missing.
+    const quiet = await mainOf(site, "/inbox", "claimed-owner");
+    expect(quiet).toContain("Nothing awaits you");
+    expect(linksOf(quiet)).toEqual([]);
+    expect(linksOf(await mainOf(site, "/projects", "claimed-owner"))).toEqual([toCreate]);
+    expect(await mainOf(site, "/agents", "claimed-owner")).not.toContain("No Agent yet");
+
+    // With a Project and no Agent, only the Agent is.
+    expect(linksOf(await mainOf(site, "/inbox", "joined-owner"))).toEqual([toConnect]);
+    expect(await mainOf(site, "/projects", "joined-owner")).not.toContain("No Project yet");
+    expect(await mainOf(site, "/agents", "joined-owner")).toContain("No Agent yet");
+
     const none = "An invitation is for the address it was sent to.";
-    expect(await main("/workspaces?from=invitation")).toMatch(
+    expect(await mainOf(site, "/workspaces?from=invitation")).toMatch(
       new RegExp(`No invitation is pending for \\S+@\\S+\\. ${none}`),
     );
-    expect(await main("/workspaces")).not.toContain(none);
+    expect(await mainOf(site, "/workspaces")).not.toContain(none);
   });
 
   test("marks an item handled from the Inbox, which acknowledges its Message", async () => {

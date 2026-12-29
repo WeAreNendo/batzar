@@ -57,6 +57,11 @@ export const AgentsPage = z.object({
 
 export type AgentsPage = z.infer<typeof AgentsPage>;
 
+/** Whether the Owner has an Agent of their own: claimed, and not revoked. */
+export function ownsAgent(page: AgentsPage): boolean {
+  return page.agents.some((agent) => agent.revoked_at === null);
+}
+
 /** The signed-in Owner's Agents, asked of the API with the Owner's cookies. */
 export async function readAgents(api: Api, request: Request): Promise<AgentsPage> {
   const response = await api.fetch(

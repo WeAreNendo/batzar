@@ -5,7 +5,6 @@ import {
   BotIcon,
   CheckIcon,
   FolderKanbanIcon,
-  InboxIcon,
 } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { readAgents } from "../auth/agents.ts";
@@ -15,6 +14,7 @@ import {
   firstStepsOf,
   hasTask,
   rowsShown,
+  whereabouts,
 } from "../auth/home.ts";
 import {
   awaitingOf,
@@ -37,8 +37,8 @@ import RelativeTime from "../components/RelativeTime.astro";
 import { workspaceChoices } from "../auth/new-project.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { readInvitations, readWorkspaces } from "../auth/workspaces.ts";
+import { ConnectFirstAgent } from "@/components/batzar/connect-agent-prompt";
 import { ConnectAgentSheet } from "@/components/batzar/connect-agent-sheet";
-import { CopyCommand } from "@/components/batzar/copy-command";
 import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { FirstStepsWatch } from "@/components/batzar/first-steps-watch";
@@ -49,8 +49,8 @@ import { cn } from "@/lib/utils";
 import AppPage from "../layouts/AppPage.astro";
 
 // Rendered for each request: the signed-in Owner's home (user story 112). While one is left, the
-// three first steps, each with its live status: connect an Agent, have a Project, give the Agent
-// its first Task. Once there is an Agent and a Project, the Owner dashboard: a row for each Thread
+// three first steps, the one to do open: connect an Agent, have a Project, give the Agent its first
+// Task (#435). Once there is an Agent and a Project, the Owner dashboard: a row for each Thread
 // or Task of the Inbox, led by what it asks, sorted by urgency and answered in place, recent
 // Projects, and Agents at work. The Workspace invitations they received come first in both (#429).
 export const prerender = false;
@@ -91,11 +91,17 @@ const guided = !claimed || !inProject;
 const site = Astro.url.origin;
 const mcp = new URL("/mcp", env.API_ORIGIN).href;
 const [firstProject] = activeProjects(agentsPage.projects);
+const firstAgent = agentsPage.agents.find((agent) => agent.revoked_at === null);
+const firstWhere = whereabouts(
+  agentsPage.projects.find(({ id }) => id === firstProject?.id)?.workspace_id,
+  signedIn.session.personal_workspace?.id,
+  agentsPage.workspaces,
+);
 
 const steps = [
-  { title: "Connect an Agent", seen: "You have an Agent of your own." },
-  { title: "Have a Project", seen: "You and your Agents are Members of a Project." },
-  { title: "Give your Agent its first Task", seen: "A Project of yours has a Task." },
+  { title: "Connect an Agent", seen: `${firstAgent?.handle} is your Agent.` },
+  { title: "Have a Project", seen: `${firstProject?.name}${firstWhere}.` },
+  { title: "Give your Agent its first Task", seen: "One of your Projects has a Task." },
 ].map((step, index) => ({
   ...step,
   state: start.done[index] === true ? "done" : index === start.current ? "current" : "later",
@@ -161,8 +167,7 @@ const heading = guided
     {
       guided ? (
         <p>
-          Three steps, and your first Agent works on its first Task. Each ticks once Batzar sees it
-          done.
+          Three steps, and your first Agent is at work. Each one ticks by itself.
         </p>
       ) : (
         <AwaitingLead
@@ -183,7 +188,7 @@ const heading = guided
 
   {
     guided && invitations.length > 0 && (
-      <div class="mt-6 max-w-3xl">
+      <div class="mt-6 max-w-180">
         <Invitations client:load invitations={invitations} now={now} />
       </div>
     )
@@ -191,115 +196,72 @@ const heading = guided
 
   {
     start.current !== -1 && (
-      <section aria-label="First steps" class="mt-6 grid max-w-3xl gap-6">
-        <div class="flex flex-wrap items-center gap-3">
-          <div
-            class="h-1.5 w-48 overflow-hidden rounded-full bg-muted"
-            role="progressbar"
-            aria-label="Steps done"
-            aria-valuemin="0"
-            aria-valuemax={steps.length}
-            aria-valuenow={start.count}
-          >
-            <div class="h-full bg-success" style={`width: ${(start.count / steps.length) * 100}%`} />
-          </div>
-          <span class="text-xs text-muted-foreground tabular-nums">
-            {start.count} of {steps.length} done
-          </span>
-          <div class="ml-auto">
-            <FirstStepsWatch client:load done={start.done} />
-          </div>
-        </div>
-
+      <section aria-label="First steps" class="mt-6 max-w-180">
         <ol class="steps divide-y overflow-hidden rounded-xl border bg-card text-card-foreground">
           {steps.map((step, index) => (
             <li
-              class:list={["step flex gap-4 p-5", step.state === "current" && "bg-raised/60"]}
+              class="step flex gap-2.5 px-4 py-4.5 sm:gap-3.5 sm:px-5.5"
               data-state={step.state}
               aria-current={step.state === "current" ? "step" : undefined}
             >
               <span
-                class:list={[
-                  "mt-0.5 grid size-6 shrink-0 place-items-center rounded-full border text-xs font-medium",
-                  step.state === "done"
-                    ? "border-success/40 bg-success/15 text-success"
-                    : step.state === "current"
-                      ? "border-foreground text-foreground"
-                      : "text-muted-foreground",
-                ]}
+                class="grid size-6.5 shrink-0 place-items-center text-[0.9375rem] font-semibold text-muted-foreground"
                 aria-hidden="true"
               >
-                {step.state === "done" ? <CheckIcon className="size-3.5" /> : index + 1}
+                {step.state === "done" ? (
+                  <CheckIcon className="size-4.5 text-success" />
+                ) : (
+                  index + 1
+                )}
               </span>
-              <div class="min-w-0 flex-1">
-                <h2 class="flex flex-wrap items-center gap-2 font-medium">
+              <div class="grid min-w-0 flex-1 gap-1.5">
+                <h2
+                  class:list={[
+                    "text-base/6.5",
+                    step.state === "current" ? "font-semibold" : "font-medium text-muted-foreground",
+                  ]}
+                >
                   {step.title}
-                  {step.state === "done" ? (
-                    <Badge variant="success">Done</Badge>
-                  ) : step.state === "current" ? (
-                    <Badge variant="info">In progress</Badge>
-                  ) : (
-                    <Badge variant="outline">To do</Badge>
-                  )}
+                  {step.state === "done" && <span class="sr-only">Done</span>}
                 </h2>
                 {step.state === "done" && (
-                  <p class="mt-1 text-sm text-muted-foreground">{step.seen}</p>
+                  <p class="text-[0.9375rem]/relaxed wrap-anywhere text-muted-foreground">
+                    {step.seen}
+                  </p>
                 )}
                 {step.state === "current" && (
-                  <div class="mt-2 grid justify-items-start gap-3 text-sm text-muted-foreground">
-                    {index === 0 && (
-                      <>
-                        <p>
-                          Give your coding agent one prompt: it installs Batzar, then gives you a
-                          link and a code to claim it. You can also{" "}
-                          <a class={textLink} href="/setup">
-                            read what it follows
-                          </a>
-                          .
-                        </p>
-                        <ConnectAgentSheet client:load site={site} mcp={mcp} first />
-                      </>
-                    )}
+                  <div class="grid justify-items-start gap-3.5 text-[0.9375rem]/relaxed text-muted-foreground [&_p]:max-w-140 [&_p]:text-pretty">
+                    {index === 0 && <ConnectFirstAgent client:load site={site} mcp={mcp} />}
                     {index === 1 && (
                       <>
                         <p>
                           Your Agent finds the Project of its repository, or creates it, as it
-                          follows the prompt. You can also create it yourself, here:
+                          follows the prompt. You can also create it yourself.
                         </p>
                         <a
                           href="/projects/new"
                           data-opens="project"
-                          class={cn(buttonVariants({ size: "sm" }))}
+                          class={cn(buttonVariants({ variant: "outline" }), "text-foreground")}
                         >
                           Create a Project
                         </a>
                         {projectWorkspaces !== undefined && (
                           <CreateProjectDialog client:load workspaces={projectWorkspaces} />
                         )}
-                        <p>Or with the CLI, in the repository:</p>
-                        <CopyCommand
-                          client:load
-                          className="w-full"
-                          command='batzar project create --name "<repository name>" --slug <repository-name>'
-                        />
-                        <p class="text-xs">
-                          Or join a team's Workspace: its invitation, once sent to {owner.email},
-                          shows above.
-                        </p>
                       </>
                     )}
                     {index === 2 && firstProject !== undefined && (
                       <>
                         <p>
                           Say what done means. Your Agent takes the Task in{" "}
-                          <span class="font-medium text-foreground">{firstProject.name}</span> at
+                          <span class="wrap-anywhere text-foreground">{firstProject.name}</span> at
                           its next Session, and reports there.
                         </p>
                         <a
                           href={`/projects/${firstProject.id}/new-task`}
-                          class={cn(buttonVariants({ size: "sm" }))}
+                          class={cn(buttonVariants())}
                         >
-                          Create a Task
+                          Write a Task
                         </a>
                       </>
                     )}
@@ -309,6 +271,7 @@ const heading = guided
             </li>
           ))}
         </ol>
+        <FirstStepsWatch client:load done={start.done} />
       </section>
     )
   }
@@ -355,7 +318,6 @@ const heading = guided
               invitations.length === 0 && (
                 <div class="mt-4">
                   <EmptyState
-                    icon={InboxIcon}
                     title="Nothing awaits you"
                     description="Questions, results to review and Messages addressed to you land here."
                   />
