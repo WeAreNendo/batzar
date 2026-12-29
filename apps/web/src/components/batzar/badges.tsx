@@ -1,11 +1,4 @@
-import {
-  CheckIcon,
-  CircleCheckIcon,
-  CircleDotIcon,
-  HourglassIcon,
-  TimerIcon,
-  UndoIcon,
-} from "lucide-react";
+import { CircleCheckIcon, CircleDotIcon, HourglassIcon, TimerIcon, UndoIcon } from "lucide-react";
 import type { VariantProps } from "class-variance-authority";
 import type { standings } from "../../auth/claim.ts";
 import { standingName } from "../../auth/projects.ts";
@@ -160,33 +153,6 @@ export function AccessLevelBadge({ level }: { level: AccessLevel }) {
   const { variant, label } = accessLevels[level];
   return (
     <Badge variant={variant} data-access={level}>
-      {label}
-    </Badge>
-  );
-}
-
-/** Where a Waitlist applicant stands in Operator triage. */
-export function WaitlistStatusBadge({
-  admitted,
-  emailSent,
-}: {
-  admitted: boolean;
-  emailSent: boolean;
-}) {
-  if (!admitted) {
-    return <Badge variant="secondary">Pending</Badge>;
-  }
-  if (emailSent) {
-    return <Badge variant="success">Email sent</Badge>;
-  }
-  return <Badge variant="info">Email waiting</Badge>;
-}
-
-/** Indicates an email or claim attribute has been verified. */
-export function VerifiedBadge({ label = "Verified" }: { label?: string }) {
-  return (
-    <Badge variant="outline">
-      <CheckIcon data-icon="inline-start" />
       {label}
     </Badge>
   );

@@ -68,15 +68,23 @@ export function serverWaitlist(pool: Pool): WaitlistStore {
       await pool.query("DELETE FROM waitlist_entries WHERE email = $1", [email]);
     },
 
-    async list(limit, before) {
+    async list(limit, before, state) {
       // Identifiers sort by creation time, so the newest entry has the greatest one.
       const { rows } = await pool.query<EntryRow>(
         `SELECT ${columns} FROM waitlist_entries
-         WHERE $1::text IS NULL OR id < $1
+         WHERE ($1::text IS NULL OR id < $1)
+           AND ($3::boolean IS NULL OR (admitted_at IS NOT NULL) = $3)
          ORDER BY id DESC LIMIT $2`,
-        [before ?? null, limit],
+        [before ?? null, limit, state === undefined ? null : state === "admitted"],
       );
       return rows.map(entryOf);
+    },
+
+    async countWaiting() {
+      const { rows } = await pool.query<{ waiting: number }>(
+        "SELECT count(*)::int AS waiting FROM waitlist_entries WHERE admitted_at IS NULL",
+      );
+      return rows[0]?.waiting ?? 0;
     },
 
     async admit(id, now) {

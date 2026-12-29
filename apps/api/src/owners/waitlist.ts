@@ -42,6 +42,11 @@ export interface WaitlistEntry {
   readonly emailSentAt: number | undefined;
 }
 
+/** The part of the Waitlist to list: the addresses that wait for an Admission, or those admitted. */
+export const waitlistStates = ["waiting", "admitted"] as const;
+
+export type WaitlistState = (typeof waitlistStates)[number];
+
 /** The Waitlist, in the account store's database. */
 export interface WaitlistStore {
   /**
@@ -62,8 +67,18 @@ export interface WaitlistStore {
   /** Erases the entry of the address, if any: its account is created. */
   forget(email: string): Promise<void>;
 
-  /** Up to `limit` entries, newest first, older than the entry `before` names when given. */
-  list(limit: number, before: string | undefined): Promise<ReadonlyArray<WaitlistEntry>>;
+  /**
+   * Up to `limit` entries, newest first, older than the entry `before` names when given, and only
+   * those in `state` when given.
+   */
+  list(
+    limit: number,
+    before: string | undefined,
+    state: WaitlistState | undefined,
+  ): Promise<ReadonlyArray<WaitlistEntry>>;
+
+  /** How many addresses wait for an Admission. */
+  countWaiting(): Promise<number>;
 
   /** Records the Admission of the entry at `now`, unless it was admitted before. */
   admit(id: string, now: number): Promise<WaitlistEntry | undefined>;
