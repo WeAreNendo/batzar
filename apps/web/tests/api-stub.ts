@@ -413,7 +413,7 @@ function starterOf(cookie: string) {
   return [...starters].find(([token]) => cookie.includes(token))?.[1];
 }
 
-/** The Waitlist as the API lists it to an Operator: the newest entries, then an older page. */
+/** The Waitlist as the API lists it to an Operator: the newest entries, then an older one that waits. */
 const waitlist = {
   entries: [
     {
@@ -454,6 +454,7 @@ const waitlist = {
     },
   ],
   next_cursor: "wle_01KC5S0000000000000000000B",
+  waiting_count: 2,
   invitation_emails_left: 12,
 };
 const olderWaitlist = {
@@ -472,6 +473,7 @@ const olderWaitlist = {
     },
   ],
   next_cursor: null,
+  waiting_count: 2,
   invitation_emails_left: 12,
 };
 
@@ -1757,9 +1759,14 @@ export default {
       if (!cookie.includes("batzar.session_token=operator")) {
         return error(403, "operator_required", "Only an Operator reads the Waitlist.");
       }
-      return Response.json(
-        url.searchParams.get("cursor") === waitlist.next_cursor ? olderWaitlist : waitlist,
-      );
+      const page =
+        url.searchParams.get("cursor") === waitlist.next_cursor ? olderWaitlist : waitlist;
+      const admitted = url.searchParams.get("state") === "admitted";
+      return Response.json({
+        ...page,
+        entries: page.entries.filter((entry) => entry.admitted === admitted),
+        next_cursor: admitted ? null : page.next_cursor,
+      });
     }
     // An Owner past the API's limit of calls a minute, and one whose session the API fails to read.
     if (cookie.includes("batzar.session_token=too-many")) {

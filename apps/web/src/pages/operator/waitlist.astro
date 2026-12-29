@@ -2,13 +2,13 @@
 import { env } from "cloudflare:workers";
 import { apiOf } from "../../api.ts";
 import { readSession, signedInHeaders } from "../../auth/session.ts";
-import { cursorOf, readWaitlist } from "../../auth/waitlist.ts";
+import { cursorOf, readWaitlist, tabOf } from "../../auth/waitlist.ts";
 import { WaitlistAdmissions } from "../../components/WaitlistAdmissions.tsx";
 import AppPage from "../../layouts/AppPage.astro";
 import { linkButton } from "@/lib/styles";
 
-// Rendered for each request: `17 B` Status-Segmented Queue for an Operator (user story 109,
-// ADR-0033). The API says who is an Operator: any other Owner gets a 404.
+// Rendered for each request: the Waitlist for an Operator (user story 109, ADR-0033), in two tabs
+// that the address names, those that wait first (#431). The API says who is an Operator: any other Owner gets a 404.
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
@@ -19,7 +19,8 @@ if (signedIn === undefined) {
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 
 const cursor = cursorOf(Astro.url.searchParams);
-const page = await readWaitlist(api, Astro.request, cursor);
+const tab = tabOf(Astro.url.searchParams);
+const page = await readWaitlist(api, Astro.request, tab, cursor);
 if (page === undefined) {
   Astro.response.status = 404;
 }
@@ -32,14 +33,7 @@ if (page === undefined) {
         Open your Home
       </a>
     ) : (
-      <>
-        <Fragment slot="lead">
-          <p>The addresses waiting to create an Owner account, newest first.</p>
-        </Fragment>
-        <div class="mt-6">
-          <WaitlistAdmissions client:load initial={page} cursor={cursor} />
-        </div>
-      </>
+      <WaitlistAdmissions client:load initial={page} tab={tab} cursor={cursor} />
     )
   }
 </AppPage>

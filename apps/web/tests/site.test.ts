@@ -3780,7 +3780,7 @@ describe("the sign-in area", () => {
     }
   });
 
-  test("shows an Operator the Waitlist newest first, each entry with its note, how and when it joined, and its email", async () => {
+  test("opens the Waitlist of an Operator on the addresses that wait, each with its note, how and when it joined", async () => {
     const response = await get(site, "/operator/waitlist", { headers: operator });
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -3789,24 +3789,34 @@ describe("the sign-in area", () => {
     expect(currentLinks(html)).toEqual(["/operator/waitlist"]);
     expect(islandsOf(html)).toContain("WaitlistAdmissions");
 
+    // The two admitted after it are not between it and the Operator.
     const entries = entriesOf(html);
-    expect(entries).toHaveLength(3);
-    const [waiting = "", admitted = "", told = ""] = entries;
-    expect(waiting).toContain("new@example.test Form ·");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatch(/new@example\.test Form ?, .*Address not verified/);
     // A visitor wrote the note: it is text, whatever it holds.
     expect(html).toContain("Coordinating &lt;b&gt;my&lt;/b&gt; agents");
-    expect(waiting).toContain("Admit Remove");
-    expect(waiting).not.toContain("Email");
-    expect(admitted).toContain("waiting@example.test GitHub ·");
-    expect(admitted).toContain("Email waiting Admitted");
-    expect(told).toContain("told@example.test Google ·");
-    expect(told).toContain("Email sent Admitted");
-    expect(told).toContain("Emailed");
     expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-11T09:30:00\.000Z"/);
-    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-10T11:00:00\.000Z"/);
     expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
-    expect(spacedTextOf(html)).toContain("12 Admission emails left today");
+    // All those that wait are counted, not only the one of the page.
+    const text = spacedTextOf(html);
+    expect(text).toContain("2 addresses wait for an account. 12 emails left today.");
+    expect(text).toContain("Choose the addresses to admit.");
     expect(html).toContain('href="/operator/waitlist?cursor=wle_01KC5S0000000000000000000B"');
+  });
+
+  test("shows an Operator the addresses admitted under a tab that the address names", async () => {
+    const html = await (
+      await get(site, "/operator/waitlist?tab=admitted", { headers: operator })
+    ).text();
+    const [emailWaits = "", told = "", ...others] = entriesOf(html);
+    expect(others).toEqual([]);
+    expect(emailWaits).toMatch(/waiting@example\.test Admitted .*Email waits for room No note\./);
+    expect(told).toMatch(/told@example\.test Admitted .*, emailed /);
+    expect(told).not.toContain("Email waits");
+    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-10T11:00:00\.000Z"/);
+    expect(html).toMatch(/<a href="\/operator\/waitlist\?tab=admitted" aria-current="location"/);
+    expect(spacedTextOf(html)).toContain("or after 90 days.");
+    expect(spacedTextOf(html)).not.toContain("Choose the addresses to admit.");
   });
 
   test("shows an Operator the older entries of the Waitlist, and the newest for a cursor that is none", async () => {
@@ -3820,16 +3830,18 @@ describe("the sign-in area", () => {
     expect(spacedTextOf(older)).toContain("Newest entries");
     expect(spacedTextOf(older)).not.toContain("Older entries");
 
-    const newest = await get(site, "/operator/waitlist?cursor=nonsense", { headers: operator });
+    const newest = await get(site, "/operator/waitlist?cursor=nonsense&tab=nonsense", {
+      headers: operator,
+    });
     expect(newest.status).toBe(200);
-    expect(entriesOf(await newest.text())).toHaveLength(3);
+    expect(entriesOf(await newest.text())[0]).toContain("new@example.test");
   });
 
   test("answers 404 on the Waitlist to an Owner who is no Operator, and shows them no link to it", async () => {
     const response = await get(site, "/operator/waitlist", { headers: signedIn });
     expect(response.status).toBe(404);
     const html = await response.text();
-    expect(html).not.toContain("example.test · ");
+    expect(html).not.toContain("new@example.test");
     const main = mainIn(html);
     expect(spacedTextOf(main).trim()).toBe("No page at this address Open your Home");
     expect(linksOf(main)).toEqual([["/home", "Open your Home"]]);

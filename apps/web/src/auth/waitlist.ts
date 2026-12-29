@@ -26,6 +26,8 @@ export type WaitlistEntry = z.infer<typeof WaitlistEntry>;
 export const WaitlistPage = z.object({
   entries: z.array(WaitlistEntry),
   next_cursor: z.string().nullable(),
+  /** How many addresses wait in all, not only on the page. */
+  waiting_count: z.number(),
   invitation_emails_left: z.number(),
 });
 
@@ -43,15 +45,35 @@ export function joinedByName(joinedBy: string): string {
   return ways.get(joinedBy) ?? joinedBy;
 }
 
+/** The part of the Waitlist a page lists: the addresses that wait, or those admitted. */
+export type WaitlistTab = "waiting" | "admitted";
+
+/** The tab a page's address names: the addresses that wait for anything else. */
+export function tabOf(search: URLSearchParams): WaitlistTab {
+  return search.get("tab") === "admitted" ? "admitted" : "waiting";
+}
+
+/** The address of a tab of the page, from its newest entries or from those after `cursor`. */
+export function waitlistAddress(tab: WaitlistTab, cursor?: string): string {
+  const query = new URLSearchParams();
+  if (tab === "admitted") {
+    query.set("tab", tab);
+  }
+  if (cursor !== undefined) {
+    query.set("cursor", cursor);
+  }
+  return `/operator/waitlist${query.size === 0 ? "" : `?${query}`}`;
+}
+
 /** The cursor a page's address carries, or `undefined`, the newest entries, for anything else. */
 export function cursorOf(search: URLSearchParams): string | undefined {
   const cursor = search.get("cursor");
   return cursor !== null && /^wle_[0-9A-Z]{26}$/.test(cursor) ? cursor : undefined;
 }
 
-/** The API's path of the page of the Waitlist that starts after `cursor`. */
-export function waitlistPath(cursor: string | undefined): string {
-  return `/auth/operator/waitlist${cursor === undefined ? "" : `?cursor=${cursor}`}`;
+/** The API's path of the page of `tab` that starts after `cursor`. */
+export function waitlistPath(tab: WaitlistTab, cursor: string | undefined): string {
+  return `/auth/operator/waitlist?state=${tab}${cursor === undefined ? "" : `&cursor=${cursor}`}`;
 }
 
 /**
@@ -61,10 +83,11 @@ export function waitlistPath(cursor: string | undefined): string {
 export async function readWaitlist(
   api: Api,
   request: Request,
+  tab: WaitlistTab,
   cursor: string | undefined,
 ): Promise<WaitlistPage | undefined> {
   const response = await api.fetch(
-    new Request(new URL(waitlistPath(cursor), request.url), {
+    new Request(new URL(waitlistPath(tab, cursor), request.url), {
       headers: { cookie: request.headers.get("cookie") ?? "" },
     }),
   );
