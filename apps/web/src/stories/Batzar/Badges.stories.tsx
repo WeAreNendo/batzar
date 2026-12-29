@@ -10,7 +10,6 @@ import {
   TaskStateBadge,
   VerifiedBadge,
   WaitlistStatusBadge,
-  WorkspaceRoleBadge,
 } from "@/components/batzar/badges";
 
 function BadgesShowcase() {
@@ -86,11 +85,9 @@ function BadgesShowcase() {
 
       <div className="grid gap-2">
         <div className="text-xs font-medium text-muted-foreground">
-          Workspaces, Verification &amp; Waitlist
+          Verification &amp; Waitlist
         </div>
         <div className="flex flex-wrap gap-2">
-          <WorkspaceRoleBadge role="owner" />
-          <WorkspaceRoleBadge role="member" />
           <VerifiedBadge />
           <WaitlistStatusBadge admitted={false} emailSent={false} />
           <WaitlistStatusBadge admitted={true} emailSent={false} />
