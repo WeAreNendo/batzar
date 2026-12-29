@@ -2,30 +2,29 @@
 import { Wordmark } from "@/components/batzar/wordmark";
 import { buttonVariants } from "@/components/ui/button";
 import { useCasePages } from "../components/use-cases/content.ts";
+import { inDocs } from "../docs.ts";
 import { servedPath, tagline } from "../site.ts";
 import Head from "./Head.astro";
 
 // The layout of every public page: always dark, with the header and the footer of direction A
-// (ADR-0031). A page lays out its own `<main>` content; `prose` gives it the reading column and
-// the base layer of the guides written in Markdown. A page may add to `<head>` through
-// the `head` slot, such as its structured data.
+// (ADR-0031). A page lays out its own `<main>` content, and may add to `<head>` through the `head`
+// slot, such as its structured data.
 interface Props {
   title: string;
   description?: string | undefined;
-  prose?: boolean;
   /** The page of an unknown address, which has no address of its own and is never indexed. */
   unknown?: boolean;
 }
-const { title, description, prose = false, unknown = false } = Astro.props;
+const { title, description, unknown = false } = Astro.props;
 // Every public page but that of an unknown address names its one address, whichever way it was
 // reached.
 const path = servedPath(Astro.url.pathname);
 const canonical = new URL(path, Astro.site ?? Astro.url).href;
 
-// The guides belong to the Docs, so the Docs link is the current one on theirs too.
+// "Docs" is the current link on every page of theirs.
 const nav = [
-  { href: "/#use-cases", label: "Use cases", current: [] as Array<string> },
-  { href: "/docs", label: "Docs", current: ["/docs", "/setup", "/sandbox"] },
+  { href: "/#use-cases", label: "Use cases", current: false },
+  { href: "/docs", label: "Docs", current: inDocs(path) },
 ];
 const footer = [
   {
@@ -68,7 +67,7 @@ const footer = [
               <a
                 href={href}
                 class="transition-colors hover:text-foreground aria-[current=page]:text-foreground"
-                aria-current={current.includes(path) ? "page" : undefined}
+                aria-current={current ? "page" : undefined}
               >
                 {label}
               </a>
@@ -78,7 +77,7 @@ const footer = [
         <a href="/sign-in" class:list={["ml-auto", buttonVariants({ size: "sm" })]}>Sign in</a>
       </div>
     </header>
-    <main class:list={["flex-1", prose && "prose-base mx-auto w-full max-w-2xl px-4 py-12 sm:px-6"]}>
+    <main class="flex-1">
       <slot />
     </main>
     <footer class="border-t border-border/60">

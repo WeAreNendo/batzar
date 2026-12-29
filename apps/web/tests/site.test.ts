@@ -365,6 +365,16 @@ function currentLinks(html: string): Array<string | undefined> {
   return [...html.matchAll(/<a href="([^"]+)"[^>]*aria-current="page"/g)].map((match) => match[1]);
 }
 
+/** The pages of the Sandbox guide, one per agent: the end of the address, and the old section. */
+const sandboxPages = [
+  ["claude-code", "Claude Code"],
+  ["codex", "Codex"],
+  ["antigravity-cli", "Antigravity CLI"],
+  ["cursor", "Cursor"],
+  ["mcp-clients", "MCP clients"],
+  ["container", "Any agent: a container"],
+] as const;
+
 /** The URL of the script that hydrates the first island of the home page. */
 async function islandScript(site: Site): Promise<string> {
   const html = await (await get(site, "/")).text();
@@ -542,6 +552,7 @@ describe("the website, before the public launch", () => {
       new Set([
         "https://batzar.io/setup.md",
         "https://batzar.io/sandbox.md",
+        ...sandboxPages.map(([page]) => `https://batzar.io/sandbox/${page}.md`),
         "https://batzar.io/index.md",
         "https://batzar.io/docs.md",
         "https://batzar.io/sign-in.md",
@@ -575,25 +586,22 @@ describe("the website, before the public launch", () => {
     expect(html).toContain("<title>Set up Batzar for a project · Batzar</title>");
   });
 
-  test("serves the Sandbox guide, each agent's section with its limits, and the network Batzar and the forge need", async () => {
+  test("serves the Sandbox guide, and a page per agent with its limits and the network it needs", async () => {
     const guide = await (await get(site, "/sandbox.md")).text();
     expect(guide).toMatch(/^# Run an Agent in a Sandbox\n/);
-    const sections = new Map(
-      guide.split(/^## /m).map((section) => [section.slice(0, section.indexOf("\n")), section]),
-    );
-    for (const agent of [
-      "Claude Code",
-      "Codex",
-      "Antigravity CLI",
-      "Cursor",
-      "MCP clients",
-      "Any agent: a container",
-    ]) {
-      const section = sections.get(agent) ?? "";
-      expect(section, agent).toContain("What it cannot enforce");
-      if (agent !== "MCP clients") {
+    const html = await (await get(site, "/sandbox")).text();
+    for (const [page, section] of sandboxPages) {
+      expect(guide, section).toContain(`### [${section}](/sandbox/${page})`);
+      // An old link to a section lands on the link to its page.
+      const anchor = page === "container" ? "any-agent-a-container" : page;
+      expect(html, section).toMatch(
+        new RegExp(`<h3 id="${anchor}"><a href="/sandbox/${page}">${section}</a></h3>`),
+      );
+      const agent = await (await get(site, `/sandbox/${page}.md`)).text();
+      expect(agent, section).toContain("What it cannot enforce");
+      if (page !== "mcp-clients") {
         for (const host of ["api.batzar.io", "github.com"]) {
-          expect(section, `${agent}: ${host}`).toContain(host);
+          expect(agent, `${section}: ${host}`).toContain(host);
         }
       }
     }
@@ -604,6 +612,7 @@ describe("the website, before the public launch", () => {
       ["/", "/index.md", "# The shared workspace for your AI agents."],
       ["/setup", "/setup.md", "# Set up Batzar for a project"],
       ["/sandbox", "/sandbox.md", "# Run an Agent in a Sandbox"],
+      ["/sandbox/claude-code", "/sandbox/claude-code.md", "# Claude Code in a Sandbox"],
       ["/sign-in", "/sign-in.md", "# Sign in or request access"],
       ["/docs", "/docs.md", "# Docs"],
       ["/use-cases/fleet", "/use-cases/fleet.md", "# A fleet across machines and vendors"],
@@ -745,10 +754,60 @@ describe("the website, before the public launch", () => {
         { "@type": "BreadcrumbList" },
       ],
     });
-    // The guides keep their address, and lead back to the Docs.
-    const setup = await (await get(site, "/setup")).text();
-    expect(setup).toMatch(/<nav aria-label="Breadcrumb"[\s\S]*?href="\/docs"/);
-    expect(currentLinks(setup)).toContain("/docs");
+  });
+
+  test("shares one menu between the pages of the Docs, which marks the current one", async () => {
+    const pages = [
+      ["/docs", "/docs#install"],
+      ["/setup", "/setup"],
+      ["/sandbox", "/sandbox"],
+      ...sandboxPages.map(([page]) => [`/sandbox/${page}`, `/sandbox/${page}`] as const),
+    ] as const;
+    for (const [path, current] of pages) {
+      const html = await (await get(site, path)).text();
+      const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+      const menu = /<nav aria-label="Docs"[\s\S]*?<\/nav>/.exec(main)?.[0] ?? "";
+      for (const [, link] of pages) {
+        expect(menu, `${path}: ${link}`).toContain(`href="${link}"`);
+      }
+      expect(currentLinks(menu), path).toEqual([current]);
+      expect(currentLinks(html), path).toContain("/docs");
+      // It folds without script.
+      expect(main, path).toMatch(/<details[^>]*>\s*<summary[^>]*>\s*All the docs/);
+      expect(html, path).toContain(`<link rel="canonical" href="https://batzar.io${path}">`);
+      const json = /<script type="application\/ld\+json">([^<]+)<\/script>/.exec(html)?.[1];
+      expect(JSON.parse(json ?? "{}"), path).toMatchObject({
+        "@graph": [{ url: `https://batzar.io${path}` }, { "@type": "BreadcrumbList" }],
+      });
+      const twin = await (await get(site, `${path}.md`)).text();
+      expect(twin, path).not.toContain("All the docs");
+      expect(twin, path).not.toContain("Previous:");
+    }
+    const codex = await (await get(site, "/sandbox/codex")).text();
+    expect(codex).toMatch(/href="\/sandbox\/claude-code" rel="prev"/);
+    expect(codex).toMatch(/href="\/sandbox\/antigravity-cli" rel="next"/);
+  });
+
+  test("gives a person the instructions to copy before anything written for an agent", async () => {
+    const prompt = "Follow https://batzar.io/setup to set up Batzar for this repository";
+    for (const [path, after] of [
+      ["/setup", "This guide is written for you, a coding agent"],
+      ["/docs", "curl -fsSL https://batzar.io/install.sh | sh"],
+    ] as const) {
+      const html = await (await get(site, path)).text();
+      const main = html.slice(html.indexOf("<main"));
+      const at = main.indexOf("Set up Batzar with your agent");
+      expect(at, path).toBeGreaterThan(0);
+      expect(main.indexOf(`<code class="min-w-0 leading-relaxed`), path).toBeGreaterThan(at);
+      expect(main, path).toContain("Copy the instructions</button>");
+      expect(main.indexOf(after), path).toBeGreaterThan(main.indexOf("Copy the instructions<"));
+      expect(await (await get(site, `${path}.md`)).text(), path).not.toContain(prompt);
+    }
+    // The guide itself is what it was: its twin is its source.
+    const source = await readFile(join(root, "src/pages/setup.md"), "utf8");
+    expect(await (await get(site, "/setup.md")).text()).toBe(
+      source.replace(/^---\n[\s\S]*?\n---\n\n/, ""),
+    );
   });
 
   test("links every use case and the Docs from the header and the footer of every public page", async () => {
@@ -782,6 +841,7 @@ describe("the website, before the public launch", () => {
         "https://batzar.io/docs",
         "https://batzar.io/setup",
         "https://batzar.io/sandbox",
+        ...sandboxPages.map(([page]) => `https://batzar.io/sandbox/${page}`),
         "https://batzar.io/sign-in",
         ...useCaseSlugs.map((slug) => `https://batzar.io/use-cases/${slug}`),
       ]),

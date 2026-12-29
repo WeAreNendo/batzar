@@ -1,0 +1,81 @@
+---
+import DocsMenu from "../components/docs/DocsMenu.astro";
+import { docsNeighbours, docsTrail } from "../docs.ts";
+import { servedPath } from "../site.ts";
+import { pageStructuredData } from "../structured-data.ts";
+import Public from "./Public.astro";
+
+// The layout of the Docs (#438): their menu on the left, folded above the page on a phone, with no
+// script, and under the page the links to its neighbours. All of it stays out of the Markdown twin.
+interface Props {
+  title: string;
+  description: string;
+  type?: "WebPage" | "CollectionPage";
+}
+const { title, description, type } = Astro.props;
+const path = servedPath(Astro.url.pathname);
+const structuredData = pageStructuredData({
+  site: Astro.site ?? Astro.url,
+  type,
+  title,
+  description,
+  trail: docsTrail(path, title),
+});
+const { previous, next } = docsNeighbours(path);
+const neighbour =
+  "rounded-sm font-medium underline decoration-muted-foreground/50 underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-3 focus-visible:ring-ring/50";
+---
+
+<Public title={title} description={description}>
+  <script
+    slot="head"
+    type="application/ld+json"
+    is:inline
+    set:html={JSON.stringify(structuredData)}
+  />
+  <div
+    class="mx-auto grid max-w-6xl grid-cols-1 gap-x-14 gap-y-8 px-4 py-10 sm:px-6 lg:grid-cols-[13.5rem_minmax(0,1fr)] lg:py-14"
+  >
+    <twin-omit class="block">
+      <details class="rounded-xl border lg:hidden">
+        <summary
+          class="cursor-pointer rounded-xl px-4 py-3 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          All the docs
+        </summary>
+        <div class="border-t px-4 py-5">
+          <DocsMenu path={path} />
+        </div>
+      </details>
+      <div class="sticky top-24 hidden max-h-[calc(100svh-7rem)] overflow-y-auto p-1 lg:block">
+        <DocsMenu path={path} />
+      </div>
+    </twin-omit>
+    <div class="max-w-3xl min-w-0">
+      <slot />
+      {
+        (previous !== undefined || next !== undefined) && (
+          <twin-omit class="block">
+            <nav
+              aria-label="Previous and next page"
+              class="mt-14 flex flex-wrap justify-between gap-x-8 gap-y-3 border-t border-border/70 pt-6 text-sm"
+            >
+              {previous !== undefined && (
+                <a href={previous.href} rel="prev" class={neighbour}>
+                  <span class="sr-only">Previous: </span>
+                  {previous.label}
+                </a>
+              )}
+              {next !== undefined && (
+                <a href={next.href} rel="next" class={`ml-auto ${neighbour}`}>
+                  <span class="sr-only">Next: </span>
+                  {next.label}
+                </a>
+              )}
+            </nav>
+          </twin-omit>
+        )
+      }
+    </div>
+  </div>
+</Public>
