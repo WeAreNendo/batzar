@@ -1799,16 +1799,17 @@ describe("the sign-in area", () => {
     const html = await (
       await getUnstyled(site, `/projects/${projectId}/new-discussion`, { headers: signedIn })
     ).text();
-    expect(html).toContain("<h2>Open a Discussion</h2>");
+    expect(html).toMatch(/<h1>\s*New Discussion\s*<\/h1>/);
+    expect(html).not.toContain("Open a Discussion");
     expect(html).toMatch(/<form method="post">/);
     expect(html).toMatch(/<input type="hidden" name="idempotency_key" value="[0-9a-f-]{36}"/);
     expect(html).toContain('name="title"');
-    // What to do comes first, with none chosen, then the title and the body.
+    // The kind comes first, with none chosen, then the title and the body.
     expect(typesOf(html)).toEqual({
       offered: ["note", "question", "finding", "decision"],
       chosen: undefined,
     });
-    const opening = html.slice(html.indexOf("Open a Discussion</h2>"));
+    const opening = html.slice(html.indexOf("</h1>"));
     expect(opening).toMatch(/name="type".*name="title".*name="body"/s);
 
     const response = await send(`/projects/${projectId}/new-discussion`, {
@@ -2495,9 +2496,12 @@ describe("the sign-in area", () => {
     const html = await (
       await getUnstyled(site, `/projects/${projectId}/new-task`, { headers: signedIn })
     ).text();
-    expect(html).toContain("<h2>Create a Task</h2>");
-    expect(html).toContain('<input type="hidden" name="intent" value="create_task">');
-    const choices = [...html.matchAll(/name="depends_on" value="([^"]+)"/g)].map(
+    expect(html).toMatch(/<h1>\s*New Task\s*<\/h1>/);
+    expect(html).not.toContain("Create a Task");
+    // Without script, checkboxes stand in for the search of the Tasks it waits on.
+    const [fallback = ""] = /<noscript><fieldset.*?<\/noscript>/s.exec(html) ?? [];
+    expect(html).toMatch(/<input type="hidden" name="intent" value="create_task"\/?>/);
+    const choices = [...fallback.matchAll(/name="depends_on" value="([^"]+)"/g)].map(
       (match) => match[1],
     );
     expect(choices).toEqual([
@@ -2524,6 +2528,8 @@ describe("the sign-in area", () => {
         ["depends_on", readyId],
         ["depends_on", "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM"],
         ["depends_on", "../brief"],
+        ["priority", "high"],
+        ["links", "https://github.com/ada/site/issues/7 The issue\nhttps://vite.dev"],
       ]).toString(),
     });
     expect(refused.status).toBe(422);
@@ -2533,12 +2539,25 @@ describe("the sign-in area", () => {
       body: {
         title: "Ship it",
         description: "Echo.",
+        priority: "high",
         depends_on: [readyId, "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM"],
+        links: [
+          { type: "issue", url: "https://github.com/ada/site/issues/7", title: "The issue" },
+          { type: "url", url: "https://vite.dev" },
+        ],
       },
     });
     // The form is shown again with what was typed and ticked, and the same idempotency key.
     expect(shown).toContain('value="task-1"');
     expect(shown).toMatch(new RegExp(`<input[^>]*checked=""[^>]*value="${readyId}"`));
+    expect(shown).toMatch(
+      /<option[^>]*value="high"[^>]*selected|<option[^>]*selected[^>]*value="high"/,
+    );
+    expect(shown).toContain("https://github.com/ada/site/issues/7 The issue");
+    // The Tasks chosen are sent once: by the checkboxes, or by the search once its script runs.
+    expect(shown.match(new RegExp(`name="depends_on"[^>]*value="${readyId}"`, "g"))).toHaveLength(
+      1,
+    );
 
     const created = await send(`/projects/${projectId}/new-task`, {
       intent: "create_task",

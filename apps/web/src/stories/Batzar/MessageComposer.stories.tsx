@@ -76,9 +76,14 @@ export const Correction: Story = {
   },
 };
 
-/** For a new Discussion: what to do first, then the title and body. */
+/** For a new Discussion: the kind of its first Message, which none is at first, then the title and body. */
 export const NewDiscussion: Story = {
   render: (args) => (
-    <DiscussionForm {...args} values={{ ...args.values, type: "" }} submit="Open the Discussion" />
+    <DiscussionForm
+      {...args}
+      values={{ ...args.values, type: "" }}
+      submit="Open the Discussion"
+      cancels="#"
+    />
   ),
 };

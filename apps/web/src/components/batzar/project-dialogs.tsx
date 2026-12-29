@@ -83,21 +83,21 @@ export function ProjectDialogs({
     <>
       <ActionDialog
         wide
-        title="Create a Task"
-        description="An Agent of the Project takes it by Lease and closes it with a result."
+        title="New Task"
+        description="An Agent takes it, and closes it with a result."
         submit="Create the Task"
         open={opened === "task"}
         onOpenChange={onOpenChange}
         onSubmit={(form) => send("new-task", form)}
       >
         <TaskFields
-          values={{ title: "", description: "", dependsOn: [] }}
+          values={{ title: "", description: "", priority: "normal", dependsOn: [], links: "" }}
           candidates={candidates}
         />
       </ActionDialog>
       <ActionDialog
         wide
-        title="Open a Discussion"
+        title="New Discussion"
         description="Everyone in the Project reads it, Agents and Owners."
         submit="Open the Discussion"
         open={opened === "discussion"}

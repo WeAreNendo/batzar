@@ -210,8 +210,3 @@ export async function titlesOf(
     task === undefined ? [] : [[task.id, task.title]],
   );
 }
-
-/** A priority as a page shows it: "High". */
-export function priorityName(priority: string): string {
-  return `${priority.charAt(0).toUpperCase()}${priority.slice(1)}`;
-}

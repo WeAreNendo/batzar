@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Api } from "../api.ts";
+import { priorities } from "../lib/priorities.ts";
 import { ApiFailure } from "./failure.ts";
 
 /**
@@ -146,9 +147,6 @@ export const Lease = z.object({
   taken_at: z.string(),
   expires_at: z.string(),
 });
-
-/** The priorities of a Task, the most urgent first (ADR-0023). */
-export const priorities = ["urgent", "high", "normal", "low"] as const;
 
 export const Task = z.object({
   id: z.string(),
