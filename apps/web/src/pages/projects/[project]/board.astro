@@ -1,26 +1,30 @@
 ---
 import { env } from "cloudflare:workers";
-import { AlertTriangleIcon } from "lucide-react";
 import { apiOf } from "../../../api.ts";
+import { actorsOf } from "../../../auth/actors.ts";
 import { boardOf, doneSinceDays } from "../../../auth/overview.ts";
-import { Project, isIdentifier, readAsOwner } from "../../../auth/projects.ts";
+import { Project, isIdentifier, priorities, readAsOwner } from "../../../auth/projects.ts";
 import { readSession, signedInHeaders } from "../../../auth/session.ts";
-import { openDependencies } from "../../../auth/tasks.ts";
+import { maySteer, steerValuesOf, steerWrite } from "../../../auth/tasks.ts";
+import { keyOf, newKey, ownerMessageTypes, writeAsOwner } from "../../../auth/writes.ts";
+import type { WriteRefused } from "../../../auth/writes.ts";
+import BoardCard from "../../../components/BoardCard.astro";
+import BoardColumn from "../../../components/BoardColumn.astro";
 import NotFound from "../../../components/NotFound.astro";
+import Refusal from "../../../components/Refusal.astro";
 import RelativeTime from "../../../components/RelativeTime.astro";
-import TaskGates from "../../../components/TaskGates.astro";
+import TaskHolder from "../../../components/TaskHolder.astro";
 import AppPage from "../../../layouts/AppPage.astro";
-import {
-  DependencyBadge,
-  LeaseBadge,
-  PriorityBadge,
-  ReviewBadge,
-} from "@/components/batzar/badges";
+import { ProjectDialogs } from "@/components/batzar/project-dialogs";
 import { ProjectSubnav } from "@/components/batzar/project-subnav";
-import { rowLink } from "@/lib/styles";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
+import { emptyRow, rowLink, rows, textLink, wordTone } from "@/lib/styles";
+import { cn } from "@/lib/utils";
 
-// Rendered for each request: the Tasks of one Project of the signed-in Owner, a column for each
-// state. It is read only: a card opens its Task.
+// Rendered for each request: the Tasks of one Project of the signed-in Owner (#420). Next, in the
+// order Agents take them, which the Owner steers by priority; At work; and Done this week. The
+// form of a priority posts here, at once where the browser runs scripts (`lib/board.ts`).
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
@@ -31,6 +35,24 @@ if (signedIn === undefined) {
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 
 const id = Astro.params.project;
+const ownerId = signedIn.session.owner.id;
+const form =
+  Astro.request.method === "POST" && isIdentifier(id) ? await Astro.request.formData() : undefined;
+const named = form?.get("task_id");
+const changed = typeof named === "string" && isIdentifier(named) ? named : undefined;
+let refused: WriteRefused | undefined;
+if (form?.get("intent") === "priority" && changed !== undefined) {
+  const written = await writeAsOwner(api, Astro.request, {
+    ...steerWrite(form, steerValuesOf(form), id ?? "", changed),
+    key: keyOf(form),
+  });
+  if (written.ok) {
+    return Astro.redirect(`/projects/${id ?? ""}/board#task-${changed}`, 303);
+  }
+  refused = written.refused;
+  Astro.response.status = refused.status;
+}
+
 const project = isIdentifier(id)
   ? await readAsOwner(api, Astro.request, `/v1/projects/${id}`, Project)
   : undefined;
@@ -39,20 +61,21 @@ if (project === undefined) {
 }
 const now = new Date();
 const board = project === undefined ? undefined : await boardOf(api, Astro.request, project.id, now);
-const columns =
+const active =
   board === undefined
     ? []
-    : [
-        { key: "ready", title: "Ready", tasks: board.ready },
-        { key: "leased", title: "Leased", tasks: board.leased },
-        { key: "review", title: "In review", tasks: board.review },
-        { key: "waiting", title: "Waiting", tasks: board.waiting },
-        { key: "done", title: `Done, last ${doneSinceDays} days`, tasks: board.done },
-      ];
+    : [...board.next, ...[...board.atWork, ...board.waiting].map(({ task }) => task)];
+const actors =
+  project === undefined ? [] : await actorsOf(api, Astro.request, project, ownerId, active);
+/** Whether the Task refused still shows on the Board, which then says why beside it. */
+const shown = [...active, ...(board?.done ?? [])].some((task) => task.id === changed);
+const refusedOn = (taskId: string) => (taskId === changed ? refused : undefined);
+const priorityName = (priority: string) =>
+  `${priority.charAt(0).toUpperCase()}${priority.slice(1)}`;
 ---
 
 {
-  project === undefined ? (
+  project === undefined || board === undefined ? (
     <NotFound
       title="No such Project"
       description="This address leads to no Project of your Workspaces."
@@ -60,79 +83,176 @@ const columns =
   ) : (
     <AppPage
       title={`Board of ${project.name}`}
-      heading="Board"
-      maxWidth="max-w-none"
-      trail={[
-        { name: "Projects", path: "/projects" },
-        { name: project.name, path: `/projects/${project.id}` },
-        { name: "Board", path: `/projects/${project.id}/board` },
-      ]}
+      heading={project.name}
+      maxWidth="max-w-6xl"
+      back={{ name: "Projects", path: "/projects" }}
     >
-      <Fragment slot="lead">
-        <p>Every Task not closed yet, by state. The ready ones are in the order they are taken.</p>
-        {board?.more === true && <p>This Project has more Tasks than the Board shows.</p>}
+      <Fragment slot="actions">
+        <a
+          href={`/projects/${project.id}/new-discussion`}
+          data-opens="discussion"
+          class={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+        >
+          New Discussion
+        </a>
+        <a
+          href={`/projects/${project.id}/new-task`}
+          data-opens="task"
+          class={cn(buttonVariants({ size: "sm" }))}
+        >
+          New Task
+        </a>
       </Fragment>
       <Fragment slot="subnav">
         <ProjectSubnav projectId={project.id} active="board" />
       </Fragment>
 
-      <div class="mt-6 grid items-start gap-x-4 gap-y-8 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        {columns.map((column) => (
-          <section class="column min-w-0" data-column={column.key} aria-labelledby={`${column.key}-title`}>
-            <h2 id={`${column.key}-title`} class="flex items-center gap-2 text-sm font-semibold">
-              {column.title}
-              <span class="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
-                {column.tasks.length}
-              </span>
-            </h2>
-            {column.tasks.length === 0 ? (
-              <p class="mt-3 text-sm text-muted-foreground">None</p>
+      <p role="status" class="sr-only" data-board-status />
+      <div class="@container mt-8 grid gap-6" data-board>
+        {board.more && (
+          <p class="text-sm text-muted-foreground">
+            This Project has more Tasks than the Board shows.
+          </p>
+        )}
+        {refused !== undefined && !shown && <Refusal refused={refused} />}
+        <div class="grid items-start gap-x-7 gap-y-8 @3xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,0.85fr)]">
+          <BoardColumn name="next" title="Next" count={board.next.length}>
+            {board.next.length === 0 ? (
+              <p class={emptyRow}>
+                The Tasks an Agent can take now show here:{" "}
+                <a href={`/projects/${project.id}/new-task`} data-opens="task" class={textLink}>
+                  create a Task
+                </a>{" "}
+                to add one.
+              </p>
             ) : (
-              <ul class="mt-3 grid gap-2">
-                {column.tasks.map((task) => {
-                  const waitsOn = openDependencies(task);
+              <ol class={rows} data-next>
+                {board.next.map((task, index) => {
+                  const why = refusedOn(task.id);
                   return (
-                    <li class="relative grid gap-2 rounded-xl border bg-card p-3 text-sm text-card-foreground hover:bg-accent/40">
-                      <a href={`/projects/${project.id}/threads/${task.id}`} class={rowLink}>
-                        {task.title}
-                      </a>
-                      <div class="flex flex-wrap items-center gap-1.5">
-                        {task.priority !== undefined && <PriorityBadge priority={task.priority} />}
-                        {column.key !== "done" && (
-                          <>
-                            {task.lease !== undefined && (
-                              <LeaseBadge
-                                holder={task.lease.agent_handle}
-                                lapse={{ at: new Date(task.lease.expires_at), now }}
-                              />
-                            )}
-                            {task.approved !== undefined && <ReviewBadge state="approve" />}
-                            {waitsOn > 0 && <DependencyBadge waitsOn={waitsOn} />}
-                            <TaskGates task={task} />
-                          </>
-                        )}
-                      </div>
-                      {task.call_for_help !== undefined && (
-                        <p class="flex items-center gap-1.5 text-xs font-medium text-destructive">
-                          <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                          <span>
-                            Calls for help · <RelativeTime date={task.call_for_help.since} />
-                          </span>
-                        </p>
-                      )}
-                      {column.key === "done" && (
-                        <p class="text-xs text-muted-foreground">
-                          Done <RelativeTime date={task.changed_at} />
-                        </p>
+                    <li class="relative flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-sm">
+                      <span class="min-w-4 text-muted-foreground tabular-nums">{index + 1}</span>
+                      <span class="min-w-0 flex-1">
+                        <a
+                          id={`task-${task.id}`}
+                          href={`/projects/${project.id}/threads/${task.id}`}
+                          class={rowLink}
+                        >
+                          {task.title}
+                        </a>
+                      </span>
+                      {task.priority !== undefined &&
+                        (maySteer(task, project, ownerId) ? (
+                          <form method="post" data-task={task.id} class="relative z-10 flex gap-2">
+                            <input type="hidden" name="intent" value="priority" />
+                            <input type="hidden" name="task_id" value={task.id} />
+                            <input type="hidden" name="idempotency_key" value={newKey()} />
+                            <label class="sr-only" for={`priority-${task.id}`}>
+                              {`Priority of ${task.title}`}
+                            </label>
+                            <NativeSelect
+                              id={`priority-${task.id}`}
+                              name="priority"
+                              autoComplete="off"
+                              className="max-md:[&_select]:min-h-11"
+                            >
+                              {priorities.map((priority) => (
+                                <option value={priority} selected={priority === task.priority}>
+                                  {priorityName(priority)}
+                                </option>
+                              ))}
+                            </NativeSelect>
+                            <noscript>
+                              <Button type="submit" variant="outline" className="max-md:min-h-11">
+                                Save
+                              </Button>
+                            </noscript>
+                          </form>
+                        ) : (
+                          task.priority !== "normal" && (
+                            <span class="text-muted-foreground">
+                              <span class="sr-only">Priority: </span>
+                              {priorityName(task.priority)}
+                            </span>
+                          )
+                        ))}
+                      {why !== undefined && (
+                        <div class="basis-full">
+                          <Refusal refused={why} />
+                        </div>
                       )}
                     </li>
                   );
                 })}
+              </ol>
+            )}
+            {board.waiting.length > 0 && (
+              <div class="mt-2 grid gap-2.5">
+                <h3 class="text-sm font-medium text-muted-foreground">Waiting</h3>
+                <ul class="grid gap-2">
+                  {board.waiting.map((row) => (
+                    <BoardCard task={row.task} refused={refusedOn(row.task.id)}>
+                      <TaskHolder row={row} now={now} />
+                    </BoardCard>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </BoardColumn>
+
+          <BoardColumn name="work" title="At work" count={board.atWork.length}>
+            {board.atWork.length === 0 ? (
+              <p class={emptyRow}>The Tasks an Agent holds and the results to review show here.</p>
+            ) : (
+              <ul class="grid gap-2">
+                {board.atWork.map((row) => {
+                  // Its holder says enough of a Task at work.
+                  const said = row.word !== "At work" || row.task.lease === undefined;
+                  return (
+                    <BoardCard task={row.task} refused={refusedOn(row.task.id)}>
+                      {said && <span class={wordTone[row.word]}>{row.word}</span>}
+                      {said && row.task.lease !== undefined && " · "}
+                      {row.task.lease !== undefined && <TaskHolder row={row} now={now} />}
+                    </BoardCard>
+                  );
+                })}
               </ul>
             )}
-          </section>
-        ))}
+          </BoardColumn>
+
+          <BoardColumn name="done" title="Done this week" count={board.done.length}>
+            {board.done.length === 0 ? (
+              <p class={emptyRow}>{`The Tasks done in the last ${doneSinceDays} days show here.`}</p>
+            ) : (
+              <ul class="grid gap-2">
+                {board.done.map((task) => (
+                  <BoardCard task={task} refused={refusedOn(task.id)}>
+                    <RelativeTime date={task.changed_at} class="first-letter:uppercase inline-block" />
+                  </BoardCard>
+                ))}
+              </ul>
+            )}
+          </BoardColumn>
+        </div>
       </div>
+
+      <ProjectDialogs
+        client:load
+        projectId={project.id}
+        candidates={active.map(({ id: taskId, title, state }) => ({ id: taskId, title, state }))}
+        actors={actors}
+        types={ownerMessageTypes}
+      />
     </AppPage>
   )
 }
+
+<script>
+  import { steerBoard } from "../../../lib/board.ts";
+
+  const board = document.querySelector<HTMLElement>("[data-board]");
+  const status = document.querySelector<HTMLElement>("[data-board-status]");
+  if (board !== null && status !== null) {
+    steerBoard(board, status);
+  }
+</script>

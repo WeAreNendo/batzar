@@ -33,7 +33,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { emptyRow, quietLink, rowLink, rows, textLink } from "@/lib/styles";
+import { emptyRow, quietLink, rowLink, rows, textLink, wordTone } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 
 // Rendered for each request: the overview of one Project of the signed-in Owner (#419). Its Tasks
@@ -118,14 +118,6 @@ const asking = new Set(
     .filter((item) => ["Answer", "Unblock"].includes(glanceOf(item, ownerId).word))
     .map((item) => item.thread_id),
 );
-
-const wordTone = {
-  Blocked: "font-semibold text-destructive",
-  "To review": "font-semibold text-info",
-  "At work": "text-foreground",
-  Ready: "text-foreground",
-  Waiting: "text-muted-foreground",
-};
 ---
 
 {
