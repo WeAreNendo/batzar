@@ -10,7 +10,16 @@ import { AccountMenu } from "../src/components/batzar/app-nav.tsx";
 import { AccountDeletion } from "../src/components/AccountDeletion.tsx";
 import { InboxEmail } from "../src/components/InboxEmail.tsx";
 import { Invitations } from "../src/components/Invitations.tsx";
-import { Workspaces, addressOf, viewOf } from "../src/components/Workspaces.tsx";
+import { WorkspaceDetail } from "../src/components/WorkspaceDetail.tsx";
+import {
+  WorkspaceActions,
+  WorkspaceList,
+  addressOf,
+  createdSummary,
+  viewOf,
+  workspaceSummary,
+} from "../src/components/Workspaces.tsx";
+import type { WorkspaceTab } from "../src/components/Workspaces.tsx";
 
 // The Owner's own pages, rendered in a DOM as their islands render them and used as an Owner uses
 // them: the account, their Workspaces and their invitations. What they send the API is what was
@@ -223,66 +232,84 @@ const team: ListedWorkspace = {
     lease_timeout_minutes: limit,
   },
 };
-const showTeam = (created = 1) =>
-  render(<Workspaces page={{ workspaces: [team], created, limit: 5 }} ownerId="own_ada" />);
+const now = "2026-12-05T10:00:00.000Z";
+const showWorkspace = (workspace: ListedWorkspace, tab: WorkspaceTab = "overview") =>
+  render(<WorkspaceDetail workspace={workspace} ownerId="own_ada" initialTab={tab} now={now} />);
+const showTeam = (tab?: WorkspaceTab) => showWorkspace(team, tab);
 
-/** The roles that Ada may pick on the Members tab of `workspace`. */
-function rolesToPick(workspace: ListedWorkspace): Array<HTMLElement> {
-  render(
-    <Workspaces
-      page={{ workspaces: [workspace], created: 1, limit: 5 }}
-      ownerId="own_ada"
-      initialView={{ workspaceId: workspace.id, tab: "members" }}
-    />,
-  );
-  const picked = screen.queryAllByRole("combobox");
-  cleanup();
-  return picked;
+/** The Workspace with another Member as an `owner` too. */
+const twoOwners: ListedWorkspace = {
+  ...team,
+  members: team.members.map((member) => ({ ...member, role: "owner" })),
+};
+
+/** The text of each cell of a table's row. */
+function cellsOf(row: HTMLElement | undefined): Array<string> {
+  return within(row ?? document.body)
+    .getAllByRole("cell")
+    .map((cell) => cell.textContent);
 }
 
-async function openTeamTab(
-  user: ReturnType<typeof userEvent.setup>,
-  tab: "Overview" | "Members & Invitations" | "Settings & Quotas",
-): Promise<void> {
-  await user.click(button("Open Workspace"));
-  if (tab === "Members & Invitations") {
-    await user.click(screen.getByRole("tab", { name: /Members & Invitations/ }));
-    return;
-  }
-  if (tab === "Settings & Quotas") {
-    await user.click(screen.getByRole("tab", { name: "Settings & Quotas" }));
-  }
+/** What Ada may do on the Members tab of `workspace`, by the names of its controls. */
+function controlsOf(workspace: ListedWorkspace): Array<string | null> {
+  showWorkspace(workspace, "members");
+  const found = ["combobox", "button"].flatMap((role) =>
+    screen.queryAllByRole(role).map((each) => each.getAttribute("aria-label") ?? each.textContent),
+  );
+  cleanup();
+  return found;
 }
 
 describe("the Workspaces page", () => {
-  test("keeps the Workspace and its tab in the address, which opens them again", async () => {
+  test("lists each Workspace in a row that is one link, in plain text", () => {
+    const personal = { ...team, id: "ws_ada", slug: "ada", name: "Ada's", personal: true };
+    render(
+      <WorkspaceList
+        page={{ workspaces: [team, { ...personal, invitations: [] }], created: 1, limit: 5 }}
+        agents={[]}
+      />,
+    );
+    const [, first, second] = screen.getAllByRole("row");
+    expect(cellsOf(first)).toEqual([
+      "PlatformYou are an owner. 2 Members, 0 Projects.",
+      "Owner",
+      "2, and 1 invited",
+      "0",
+      "0",
+    ]);
+    expect(cellsOf(second)).toEqual(["Ada'sPersonal. 0 Projects.", "Personal", "2", "0", "0"]);
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+      "/workspaces?w=platform",
+      "/workspaces?w=ada",
+    ]);
+    expect(document.querySelector('[data-slot="badge"]')).toBeNull();
+    expect(workspaceSummary(team)).toBe("2 Members, 0 Projects. You are an owner.");
+  });
+
+  test("keeps the tab in the address, which opens it again", async () => {
     const user = userEvent.setup();
-    window.history.replaceState(null, "", "/workspaces");
+    window.history.replaceState(null, "", `/workspaces?w=${team.slug}`);
     showTeam();
-    await user.click(button("Open Workspace"));
-    expect(window.location.pathname + window.location.search).toBe(`/workspaces?w=${team.slug}`);
-    await user.click(screen.getByRole("tab", { name: "Settings & Quotas" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Overview",
+      "Members",
+      "Settings",
+    ]);
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
     expect(window.location.search).toBe(`?w=${team.slug}&tab=settings`);
     // What a reload reads: the same Workspace, on the same tab.
     const view = viewOf(new URLSearchParams(window.location.search), [team]);
     expect(view).toEqual({ workspaceId: "ws_team", tab: "settings" });
     cleanup();
-    render(
-      <Workspaces
-        page={{ workspaces: [team], created: 1, limit: 5 }}
-        ownerId="own_ada"
-        initialView={view}
-      />,
-    );
-    expect(screen.getByRole("tab", { name: "Settings & Quotas", selected: true })).toBeTruthy();
-    // Back to the list, which Back in the browser leaves again for the Workspace.
-    await user.click(button("All Workspaces"));
-    expect(window.location.search).toBe("");
-    window.history.back();
-    await waitFor(() => expect(window.location.search).toBe(`?w=${team.slug}&tab=settings`));
-    expect(
-      await screen.findByRole("tab", { name: "Settings & Quotas", selected: true }),
-    ).toBeTruthy();
+    showTeam(view.tab);
+    expect(screen.getByRole("tab", { name: "Settings", selected: true })).toBeTruthy();
+  });
+
+  test("leads from the overview to a new Project in this Workspace", () => {
+    showTeam();
+    const link = screen.getByRole("link", { name: "New Project" });
+    expect(link.getAttribute("href")).toBe("/projects/new?w=platform");
+    expect(link.dataset["opens"]).toBe("project");
   });
 
   test("reads a view from the address, by slug or by the identifier older links carry", () => {
@@ -298,67 +325,132 @@ describe("the Workspaces page", () => {
     expect(addressOf({ workspaceId: null, tab: "overview" }, workspaces)).toBe("/workspaces");
   });
 
-  test.each([
-    [
-      "Members & Invitations" as const,
-      "Remove Bob from Platform",
-      "Remove the Member",
-      "/members/own_bob/remove",
-    ],
-    ["Settings & Quotas" as const, "Leave Platform", "Leave the Workspace", "/leave"],
-  ])("asks before it acts: %s %s", async (tab, opens, confirms, path) => {
+  test("asks before it removes a Member, from the menu of their row", async () => {
     const user = userEvent.setup();
-    showTeam();
-    await openTeamTab(user, tab);
-    await user.click(button(opens));
+    showTeam("members");
+    await user.click(button("More actions for Bob"));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove from Workspace…" }));
     const dialog = await inDialog();
     expect(sent).toEqual([]);
-    await user.click(dialog.getByRole("button", { name: confirms }));
+    await user.click(dialog.getByRole("button", { name: "Remove the Member" }));
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(sent).toEqual([{ path: `/auth/workspaces/ws_team${path}`, body: {} }]);
+    expect(sent).toEqual([{ path: "/auth/workspaces/ws_team/members/own_bob/remove", body: {} }]);
   });
 
-  test("changes a Member's role at once, and asks first when it gives or withdraws owner", async () => {
+  test("lets its only owner leave once another Member is an owner", async () => {
     const user = userEvent.setup();
-    showTeam();
-    await openTeamTab(user, "Members & Invitations");
+    showTeam("settings");
+    expect(screen.queryByRole("button", { name: "Leave…" })).toBeNull();
+    expect(screen.getByText(/You are its only owner/)).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: "make another Member an owner" }).getAttribute("href"),
+    ).toBe("/workspaces?w=platform&tab=members");
+    cleanup();
+
+    showWorkspace(twoOwners, "settings");
+    expect(screen.queryByText(/You are its only owner/)).toBeNull();
+    await user.click(button("Leave…"));
+    const dialog = await inDialog();
+    expect(sent).toEqual([]);
+    await user.click(dialog.getByRole("button", { name: "Leave the Workspace" }));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(sent).toEqual([{ path: "/auth/workspaces/ws_team/leave", body: {} }]);
+  });
+
+  test("changes a role between member and admin at once, and says so", async () => {
+    const user = userEvent.setup();
+    showTeam("members");
     const path = "/auth/workspaces/ws_team/members/own_bob/role";
     const role = screen.getByRole<HTMLSelectElement>("combobox", { name: "Role of Bob" });
     expect(role.value).toBe("member");
-    // The Owner's own role is shown, not picked.
-    expect(screen.queryByRole("combobox", { name: "Role of Ada" })).toBeNull();
 
     answer = refuse("Only an owner changes roles.");
     await user.selectOptions(role, "admin");
     expect((await screen.findByRole("alert")).textContent).toBe("Only an owner changes roles.");
     expect(role.value).toBe("member");
-    expect(sent).toEqual([{ path, body: { role: "admin" } }]);
 
     answer = () => Response.json({});
-    await user.selectOptions(role, "owner");
-    let dialog = await inDialog();
-    expect(dialog.getByText(/change the role of any other Member, yours included/)).toBeDefined();
-    await user.click(dialog.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(role.value).toBe("member");
-    expect(sent).toHaveLength(1);
-
-    await user.selectOptions(role, "owner");
-    dialog = await inDialog();
-    await user.click(dialog.getByRole("button", { name: "Make them an owner" }));
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(sent[1]).toEqual({ path, body: { role: "owner" } });
+    await user.selectOptions(role, "admin");
+    expect(await screen.findByText("Saved. Bob is now an admin.")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(role.value).toBe("admin");
+    expect(reload).not.toHaveBeenCalled();
+    expect(sent).toEqual([
+      { path, body: { role: "admin" } },
+      { path, body: { role: "admin" } },
+    ]);
   });
 
-  test("offers no change of role to an admin, nor in a personal Workspace", () => {
-    expect(rolesToPick(team)).toHaveLength(1);
-    expect(rolesToPick({ ...team, role: "admin" })).toEqual([]);
-    expect(rolesToPick({ ...team, personal: true })).toEqual([]);
+  test.each([
+    {
+      gives: "owner",
+      from: "member",
+      workspace: team,
+      asks: "Make Bob an owner?",
+      says: "An owner can change every setting, invite and remove Members, and change roles, yours included.",
+      confirms: "Make owner",
+    },
+    {
+      gives: "admin",
+      from: "owner",
+      workspace: twoOwners,
+      asks: "Withdraw the owner role from Bob?",
+      says: /As an admin, they still invite and remove Members/,
+      confirms: "Withdraw the owner role",
+    },
+  ])("asks before it makes an $from an $gives", async (each) => {
+    const user = userEvent.setup();
+    showWorkspace(each.workspace, "members");
+    const role = screen.getByRole<HTMLSelectElement>("combobox", { name: "Role of Bob" });
+    await user.selectOptions(role, each.gives);
+    let dialog = await inDialog();
+    expect(dialog.getByRole("heading", { name: each.asks })).toBeDefined();
+    expect(dialog.getByText(each.says)).toBeDefined();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(role.value).toBe(each.from);
+    expect(sent).toEqual([]);
+
+    await user.selectOptions(role, each.gives);
+    dialog = await inDialog();
+    await user.click(dialog.getByRole("button", { name: each.confirms }));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(sent).toEqual([
+      { path: "/auth/workspaces/ws_team/members/own_bob/role", body: { role: each.gives } },
+    ]);
+  });
+
+  test("shows each role only what it may do", () => {
+    const tabs = new Set(["Overview", "Members", "Settings"]);
+    const seen = (workspace: ListedWorkspace) =>
+      controlsOf(workspace).filter((name) => !tabs.has(name ?? ""));
+    const asMember = { ...team, role: "member" };
+    expect(seen(team)).toEqual([
+      "Role of Bob",
+      "Invite",
+      "More actions for Bob",
+      "Withdraw the invitation to grace@example.test",
+    ]);
+    expect(seen({ ...team, role: "admin" })).toEqual([
+      "Invite",
+      "More actions for Bob",
+      "Withdraw the invitation to grace@example.test",
+    ]);
+    // An admin removes no owner.
+    expect(seen({ ...twoOwners, role: "admin" })).not.toContain("More actions for Bob");
+    expect(seen(asMember)).toEqual([]);
+    expect(seen({ ...team, personal: true })).toEqual([]);
+
+    showWorkspace(asMember, "members");
+    expect(screen.queryByText("grace@example.test")).toBeNull();
+    cleanup();
+    showWorkspace({ ...team, personal: true }, "settings");
+    expect(screen.queryByRole("heading", { name: "Leave" })).toBeNull();
   });
 
   test("creates a Workspace, keeping what was typed when the slug is taken", async () => {
     const user = userEvent.setup();
-    showTeam();
+    render(<WorkspaceActions created={1} limit={5} />);
     await user.click(button("Create a Workspace"));
     const dialog = await inDialog();
     await user.type(dialog.getByRole("textbox", { name: "Name" }), "Data");
@@ -377,42 +469,42 @@ describe("the Workspaces page", () => {
 
   test("reloads at the new slug once a rename is saved, and keeps the old one when refused", async () => {
     const user = userEvent.setup();
-    window.history.replaceState(null, "", "/workspaces");
-    showTeam();
-    await openTeamTab(user, "Settings & Quotas");
-    expect(window.location.search).toBe("?w=platform&tab=settings");
-    const slug = screen.getByRole("textbox", { name: /Slug/ });
+    window.history.replaceState(null, "", "/workspaces?w=platform&tab=settings");
+    showTeam("settings");
+    const slug = screen.getByRole("textbox", { name: "Address" });
     await user.clear(slug);
     await user.type(slug, "platform-team");
     answer = refuse("This slug is taken.");
-    await user.click(button("Save identity"));
+    await user.click(button("Save the name and address"));
     expect((await screen.findByRole("alert")).textContent).toBe("This slug is taken.");
     expect(window.location.search).toBe("?w=platform&tab=settings");
     answer = () => Response.json({});
-    await user.click(button("Save identity"));
+    await user.click(button("Save the name and address"));
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(window.location.search).toBe("?w=platform-team&tab=settings");
   });
 
   test("offers no Workspace past the ceiling, and says why", () => {
-    showTeam(5);
+    render(<WorkspaceActions created={5} limit={5} />);
     expect(screen.queryByRole("button", { name: "Create a Workspace" })).toBeNull();
-    expect(screen.getByText(/You created 5 Workspaces, the most/)).toBeDefined();
+    expect(createdSummary({ created: 5, limit: 5 })).toMatch(/You created 5 Workspaces, the most/);
+    expect(createdSummary({ created: 1, limit: 5 })).toBe(
+      "You created 1 of the 5 you may create, besides your personal one.",
+    );
   });
 
   test("renames a Workspace, and tunes its brakes, an empty one following the platform", async () => {
     const user = userEvent.setup();
-    showTeam();
-    await openTeamTab(user, "Settings & Quotas");
+    showTeam("settings");
     await user.type(screen.getByRole("textbox", { name: "Name" }), " team");
     answer = refuse("Not now.");
-    await user.click(button("Save identity"));
+    await user.click(button("Save the name and address"));
     expect((await screen.findByRole("alert")).textContent).toBe("Not now.");
 
     answer = () => Response.json({});
     await user.clear(screen.getByRole("spinbutton", { name: /Writes per Agent/ }));
     await user.type(screen.getByRole("spinbutton", { name: /Writes per Owner/ }), "600");
-    await user.click(button("Save quotas"));
+    await user.click(button("Save the limits"));
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(sent).toEqual([
       { path: "/auth/workspaces/ws_team", body: { name: "Platform team", slug: "platform" } },
@@ -426,9 +518,8 @@ describe("the Workspaces page", () => {
   test("invites an Owner, and says so when the invitation's email could not go out", async () => {
     const user = userEvent.setup();
     answer = () => Response.json({ email_sent: false });
-    showTeam();
-    await openTeamTab(user, "Members & Invitations");
-    await user.click(button("Invite an Owner to Platform"));
+    showTeam("members");
+    await user.click(button("Invite"));
     const dialog = await inDialog();
     await user.type(dialog.getByRole("textbox", { name: "Email address" }), "eve@example.test");
     await user.click(dialog.getByRole("button", { name: "Send the invitation" }));
@@ -446,8 +537,8 @@ describe("the Workspaces page", () => {
 
   test("withdraws a pending invitation", async () => {
     const user = userEvent.setup();
-    showTeam();
-    await openTeamTab(user, "Members & Invitations");
+    showTeam("members");
+    expect(screen.getByText("Invited, expires in 6 days.")).toBeDefined();
     await user.click(button("Withdraw the invitation to grace@example.test"));
     const dialog = await inDialog();
     expect(sent).toEqual([]);

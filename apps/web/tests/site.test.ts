@@ -87,7 +87,7 @@ function textOf(html: string): string {
 /** The card of each Workspace of the Workspaces page, by its identifier. */
 function cardsOf(html: string): Record<string, string> {
   return Object.fromEntries(
-    [...html.matchAll(/<section data-workspace="(\w+)".*?<\/section>/gs)].map(([card, id]) => [
+    [...html.matchAll(/<tr\b[^>]*\bdata-workspace="(\w+)".*?<\/tr>/gs)].map(([card, id]) => [
       id ?? "",
       card,
     ]),
@@ -1299,13 +1299,17 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
-    expect(html).toContain("You created 1 of the 5 Workspaces an Owner may create");
+    expect(html).toMatch(/<title>Workspaces\b/);
+    expect(html).toMatch(/<h1[^>]*>Workspaces<\/h1>/);
+    expect(html).toContain("You created 1 of the 5 you may create, besides your personal one.");
     const { ws_stub: personal = "", ws_team: team = "", ws_theirs: theirs = "" } = cardsOf(html);
-    expect(spacedTextOf(personal)).toContain("Ada&#x27;s Workspace w-abcd2345 Owner Personal");
-    expect(spacedTextOf(team)).toContain("Platform team platform-team Owner");
-    expect(spacedTextOf(team)).toContain("Pending invites 1");
-    expect(spacedTextOf(theirs)).toContain("Their team their-team Member");
-    expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Workspaces"[^>]*\bclient="load"/);
+    expect(spacedTextOf(personal)).toContain("Personal 1 1 1");
+    expect(spacedTextOf(team)).toContain("Owner 2, and 1 invited 0 0");
+    expect(spacedTextOf(theirs)).toContain("Member 2 0 0");
+    expect(linksOf(team)).toEqual([["/workspaces?w=platform-team", "Platform team"]]);
+    expect(html).toMatch(
+      /<astro-island\b[^>]*\bcomponent-export="WorkspaceActions"[^>]*\bclient="load"/,
+    );
     expect(html).toContain("Create a Workspace");
 
     const personalDetail = await (
@@ -1315,52 +1319,62 @@ describe("the sign-in area", () => {
       "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
       "Website",
     ]);
-    expect(personalDetail).toContain("Save identity");
-    expect(personalDetail).toContain("Save quotas");
-    expect(personalDetail).not.toContain('aria-label="Leave ');
-    expect(personalDetail).not.toMatch(/<h3[^>]*>Invitations<\/h3>/);
+    expect(personalDetail).toContain("1 Project. This is your personal Workspace.");
+    expect(personalDetail).toContain("Save the name and address");
+    expect(personalDetail).toContain("Save the limits");
+    expect(personalDetail).not.toMatch(/<h2[^>]*>Leave<\/h2>/);
+    expect(personalDetail).not.toContain("Invite</button>");
 
     const teamDetail = await (
       await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })
     ).text();
+    expect(teamDetail).toMatch(/<h1[^>]*>Platform team<\/h1>/);
+    expect(teamDetail).toMatch(/<title>Platform team\b/);
+    expect(linksOf(teamDetail)).toContainEqual(["/workspaces", "Workspaces"]);
+    expect(teamDetail).toContain("2 Members, 0 Projects. You are an owner.");
     // An owner picks the role of each other Member, and reads their own.
-    expect(spacedTextOf(teamDetail)).toContain("Ada Owner Bob Owner Admin Member Remove");
+    expect(spacedTextOf(teamDetail)).toContain("Ada (you) Owner Bob Owner Admin Member");
     expect(teamDetail).toMatch(
       /aria-label="Role of Bob"[^>]*>.*?<option\b[^>]*value="member"[^>]*selected/s,
     );
-    expect(teamDetail).toContain("Save identity");
     expect(teamDetail).toContain('value="300"');
-    expect(teamDetail).toContain("Save quotas");
 
     const theirsDetail = await (
       await get(site, "/workspaces?workspace=ws_theirs", { headers: signedIn })
     ).text();
-    expect(spacedTextOf(theirsDetail)).toContain("An Owner with no name Owner");
-    expect(spacedTextOf(theirsDetail)).toContain("120 Platform default, 10–1200 writes an hour");
-    expect(theirsDetail).not.toContain("Save identity");
-    expect(theirsDetail).not.toContain("Save quotas");
+    expect(spacedTextOf(theirsDetail)).toContain("An Owner with no name Owner Ada (you) Member");
+    expect(spacedTextOf(theirsDetail)).toContain("120 The default");
+    expect(theirsDetail).not.toContain("Save the name and address");
+    expect(theirsDetail).not.toContain("Save the limits");
+  });
+
+  test("offers this Workspace first in the form of a new Project opened from it", async () => {
+    const html = await (
+      await get(site, "/projects/new?w=platform-team", { headers: signedIn })
+    ).text();
+    expect(html).toMatch(/<option\b[^>]*value="ws_team"[^>]*selected/);
   });
 
   test("opens the Workspace and the tab its address names, by slug", async () => {
     const html = await (
       await get(site, "/workspaces?w=platform-team&tab=settings", { headers: signedIn })
     ).text();
-    expect(html).toMatch(/<h2[^>]*>Platform team<\/h2>/);
-    expect(html).toMatch(/aria-selected="true"[^>]*>Settings &amp; Quotas</);
+    expect(html).toMatch(/<h1[^>]*>Platform team<\/h1>/);
+    expect(html).toMatch(/aria-selected="true"[^>]*>Settings</);
   });
 
   test("lets an owner remove another Member of a team Workspace, and any Member leave one", async () => {
     const teamDetail = await (
       await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })
     ).text();
-    expect(teamDetail).toContain('aria-label="Remove Bob from Platform team"');
-    expect(teamDetail).toContain('aria-label="Leave Platform team"');
+    expect(teamDetail).toContain('aria-label="More actions for Bob"');
+    expect(teamDetail).toContain("You are its only owner.");
 
     const theirsDetail = await (
       await get(site, "/workspaces?workspace=ws_theirs", { headers: signedIn })
     ).text();
-    expect(theirsDetail).not.toContain('aria-label="Remove ');
-    expect(theirsDetail).toContain('aria-label="Leave Their team"');
+    expect(theirsDetail).not.toContain('aria-label="More actions for ');
+    expect(theirsDetail).toContain("Leave…");
   });
 
   test("shows the owners and admins of a team Workspace its invitations, with an address only while pending", async () => {
@@ -1368,17 +1382,12 @@ describe("the sign-in area", () => {
       await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })
     ).text();
     const shown = spacedTextOf(html);
-    expect(shown).toContain("grace@example.com pending Sent by Ada");
-    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-05T09:00:00\.000Z"/);
-    expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-12T09:00:00\.000Z"/);
+    expect(shown).toMatch(/grace@example\.com Invited, expire[sd][^.]*\. Withdraw/);
+    expect(shown).toContain("2 past invitations");
     expect(shown).toContain("Accepted by Bob");
     expect(shown).toContain("An invitation declined");
     expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-03T09:00:00\.000Z"/);
     expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-04T09:00:00\.000Z"/);
-    expect(html.match(/<h3[^>]*>Invitations<\/h3>/g)?.length).toBe(1);
-    expect(html.match(/aria-label="Invite an Owner to [^"]*"/g)).toEqual([
-      'aria-label="Invite an Owner to Platform team"',
-    ]);
     expect(html.match(/aria-label="Withdraw [^"]*"/g)).toEqual([
       'aria-label="Withdraw the invitation to grace@example.com"',
     ]);

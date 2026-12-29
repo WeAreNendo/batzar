@@ -12,16 +12,30 @@ interface Props {
   heading?: string | undefined;
   /** The pages above this one, then this one. */
   trail?: Array<Crumb> | undefined;
+  /** The page it was opened from, above its title, where a whole trail would repeat the title. */
+  back?: Crumb | undefined;
   /** Classes of the heading, its lead and its actions, for a page that hides them. */
   headerClass?: string | undefined;
   maxWidth?: "max-w-3xl" | "max-w-5xl" | "max-w-6xl" | "max-w-none" | undefined;
 }
-const { title, description, heading = title, trail, headerClass, maxWidth = "max-w-5xl" } = Astro.props;
+const { title, description, heading = title, trail, back, headerClass, maxWidth = "max-w-5xl" } = Astro.props;
 ---
 
 <App title={title} description={description}>
   <div class:list={["mx-auto w-full px-4 py-8 sm:px-6 md:px-10 md:py-10", maxWidth]}>
     {trail !== undefined && <div class="mb-3"><Breadcrumbs trail={trail} /></div>}
+    {
+      back !== undefined && (
+        <p class="mb-1.5 text-sm">
+          <a
+            href={back.path}
+            class="inline-block rounded-sm py-0.5 text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:py-2.5"
+          >
+            {back.name}
+          </a>
+        </p>
+      )
+    }
     <div class:list={["flex flex-wrap items-start justify-between gap-x-6 gap-y-3", headerClass]}>
       {/* Rather than narrow below this, on a phone, it leaves the actions the next line. */}
       <div class="min-w-48 flex-1">

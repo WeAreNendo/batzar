@@ -18,7 +18,7 @@ export const limitFields = [
   },
   {
     name: "lease_timeout_minutes",
-    label: "Lease timeout without renewal, in minutes",
+    label: "Minutes before a silent Lease ends",
     unit: "minutes",
   },
 ] as const;
