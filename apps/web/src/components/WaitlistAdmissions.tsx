@@ -228,7 +228,7 @@ export function WaitlistAdmissions({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <Tabs
             value={segment}
             onValueChange={(value: unknown) => {

@@ -151,7 +151,7 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
 
   return (
     <div data-island="agents" className="grid gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <Tabs
           value={filter}
           onValueChange={(value: unknown) => {
