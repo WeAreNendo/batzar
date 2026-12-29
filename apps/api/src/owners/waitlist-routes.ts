@@ -8,12 +8,15 @@ import { waitlistNoteLength } from "./policy.ts";
 import { checkHumanWithinLimits, currentOwner } from "./routes.ts";
 import { isOperator, sendAdmissionEmail, waitlistStates } from "./waitlist.ts";
 import type { WaitlistEntry } from "./waitlist.ts";
+import { clearedWaitlistedAddress, waitlistedAddress } from "./waitlisted-address.ts";
 
 /**
  * The Waitlist (#280, ADR-0033), on the website's origin, outside `/v1` and the OpenAPI document:
  * a visitor joins it from the website, and an Operator reads it there. No Agent reaches it.
  *
  * - `POST /auth/waitlist` joins it, with an address, a note and a Turnstile token;
+ * - `GET /auth/waitlist/address` gives the website, once, the address that a sign-in with GitHub or
+ *   Google has just put on it, from that browser's own cookie (`waitlisted-address.ts`);
  * - `GET /auth/operator/waitlist` lists it, newest first, for an Operator, whole or only the
  *   addresses that wait or those admitted;
  * - `POST /auth/operator/waitlist/:id/admit` admits an entry;
@@ -109,6 +112,14 @@ function shownEntry(entry: WaitlistEntry) {
 }
 
 export function registerWaitlist(api: Api): void {
+  api.get("/auth/waitlist/address", async (c) => {
+    // Read from what the browser holds, never from the Waitlist, so it tells nothing about others.
+    const email = await waitlistedAddress(c.env, c.req.header("cookie"), Date.now());
+    c.header("Cache-Control", "no-store");
+    c.header("Set-Cookie", clearedWaitlistedAddress(c.env));
+    return c.json({ email: email ?? null });
+  });
+
   api.post("/auth/waitlist", async (c) => {
     const body = await readJson(c, Joining);
     if (body === undefined) {

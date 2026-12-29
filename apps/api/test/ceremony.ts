@@ -351,6 +351,8 @@ export interface ProviderReturn {
   readonly status: number;
   readonly location: URL;
   readonly cookie: string;
+  /** The `Set-Cookie` headers, with their attributes. */
+  readonly setCookies: ReadonlyArray<string>;
 }
 
 /** Follows the provider's redirect back to the API's callback, through the website. */
@@ -362,6 +364,7 @@ export async function providerCallback(url: string, cookie: string): Promise<Pro
     status: answer.status,
     location: new URL(answer.headers.get("location") ?? "", site),
     cookie: setCookies(answer),
+    setCookies: answer.headers.getSetCookie(),
   };
 }
 

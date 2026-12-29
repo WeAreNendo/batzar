@@ -848,17 +848,37 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in");
   });
 
-  test("tells a new person that they are on the Waitlist, and what happens next", async () => {
-    const response = await get(site, "/waitlist/joined");
+  test("tells whoever a provider's sign-in put on the Waitlist their own address, once", async () => {
+    const response = await get(site, "/waitlist/joined", {
+      headers: { cookie: "batzar.waitlisted=nora" },
+    });
     expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.getSetCookie()).toEqual([
+      "batzar.waitlisted=; Max-Age=0; Path=/waitlist/joined; HttpOnly; SameSite=Lax",
+    ]);
     const html = await response.text();
-    expect(html).toMatch(/<h1[^>]*>You(?:'|&#39;)re on the Waitlist<\/h1>/);
-    expect(html).toContain("You get one email");
-    expect(html).toContain("Invited to a Workspace?");
-    // It asks what they would use Batzar for, and says what is kept of it, and for how long.
-    expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="WaitlistJoinedHub"/);
-    expect(html).toContain("What would you use Batzar for?");
+    expect(html).toMatch(/<h1[^>]*>You(?:'|&#39;|&#x27;)re on the Waitlist<\/h1>/);
+    expect(html).toContain("nora@studio.test");
+    expect(html).not.toContain("Email address on the Waitlist");
     expect(html).toContain("stored in the European Union");
+    expect(html).toContain("Invited to a Workspace?");
+  });
+
+  test("tells nobody that they are on the Waitlist when its page is opened directly", async () => {
+    // A cookie the API no longer reads is no address either.
+    for (const cookie of ["", "batzar.waitlisted=too-old"]) {
+      const response = await get(site, "/waitlist/joined", { headers: { cookie } });
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+      const html = await response.text();
+      expect(html).toMatch(/<h1[^>]*>Add a note to your request<\/h1>/);
+      expect(html).toContain("<title>Add a note to your request");
+      expect(spacedTextOf(html)).not.toMatch(/You(?:'|&#39;|&#x27;)re on the Waitlist/);
+      expect(html).toContain("Email address on the Waitlist");
+      expect(html).toContain("What would you use Batzar for?");
+      expect(html).toContain("Invited to a Workspace?");
+    }
   });
 
   test("brings there whoever a provider's sign-in put on the Waitlist, and nobody else", async () => {

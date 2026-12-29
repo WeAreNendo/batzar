@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import type { TurnstileWidget } from "../src/auth/turnstile.ts";
 import { PasskeyOffer } from "../src/components/sign-in/PasskeyOffer.tsx";
 import { SignIn } from "../src/components/sign-in/SignIn.tsx";
 import { WaitlistJoinedHub } from "../src/components/sign-in/WaitlistJoinedHub.tsx";
+import type { WaitlistContext } from "../src/components/sign-in/WaitlistJoinedHub.tsx";
 
 // The sign-in and Waitlist islands, used as a person uses them, against the answers the API gives:
 // its routes, statuses and codes are those of `apps/api/src/owners`. Only the browser's passkey
@@ -670,28 +671,104 @@ describe("the passkey offer", () => {
   });
 });
 
-/**
- * Lands on `/waitlist/joined` as a newcomer who signed in with GitHub or Google, with nothing kept
- * in the tab, and fills in the note form, open at once.
- */
+const noteLabel = "What would you use Batzar for?";
+const heading = (): string | null => screen.getByRole("heading", { level: 1 }).textContent;
+const inTab = (context: WaitlistContext): void =>
+  sessionStorage.setItem("batzar-waitlist-context", JSON.stringify(context));
+
+/** Opens `/waitlist/joined` directly, with nothing known of the person, and fills in its form. */
 async function fill(note = "Two agents on one repository"): Promise<void> {
   render(<WaitlistJoinedHub />);
-  await userEvent.type(screen.getByLabelText("Email address"), "ada@example.test");
-  await userEvent.type(screen.getByLabelText("What would you use Batzar for?"), note);
+  await userEvent.type(screen.getByLabelText("Email address on the Waitlist"), "ada@example.test");
+  await userEvent.type(screen.getByLabelText(noteLabel), note);
 }
 
-describe("leaving a note on the Waitlist after signing in", () => {
-  test("asks a newcomer from a provider for the note at once, and sends it once Turnstile passes", async () => {
-    await fill();
+describe("the Waitlist's page, for an address just proven", () => {
+  test("names the address a provider proved, and asks only for the note", async () => {
+    render(<WaitlistJoinedHub address="nora@studio.test" />);
+    expect(heading()).toBe("You're on the Waitlist");
+    expect(document.body.textContent).toContain(
+      "You get one email, at nora@studio.test, when you can create your account.",
+    );
+    expect(screen.queryByLabelText(/Email address/)).toBeNull();
+    expect(screen.getAllByRole("textbox")).toEqual([screen.getByLabelText(noteLabel)]);
+    expect(screen.getAllByRole("button")).toEqual([button("Save note")]);
+
+    // A reload finds it again, though the API gives it once.
+    cleanup();
+    render(<WaitlistJoinedHub />);
+    expect(heading()).toBe("You're on the Waitlist");
+    expect(document.title).toBe("You're on the Waitlist · Batzar");
+    expect(screen.getByText("nora@studio.test")).toBeTruthy();
+  });
+
+  test("sends the note once Turnstile passes, shows it, and lets it be edited", async () => {
+    inTab({ source: "code", email: "ada@example.test" });
+    render(<WaitlistJoinedHub />);
     await waitFor(() => expect(turnstile.options().action).toBe("waitlist"));
+    await userEvent.type(screen.getByLabelText(noteLabel), "Two agents on one repository");
     await userEvent.click(button("Save note"));
     expect(button("Saving note…")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe(
-      "Checking this browser first: your note waits for it, and goes on by itself.",
-    );
+    expect(
+      screen.getByText(
+        "Checking this browser first: your note waits for it, and goes on by itself.",
+      ),
+    ).toBeTruthy();
     expect(sentTo("/auth/waitlist")).toEqual([]);
     await pass();
-    expect(await screen.findByText("Saved for ada@example.test")).toBeTruthy();
+
+    expect(await screen.findByRole("heading", { name: "Your note" })).toBeTruthy();
+    expect(screen.getByText("Two agents on one repository")).toBeTruthy();
+    expect(screen.getByText("Your note is saved.").getAttribute("role")).toBe("status");
+    expect(document.activeElement).toBe(button("Edit your note"));
+
+    await userEvent.click(button("Edit your note"));
+    const field = screen.getByLabelText<HTMLTextAreaElement>(noteLabel);
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Two agents on one repository");
+    await userEvent.clear(field);
+    await userEvent.type(field, "Three agents");
+    await userEvent.click(button("Save note"));
+    await pass("token-2");
+    expect(await screen.findByText("Three agents")).toBeTruthy();
+    expect(sentTo("/auth/waitlist")).toEqual([
+      {
+        email: "ada@example.test",
+        note: "Two agents on one repository",
+        turnstile_token: "token-1",
+      },
+      { email: "ada@example.test", note: "Three agents", turnstile_token: "token-2" },
+    ]);
+    expect(left).toEqual([]);
+  });
+
+  test("keeps the note of another address to itself", () => {
+    inTab({ source: "code", email: "ada@example.test", note: "Ada's note" });
+    render(<WaitlistJoinedHub address="nora@studio.test" />);
+    expect(screen.getByLabelText<HTMLTextAreaElement>(noteLabel).value).toBe("");
+    expect(document.body.textContent).not.toContain("ada@example.test");
+  });
+
+  test("shows the number of characters only near the limit", () => {
+    render(<WaitlistJoinedHub address="nora@studio.test" />);
+    const field = screen.getByLabelText(noteLabel);
+    fireEvent.change(field, { target: { value: "a".repeat(900) } });
+    expect(screen.queryByText(/1,000/)).toBeNull();
+    fireEvent.change(field, { target: { value: "a".repeat(950) } });
+    expect(screen.getByText("950 / 1,000")).toBeTruthy();
+  });
+});
+
+describe("the Waitlist's page, opened directly", () => {
+  test("takes a note without saying whether the address is on the Waitlist", async () => {
+    await fill();
+    expect(heading()).toBe("Add a note to your request");
+    await pass();
+    await userEvent.click(button("Save note"));
+    await waitFor(() => expect(heading()).toBe("Your note is saved"));
+    expect(document.body.textContent).toContain(
+      "If this address is on the Waitlist, it gets one email when it can create its account.",
+    );
     expect(sentTo("/auth/waitlist")).toEqual([
       {
         email: "ada@example.test",
@@ -699,15 +776,26 @@ describe("leaving a note on the Waitlist after signing in", () => {
         turnstile_token: "token-1",
       },
     ]);
-    // Saved, the note may be edited.
-    expect(button("Edit your Waitlist note")).toBeTruthy();
-    expect(left).toEqual([]);
+    // Nor does a reload: typing an address proves nothing.
+    cleanup();
+    render(<WaitlistJoinedHub />);
+    expect(heading()).toBe("Your note is saved");
+    expect(document.body.textContent).not.toContain("You're on the Waitlist");
   });
 
-  test("asks for a note that says something", async () => {
-    await fill("   ");
+  test("says at the field what is missing, and takes the keyboard there", async () => {
+    render(<WaitlistJoinedHub />);
+    const email = screen.getByLabelText("Email address on the Waitlist");
+    await userEvent.click(button("Save note"));
+    expect(await alert()).toBe("Enter an email address, such as you@example.com.");
+    expect(document.activeElement).toBe(email);
+    await userEvent.type(email, "ada@example.test");
+    await userEvent.type(screen.getByLabelText(noteLabel), "   ");
     await userEvent.click(button("Save note"));
     expect(await alert()).toBe("Say in a few words what you would use Batzar for.");
+    const note = screen.getByLabelText(noteLabel);
+    expect(document.activeElement).toBe(note);
+    expect(note.getAttribute("aria-invalid")).toBe("true");
     expect(sentTo("/auth/waitlist")).toEqual([]);
   });
 
@@ -732,18 +820,24 @@ describe("leaving a note on the Waitlist after signing in", () => {
       await pass();
       await userEvent.click(button("Save note"));
       expect(await alert()).toBe(message);
-      expect(screen.getByLabelText<HTMLInputElement>("Email address").value).toBe(
+      expect(screen.getByLabelText<HTMLInputElement>("Email address on the Waitlist").value).toBe(
         "ada@example.test",
+      );
+      expect(screen.getByLabelText<HTMLTextAreaElement>(noteLabel).value).toBe(
+        "Two agents on one repository",
       );
     },
   );
 
-  test("says when Turnstile gave no token", async () => {
+  test("says when Turnstile gave no token, and keeps what was typed", async () => {
     await fill();
     await waitFor(() => turnstile.options());
     await userEvent.click(button("Save note"));
     act(() => turnstile.options()["error-callback"]());
     expect(await alert()).toBe("The check that you are a person failed. Try again.");
+    expect(screen.getByLabelText<HTMLTextAreaElement>(noteLabel).value).toBe(
+      "Two agents on one repository",
+    );
   });
 });
 
@@ -810,7 +904,7 @@ describe("local development one-click sign-in", () => {
   });
 });
 
-describe("Wave 4 returning entry, device label, and joined hub", () => {
+describe("Wave 4 returning entry and device label", () => {
   test.each(["github", "google", "passkey", "code"])(
     "says which way was used last (%s), on a button like the others",
     async (method) => {
@@ -833,30 +927,5 @@ describe("Wave 4 returning entry, device label, and joined hub", () => {
     expect(sentTo("/auth/passkey/verify-registration")).toEqual([
       { response: { id: "credential" }, name: "Studio Mac" },
     ]);
-  });
-
-  test("surfaces saved email and sends an inline follow-up note on WaitlistJoinedHub", async () => {
-    sessionStorage.setItem(
-      "batzar-waitlist-context",
-      JSON.stringify({ source: "code", email: "ada@example.test" }),
-    );
-    render(<WaitlistJoinedHub />);
-    expect(screen.getByText("Saved for ada@example.test")).toBeTruthy();
-    await userEvent.type(
-      screen.getByLabelText("What would you use Batzar for?"),
-      "Coordinating two review agents.",
-    );
-    await pass("note-token");
-    await userEvent.click(button("Save note"));
-    await waitFor(() =>
-      expect(sentTo("/auth/waitlist")).toEqual([
-        {
-          email: "ada@example.test",
-          note: "Coordinating two review agents.",
-          turnstile_token: "note-token",
-        },
-      ]),
-    );
-    expect(await screen.findByText(/Your note has been updated/)).toBeTruthy();
   });
 });
