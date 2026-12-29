@@ -285,6 +285,50 @@ describe("shadcn/ui components", () => {
     expect(screen.getByRole("tabpanel").textContent).toBe("One done Task");
   });
 
+  test("tabs wider than the screen scroll to the one selected, at first and once another is", async () => {
+    // The DOM of the tests lays nothing out: a list 200 px wide, with tabs of 150 px.
+    const names = ["Overview", "Members", "Settings"];
+    const sizes = {
+      clientWidth: () => 200,
+      offsetWidth: () => 150,
+      offsetLeft(this: HTMLElement) {
+        return 3 + 150 * names.indexOf(this.textContent);
+      },
+    };
+    const before = Object.keys(sizes).map(
+      (name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const,
+    );
+    for (const [name, get] of Object.entries(sizes)) {
+      Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get });
+    }
+    try {
+      render(
+        <Tabs defaultValue="Settings">
+          <TabsList>
+            {names.map((name) => (
+              <TabsTrigger key={name} value={name}>
+                {name}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>,
+      );
+      const list = screen.getByRole("tablist");
+      expect(list.scrollLeft).toBe(256);
+      await userEvent.click(screen.getByRole("tab", { name: "Overview" }));
+      await waitFor(() => {
+        expect(list.scrollLeft).toBe(0);
+      });
+    } finally {
+      for (const [name, own] of before) {
+        Reflect.deleteProperty(HTMLElement.prototype, name);
+        if (own !== undefined) {
+          Object.defineProperty(HTMLElement.prototype, name, own);
+        }
+      }
+    }
+  });
+
   test("a table has its headers and cells", () => {
     render(
       <Table>
