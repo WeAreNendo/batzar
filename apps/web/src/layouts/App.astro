@@ -60,7 +60,7 @@ const invitationsHere =
       <div class="flex h-10 items-center px-2">
         <Wordmark href="/home" />
       </div>
-      <CommandJump client:media="(min-width: 768px)" operator={operator} />
+      <CommandJump client:media="(min-width: 768px)" />
       {
         invitationsHere ? (
           <NavList
@@ -97,7 +97,8 @@ const invitationsHere =
           owner={owner}
         />
         <Wordmark href="/home" />
-        <div class="ml-auto">
+        <div class="ml-auto flex items-center gap-1">
+          <CommandJump client:media="(max-width: 767px)" phone />
           <ThemeToggle client:media="(max-width: 767px)" />
         </div>
       </header>

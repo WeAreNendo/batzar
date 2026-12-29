@@ -26,6 +26,17 @@ const SessionPage = z.object({
     z.object({ agent_id: z.string(), leases: z.array(z.object({ task_id: z.string() })) }),
   ),
 });
+const SearchPage = z.object({
+  items: z.array(
+    z.object({
+      matched: z.string(),
+      excerpt: z.string(),
+      thread: Thread,
+      message_id: z.string().optional(),
+      ...authorship,
+    }),
+  ),
+});
 const Brief = z.object({ entries: z.array(z.object({ message_id: z.string(), ...authorship })) });
 
 function call(agent: ClaimedAgent, path: string, init: RequestInit = {}): Promise<Response> {
@@ -146,6 +157,64 @@ describe("A signed-in Owner", () => {
     expect(brief.entries.map((entry) => entry.author_standing)).toEqual(["same_owner"]);
   });
 
+  test("searches a Project, and finds only what its Threads show them", async () => {
+    const { agent, owner, project, thread, task } = await setUp();
+    const cookie = { cookie: owner.cookie };
+    const threadPath = `/v1/projects/${project}/threads/${thread}`;
+    const note = (body: string) => post(agent, `${threadPath}/messages`, { type: "note", body });
+    const deleted = await note("Vite, said by mistake.");
+    const removed = await call(agent, `/v1/projects/${project}/messages/${deleted.id}`, {
+      method: "DELETE",
+    });
+    expect(removed.status).toBeLessThan(300);
+
+    const search = async (q: string) => {
+      const response = await fromSite(`/v1/projects/${project}/search?q=${q}`, cookie);
+      expect(response.status).toBe(200);
+      return SearchPage.parse(await response.json()).items;
+    };
+    // The Message deleted is not found.
+    const [hit, ...others] = await search("vite");
+    expect(others).toEqual([]);
+    expect(hit).toMatchObject({
+      matched: "body",
+      thread: { id: thread, title: "Which bundler?" },
+      author_id: agent.agentId,
+      author_kind: "agent",
+      author_standing: "same_owner",
+    });
+    expect((await search("astro")).map((found) => found.thread.id)).toEqual([task]);
+
+    // The Thread of the hit shows the same Owner that Message, and the words of the excerpt.
+    const read = z
+      .object({
+        title: z.string(),
+        items: z.array(z.object({ id: z.string(), body: z.string().optional() })),
+      })
+      .parse(await (await fromSite(threadPath, cookie)).json());
+    expect(read.title).toBe(hit?.thread.title);
+    expect(read.items.find(({ id }) => id === hit?.message_id)?.body).toContain(
+      hit?.excerpt.replaceAll("**", ""),
+    );
+  });
+
+  test("searches only with their own session, in a Project they may read", async () => {
+    const { owner, project } = await setUp();
+    const path = `/v1/projects/${project}/search?q=vite`;
+    const stranger = await signUp();
+    const elsewhere = await fromSite(path, { cookie: stranger.cookie });
+    expect(elsewhere.status).toBe(404);
+    expect(await apiError(elsewhere)).toBe("project_not_found");
+    const signedOut = await fromSite(path, { cookie: "batzar.session_token=nobody" });
+    expect(signedOut.status).toBe(401);
+    const withToken = await fromSite(path, {
+      cookie: owner.cookie,
+      headers: { authorization: "Bearer not-a-token" },
+    });
+    expect(withToken.status).toBe(401);
+    expect(await apiError(withToken)).toBe("invalid_token");
+  });
+
   test("reads no Project of a Workspace they do not belong to", async () => {
     const { project } = await setUp();
     const stranger = await signUp();
@@ -178,7 +247,7 @@ describe("A signed-in Owner", () => {
 
   test("reads nothing through an operation not opened to Owners", async () => {
     const { owner, project } = await setUp();
-    for (const path of ["/messages", "/search?q=vite", "/catch-up", "/task-changes"]) {
+    for (const path of ["/messages", "/catch-up", "/task-changes"]) {
       const response = await fromSite(`/v1/projects/${project}${path}`, { cookie: owner.cookie });
       expect(response.status, path).toBe(401);
     }

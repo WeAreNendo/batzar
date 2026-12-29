@@ -3,7 +3,7 @@ import { env } from "cloudflare:workers";
 import { ArrowDownIcon, MessageSquareIcon } from "lucide-react";
 import { apiOf } from "../../../../api.ts";
 import { actorsOf } from "../../../../auth/actors.ts";
-import { InboxPage, awaitsAcknowledgement } from "../../../../auth/inbox.ts";
+import { InboxPage, awaitsAcknowledgement, readThread } from "../../../../auth/inbox.ts";
 import {
   Project,
   Task,
@@ -163,6 +163,27 @@ if (form !== undefined) {
   if (refused !== undefined) {
     Astro.response.status = refused.status;
   }
+}
+
+// The quick jump leads to a Message of a long Thread by its identifier alone: the page of the
+// Thread that holds it is looked for here, once, up to 2,000 Messages in.
+const sought = Astro.url.searchParams.get("message") ?? undefined;
+if (form === undefined && isIdentifier(sought) && isIdentifier(projectId) && isIdentifier(threadId)) {
+  const read = await readThread(
+    apiOf(env, Astro.request),
+    Astro.request,
+    projectId,
+    threadId,
+    new Set([sought]),
+    20,
+  );
+  const page = read?.messages.get(sought)?.after;
+  return Astro.redirect(
+    `/projects/${projectId}/threads/${threadId}${
+      page === undefined ? "" : `?after=${encodeURIComponent(page)}`
+    }#${sought}`,
+    303,
+  );
 }
 
 const after = Astro.url.searchParams.get("after");

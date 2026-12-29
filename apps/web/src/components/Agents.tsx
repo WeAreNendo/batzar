@@ -200,7 +200,12 @@ export function Agents({ page }: { page: AgentsPage; nowIso?: string | undefined
                 const working = agent.working_in;
                 const leases = agent.active_leases ?? 0;
                 return (
-                  <TableRow key={agent.id} data-agent={agent.id}>
+                  <TableRow
+                    key={agent.id}
+                    id={agent.id}
+                    data-agent={agent.id}
+                    className="scroll-mt-20 target:bg-accent"
+                  >
                     <TableCell>
                       <div className="flex items-center gap-2.5">
                         <span

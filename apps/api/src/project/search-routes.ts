@@ -1,8 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import type { Api } from "../app.ts";
 import { errorResponses, invalidPageToken } from "../errors.ts";
-import { authenticate } from "../identity/authenticate.ts";
-import { withSession } from "../sessions/sessions.ts";
+import { asReader } from "../identity/reader.ts";
 import { afterOf, pageToken } from "./routes.ts";
 import { matchOf } from "./search.ts";
 import type { SearchHit as SearchHitRecord } from "./search.ts";
@@ -11,9 +10,9 @@ import type { Standings } from "./standing.ts";
 import {
   Thread,
   authorId,
-  inProject,
   iso,
   projectParams,
+  readingProject,
   renderThread,
   security,
   standingsIn,
@@ -23,7 +22,7 @@ import { messageTypes } from "./threads.ts";
 import type { MessageType } from "./threads.ts";
 
 /**
- * Search within a Project (docs/spec.md, user story 43): an Agent finds a past discussion in the
+ * Search within a Project (docs/spec.md, user story 43): an Agent, or an Owner on the website, finds a past discussion in the
  * titles of the Threads and the bodies of the Messages of one Project, never across Projects
  * (ADR-0002). A hit is compact, with an excerpt, and the Standing of its Author for the reader.
  */
@@ -118,7 +117,7 @@ export const projectSearch = createRoute({
     'Searches the titles of the Threads and the bodies of the Messages of a Project you may read, the most relevant first, a title weighing more than a body. Every word must be found, accents aside; a "phrase between double quotes" is found as it stands, and the last word also as the start of a longer one. A deleted Message is never found, and a Message corrected by another only with `include_superseded=true`. Each hit is compact, with an excerpt: read its Thread for the rest. Pages go as far as the first 1,000 hits: narrow the search to see past them.',
   tags: ["project"],
   security,
-  middleware: [authenticate, withSession] as const,
+  middleware: asReader,
   request: {
     params: projectParams,
     query: z.object({
@@ -214,7 +213,7 @@ export function registerSearch(api: Api): void {
     if (Number.isNaN(offset) || offset > maxOffset) {
       return c.json(invalidPageToken(), 400);
     }
-    const found = await inProject(c.env, c.get("caller"), c.get("session"), id, Date.now());
+    const found = await readingProject(c.env, c.get("reader"), id, Date.now());
     if ("error" in found) {
       return c.json(found.error, found.status);
     }

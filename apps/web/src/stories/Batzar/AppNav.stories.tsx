@@ -12,7 +12,7 @@ function AppNavPreview() {
         <div className="flex h-10 items-center px-2">
           <Wordmark href="/home" />
         </div>
-        <CommandJump operator={true} />
+        <CommandJump />
         <NavList path="/inbox" awaiting={4} pendingInvitations={2} operator={true} />
         <div className="mt-auto flex items-center gap-1 border-t border-sidebar-border pt-3">
           <AccountMenu path="/inbox" owner={owner} />

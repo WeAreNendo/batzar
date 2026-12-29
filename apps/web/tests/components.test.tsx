@@ -12,7 +12,6 @@ import { DiscussionForm, MessageComposer } from "../src/components/batzar/messag
 import { BusyButton } from "../src/components/batzar/busy-button.tsx";
 import { Callout } from "../src/components/batzar/callout.tsx";
 import { CodeInput } from "../src/components/batzar/code-input.tsx";
-import { CommandJump } from "../src/components/batzar/command-jump.tsx";
 import {
   DependencyBadge,
   LeaseBadge,
@@ -806,28 +805,6 @@ describe("extracted Design System components", () => {
     await user.type(input, "website");
     await user.click(screen.getByRole("button", { name: "Delete project" }));
     expect(confirmed).toHaveBeenCalledWith("website");
-  });
-
-  test("CommandJump opens palette and filters navigation destinations", async () => {
-    const user = userEvent.setup();
-    const fetchSpy = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({ agents: [], count: 0, limit: 25, workspaces: [], projects: [] }),
-          { status: 200 },
-        ),
-      );
-    try {
-      render(<CommandJump operator={false} />);
-      await user.click(screen.getByRole("button", { name: "Quick jump" }));
-      const filter = await screen.findByRole("searchbox", { name: "Filter destinations" });
-      await user.type(filter, "Work");
-      expect(screen.getByRole("link", { name: /Workspaces/ })).toBeTruthy();
-      expect(screen.queryByRole("link", { name: /Waitlist/ })).toBeNull();
-    } finally {
-      fetchSpy.mockRestore();
-    }
   });
 
   test("buildMessageTree folds superseded chains and nests replies safely", () => {

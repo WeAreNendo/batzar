@@ -100,12 +100,13 @@ const threadPages = 5;
  * The Thread `threadId` of the Project `projectId`, with the Messages `wanted` found in it, read
  * page by page until all are found or the Thread ends.
  */
-async function readThread(
+export async function readThread(
   api: Api,
   request: Request,
   projectId: string,
   threadId: string,
   wanted: ReadonlySet<string>,
+  pages = threadPages,
 ): Promise<
   | { title: string; messages: Map<string, { message: Message; after: string | undefined }> }
   | undefined
@@ -113,7 +114,7 @@ async function readThread(
   const messages = new Map<string, { message: Message; after: string | undefined }>();
   let after: string | undefined;
   let title: string | undefined;
-  for (let page = 0; page < threadPages; page++) {
+  for (let page = 0; page < pages; page++) {
     const query = new URLSearchParams({
       limit: "100",
       fields: "links,author_handle,to,ack_required,acknowledged_by",
