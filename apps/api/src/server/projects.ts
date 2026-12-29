@@ -952,6 +952,7 @@ const reachAnswer = z.tuple([
 /** A row of `activityOf` for one non-deleted Project. */
 type ActivityRow = {
   id: string;
+  workspace_id: string;
   slug: string;
   name: string;
   last_activity_at: Date | null;
@@ -1035,7 +1036,7 @@ async function activityOf(
         const project = pg.escapeLiteral(projectId);
         const answered: unknown = await client.query(
           `SELECT set_config('batzar.project_id', ${project}, true);
-           SELECT p.id, p.slug, p.name, p.last_activity_at,
+           SELECT p.id, p.workspace_id, p.slug, p.name, p.last_activity_at,
              (SELECT count(*)::integer FROM leases l
               WHERE l.project_id = p.id AND ${liveLease("l", now)}) AS active_leases,
              ${activeAgentsSql} AS active_agents,
@@ -1051,6 +1052,7 @@ async function activityOf(
         const projectAt = row.last_activity_at?.getTime();
         projects.push({
           id: row.id,
+          workspaceId: row.workspace_id,
           slug: row.slug,
           name: row.name,
           lastActivityAt: projectAt,

@@ -175,7 +175,9 @@ export async function expire(): Promise<void> {
 export const ClaimPage = z.object({
   claim: z.object({ state: z.string(), expires_at: z.iso.datetime() }),
   workspaces: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string() })),
-  projects: z.array(z.unknown()),
+  projects: z.array(
+    z.object({ id: z.string(), workspace_id: z.string(), slug: z.string(), name: z.string() }),
+  ),
   agents: z.object({
     count: z.number(),
     limit: z.number(),

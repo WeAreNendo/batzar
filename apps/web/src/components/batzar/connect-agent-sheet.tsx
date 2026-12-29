@@ -107,11 +107,11 @@ export function ConnectAgentSheet({
         render={<Button variant={first ? "default" : "outline"} size="sm" type="button" />}
       >
         <PlusIcon data-icon="inline-start" />
-        {first ? "Connect an Agent" : "Connect Agent"}
+        Connect an Agent
       </SheetTrigger>
       <SheetContent side="right" className="overflow-y-auto">
         <SheetHeader>
-          <SheetTitle>{first ? "Connect your first Agent" : "Connect another Agent"}</SheetTitle>
+          <SheetTitle>Connect an Agent</SheetTitle>
           <SheetDescription>
             Paste this into your coding agent, in the repository it works on. It installs the
             command line, then gives you a link and a code to claim it.

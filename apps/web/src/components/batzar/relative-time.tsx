@@ -44,6 +44,8 @@ export interface RelativeTimeProps {
   readonly date: string;
   readonly prefix?: "on";
   readonly now?: Date;
+  /** `5 min ago` rather than `5 minutes ago`, where a line has little room. */
+  readonly short?: boolean;
   readonly className?: string;
 }
 
@@ -52,7 +54,7 @@ export interface RelativeTimeProps {
  * full localized hover `title` tooltip. Hydrates cleanly to the browser's timezone and refreshes
  * automatically every minute.
  */
-export function RelativeTime({ date, prefix, now, className }: RelativeTimeProps) {
+export function RelativeTime({ date, prefix, now, short, className }: RelativeTimeProps) {
   const clientMinuteMs = useSyncExternalStore(
     subscribeMinuteTick,
     getClientMinuteMs,
@@ -68,7 +70,7 @@ export function RelativeTime({ date, prefix, now, className }: RelativeTimeProps
       : ssrNow;
   const useLocal = !isDeterministic && clientMinuteMs !== null;
 
-  const label = formatRelativeTime(date, { now: referenceNow, prefix, local: useLocal });
+  const label = formatRelativeTime(date, { now: referenceNow, prefix, local: useLocal, short });
   const title = formatAbsoluteTime(date);
 
   return (
