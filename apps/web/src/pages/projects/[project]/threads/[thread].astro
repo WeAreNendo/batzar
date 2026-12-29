@@ -1,6 +1,5 @@
 ---
 import { env } from "cloudflare:workers";
-import { MessageSquareIcon } from "lucide-react";
 import { apiOf } from "../../../../api.ts";
 import { actorsOf } from "../../../../auth/actors.ts";
 import { refusedTo, sentByDialog, writtenAt } from "../../../../auth/dialogs.ts";
@@ -496,7 +495,6 @@ const shownMessages = flattenMessageTree(roots).length;
             {refused !== undefined && !writing && <Refusal refused={refused} />}
             {thread.items.length === 0 ? (
               <EmptyState
-                icon={MessageSquareIcon}
                 title={after === null ? "No Message yet" : "No later Message"}
                 description={
                   after === null

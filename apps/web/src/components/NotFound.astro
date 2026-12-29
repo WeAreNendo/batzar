@@ -1,5 +1,4 @@
 ---
-import { SearchXIcon } from "lucide-react";
 import AppPage from "../layouts/AppPage.astro";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { linkButton } from "@/lib/styles";
@@ -16,7 +15,7 @@ const { title, description } = Astro.props;
 
 <AppPage title={title} trail={[{ name: "Projects", path: "/projects" }, { name: "Not found", path: Astro.url.pathname }]}>
   <div class="mt-6">
-    <EmptyState icon={SearchXIcon} title="Nothing at this address" description={description}>
+    <EmptyState title="Nothing at this address" description={description}>
       <a href="/projects" class={linkButton}>Your Projects</a>
     </EmptyState>
   </div>

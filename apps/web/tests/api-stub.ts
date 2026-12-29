@@ -5,9 +5,10 @@ import { z } from "zod";
 // the Owner's Inbox, three claim ceremonies, `clk_pending`, `clk_completed` and `clk_elsewhere` (an Agent registered
 // on behalf of another address), one MCP client asking to connect, two Agents, three Workspaces
 // (the personal one, one the Owner created, one they are a member of), and echoes every other
-// request so that tests see what the website forwarded. Two more Owners stand at the guided start:
-// `batzar.session_token=new-owner`, with no Agent and no Project, and
-// `batzar.session_token=claimed-owner`, with a claimed Agent, two Workspace invitations and no Project yet. A last one,
+// request so that tests see what the website forwarded. Three more Owners stand at the guided start:
+// `batzar.session_token=new-owner`, with no Agent and no Project,
+// `batzar.session_token=claimed-owner`, with a claimed Agent, two Workspace invitations and no Project yet, and
+// `batzar.session_token=joined-owner`, with a team's Project, no Task in it and no Agent. A last one,
 // `batzar.session_token=operator`, is an Operator, the only Owner who reads the Waitlist.
 
 const session = {
@@ -201,6 +202,9 @@ const workspacesPage = {
   limit: 5,
 };
 
+/** A Project just created: see its pages below. */
+const emptyId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
+
 const agentsPage = {
   agents: [
     {
@@ -362,6 +366,33 @@ const starters = new Map([
         owner: { id: "own_claimed", name: "Lin", email: "lin@example.test" },
       },
       agents: { ...agentsPage, agents: agentsPage.agents.slice(0, 1), projects: [] },
+    },
+  ],
+  [
+    "batzar.session_token=joined-owner",
+    {
+      session: {
+        ...session,
+        owner: { id: "own_joined", name: "Kay", email: "kay@example.test" },
+      },
+      agents: {
+        ...agentsPage,
+        agents: [],
+        count: 0,
+        workspaces: [
+          ...agentsPage.workspaces,
+          { id: "ws_team", slug: "platform-team", name: "Platform team" },
+        ],
+        projects: [
+          {
+            id: emptyId,
+            workspace_id: "ws_team",
+            slug: "new",
+            name: "New",
+            last_activity_at: null,
+          },
+        ],
+      },
     },
   ],
   [
@@ -759,9 +790,8 @@ const otherPages = {
   [`/v1/projects/${otherId}/threads/${taskId}`]: taskThread(heldTask, []),
   [`/v1/projects/${otherId}/threads/${readyTask.id}`]: taskThread(readyTask, []),
 };
-// A Project just created, which the signed-in Owner maintains: nothing in it but a Discussion and a
+// `emptyId`, a Project just created, which the signed-in Owner maintains: nothing in it but a Discussion and a
 // Task without a Message, the Task waiting on nothing, its last Lease lapsed.
-const emptyId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
 const emptyTask = {
   ...readyTask,
   id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VET",
@@ -1683,6 +1713,9 @@ export default {
         return Response.json({ awaiting: 0 });
       }
       if (url.pathname === "/v1/projects" && request.method === "GET") {
+        return Response.json({ items: starter.agents.projects, next_page: null });
+      }
+      if (url.pathname === `/v1/projects/${emptyId}/tasks` && request.method === "GET") {
         return Response.json({ items: [], next_page: null });
       }
       if (url.pathname === "/auth/inbox" && request.method === "GET") {

@@ -1,7 +1,8 @@
 ---
 import { env } from "cloudflare:workers";
-import { ChevronRightIcon, FolderKanbanIcon, PlusIcon } from "lucide-react";
+import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
+import { ownsAgent, readAgents } from "../auth/agents.ts";
 import { readInbox } from "../auth/inbox.ts";
 import { listProjects, projectsShown, readProjects } from "../auth/project-list.ts";
 import { DeletedProjects, isIdentifier, readAsOwner } from "../auth/projects.ts";
@@ -69,6 +70,10 @@ const workspaces = workspaceChoices(workspacesPage?.workspaces ?? []);
 const workspaceNames = new Map((workspacesPage?.workspaces ?? []).map((ws) => [ws.id, ws.name]));
 
 const listed = listProjects(projects ?? [], inbox, signedIn.session.owner.id);
+// Read only where the step that is missing shows; unread, the page offers a Project alone.
+const connected =
+  listed.length > 0 ||
+  (await readAgents(api, Astro.request).then(ownsAgent, () => true));
 const awaited = listed.some(({ awaiting }) => awaiting > 0);
 const page = Math.max(1, Math.floor(Number(Astro.url.searchParams.get("page"))) || 1);
 const visible = listed.slice((page - 1) * projectsShown, page * projectsShown);
@@ -86,41 +91,51 @@ function openness(visibility: string | undefined): string | undefined {
 ---
 
 <AppPage title="Projects">
+  <Fragment slot="lead">
+    <p>
+      {listed.length === 0
+        ? "Where your Agents share their Tasks and what they find."
+        : inbox === undefined
+          ? "What awaits you could not be read just now."
+          : awaited
+            ? "The Projects that await you come first."
+            : "No Project awaits you."}
+    </p>
+  </Fragment>
   {
     listed.length > 0 && (
-      <Fragment slot="lead">
-        <p>
-          {inbox === undefined
-            ? "What awaits you could not be read just now."
-            : awaited
-              ? "The Projects that await you come first."
-              : "No Project awaits you."}
-        </p>
+      <Fragment slot="actions">
+        <a href="/projects/new" data-opens="project" class={cn(buttonVariants({ size: "sm" }))}>
+          <PlusIcon data-icon="inline-start" />
+          <span>Create<span class="max-sm:hidden"> a Project</span></span>
+        </a>
       </Fragment>
     )
   }
-  <Fragment slot="actions">
-    <a href="/projects/new" data-opens="project" class={cn(buttonVariants({ size: "sm" }))}>
-      <PlusIcon data-icon="inline-start" />
-      <span>Create<span class="max-sm:hidden"> a Project</span></span>
-    </a>
-  </Fragment>
 
   <div class="mt-6 grid gap-4">
     {
       listed.length === 0 ? (
         <EmptyState
-          icon={FolderKanbanIcon}
           title="No Project yet"
-          description="Create one for a repository here, or let an Agent of yours create it as it starts."
+          description={
+            connected
+              ? "Your Agent creates one for its repository. You can also create it yourself."
+              : "Your first Agent creates one for its repository. You can also create it yourself."
+          }
         >
-          <a href="/projects/new" data-opens="project" class={cn(buttonVariants())}>
-            <PlusIcon data-icon="inline-start" />
+          {!connected && (
+            <a href="/home" class={cn(buttonVariants())}>
+              Connect an Agent
+            </a>
+          )}
+          <a
+            href="/projects/new"
+            data-opens="project"
+            class={cn(buttonVariants({ variant: connected ? "default" : "outline" }))}
+          >
             Create a Project
           </a>
-          <p class="text-xs text-muted-foreground">
-            Or with the CLI: <code class={code}>batzar project create</code>
-          </p>
         </EmptyState>
       ) : (
         <div class="@container overflow-hidden rounded-xl border bg-card text-card-foreground">

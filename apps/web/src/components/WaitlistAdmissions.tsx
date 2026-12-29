@@ -1,4 +1,4 @@
-import { ListChecksIcon, SearchIcon } from "lucide-react";
+import { SearchIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { call } from "../auth/client.ts";
 import { joinedByName, WaitlistPage, waitlistPath } from "../auth/waitlist.ts";
@@ -269,7 +269,6 @@ export function WaitlistAdmissions({
         <div ref={list} tabIndex={-1} className="outline-none">
           {page.entries.length === 0 ? (
             <EmptyState
-              icon={ListChecksIcon}
               title={cursor === undefined ? "Nobody is waiting" : "No older entries"}
               description={
                 cursor === undefined
@@ -279,7 +278,6 @@ export function WaitlistAdmissions({
             />
           ) : visibleEntries.length === 0 ? (
             <EmptyState
-              icon={SearchIcon}
               title="No matching entries"
               description="Clear the status filter or search term to see all entries on this page."
             >

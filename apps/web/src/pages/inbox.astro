@@ -1,8 +1,9 @@
 ---
 import { env } from "cloudflare:workers";
-import { ArrowLeftIcon, InboxIcon } from "lucide-react";
+import { ArrowLeftIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { readInboxEmail } from "../auth/account.ts";
+import { ownsAgent, readAgents } from "../auth/agents.ts";
 import { settleRow } from "../auth/attention.ts";
 import type { RowRefused } from "../auth/attention.ts";
 import { readInbox, rowsOf, showItems, threadOf, threadsOf } from "../auth/inbox.ts";
@@ -68,6 +69,11 @@ const [inbox, digest, names, projectNames] = await Promise.all([
 ]);
 const threads = threadsOf(inbox?.items ?? [], ownerId);
 
+// Read only where the step that is missing shows; unread, the page asks for none.
+const connected =
+  threads.length > 0 ||
+  (await readAgents(api, Astro.request).then(ownsAgent, () => true));
+
 const onlyName = only === undefined ? undefined : (projectNames.get(only) ?? "one Project");
 const asked = searchParams.get("thread");
 const answered = searchParams.get("answered");
@@ -105,8 +111,10 @@ function delayOf(minutes: number): string {
   headerClass={chosen === undefined ? undefined : "max-lg:sr-only"}
 >
   {
-    (threads.length > 0 || onlyName !== undefined) && (
-      <Fragment slot="lead">
+    <Fragment slot="lead">
+      {threads.length === 0 && onlyName === undefined ? (
+        <p>What your Agents need from you.</p>
+      ) : (
         <p class="wrap-anywhere">
           {threads.length > 0 &&
             `${threads.length === 1 ? "1 Thread awaits you" : `${threads.length} Threads await you`}${
@@ -118,8 +126,8 @@ function delayOf(minutes: number): string {
             </a>
           )}
         </p>
-      </Fragment>
-    )
+      )}
+    </Fragment>
   }
   {
     digest !== undefined && threads.length > 0 && (
@@ -164,13 +172,18 @@ function delayOf(minutes: number): string {
     shown === undefined || row === undefined ? (
       <div class="mt-6">
         <EmptyState
-          icon={InboxIcon}
           title={onlyName === undefined ? "Nothing awaits you" : `Nothing awaits you in ${onlyName}`}
-          description="Questions, results to review and Messages addressed to you land here. Until then, follow your Agents' work in your Projects."
+          description={
+            connected
+              ? undefined
+              : "Their questions and the results to review will come here, once you have an Agent."
+          }
         >
-          <a href="/projects" class={cn(buttonVariants({ variant: "outline" }))}>
-            Your Projects
-          </a>
+          {!connected && (
+            <a href="/home" class={cn(buttonVariants())}>
+              Connect an Agent
+            </a>
+          )}
         </EmptyState>
       </div>
     ) : (

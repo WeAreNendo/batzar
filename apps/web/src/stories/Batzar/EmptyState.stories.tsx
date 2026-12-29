@@ -1,18 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { FolderKanbanIcon } from "lucide-react";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { Button } from "@/components/ui/button";
 
 function EmptyStatePreview() {
   return (
     <EmptyState
-      icon={FolderKanbanIcon}
-      title="No projects yet"
-      description="Create a Project to coordinate Tasks, Leases, and agent Reviews in one ledger."
+      title="No Project yet"
+      description="Your first Agent creates one for its repository. You can also create it yourself."
     >
-      <Button size="sm" type="button">
-        Create a Project
-      </Button>
+      <Button type="button">Create a Project</Button>
     </EmptyState>
   );
 }
