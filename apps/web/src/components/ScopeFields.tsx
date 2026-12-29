@@ -22,24 +22,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { isWider, listed, nameAmong, reachOf } from "@/lib/reach";
+import type { AccessLevel, ScopedProject, ScopedProjects, ScopedTargets } from "@/lib/reach";
 import { cn } from "@/lib/utils";
 
-/** A Workspace or a Project a scope can name. */
-interface ScopedTarget {
-  readonly id: string;
-  readonly slug: string;
-  readonly name: string;
-}
-export type ScopedTargets = ReadonlyArray<ScopedTarget>;
-
-/** A Project a scope can name, with its Workspace unless an older API answered. */
-export interface ScopedProject extends ScopedTarget {
-  readonly workspace_id?: string | undefined;
-}
-export type ScopedProjects = ReadonlyArray<ScopedProject>;
-
 type Grant = Scope["workspaces"][number];
-export type AccessLevel = "none" | Grant["access"];
 type Kind = "workspace" | "project";
 
 export interface ScopeState {
@@ -65,13 +52,6 @@ function fieldOf(kind: Kind, id: string): string {
 /** The access a scope grants to `id`, `none` if it grants none. */
 function accessOf(grants: ReadonlyArray<Grant> | undefined, id: string): AccessLevel {
   return grants?.find((grant) => grant.id === id)?.access ?? "none";
-}
-
-const widths: Record<AccessLevel, number> = { none: 0, read: 1, write: 2 };
-
-/** Whether `access` lets an Agent do more than `other`. */
-export function isWider(access: AccessLevel, other: AccessLevel): boolean {
-  return widths[access] > widths[other];
 }
 
 /** The access the Workspace of a Project gives it, `none` where its Workspace is unknown. */
@@ -100,7 +80,7 @@ function buildInitialState(
   };
 }
 
-/** Controlled state container for `ScopeFields` and `ScopeAuthorityReceipt`. */
+/** The choices of a scope, which `ScopeFields` changes and `ScopeSummary` says. */
 export function useScopeController(
   workspaces: ScopedTargets,
   projects: ScopedTargets,
@@ -128,36 +108,50 @@ export function useScopeController(
   };
 }
 
-/** The scope chosen in a form made with `ScopeFields`. */
+/** The scope chosen in `ScopeFields`. */
 export function chosenScope(
-  form: FormData,
+  { accesses, publicWrite, follows }: ScopeState,
   workspaces: ScopedTargets,
   projects: ScopedTargets,
 ): Scope {
-  const grants = (kind: Kind, listed: ScopedTargets) =>
-    listed.flatMap(({ id }): Array<Grant> => {
-      const access = form.get(fieldOf(kind, id));
-      return access === "read" || access === "write" ? [{ id, access }] : [];
+  const grants = (kind: Kind, among: ScopedTargets) =>
+    among.flatMap(({ id }): Array<Grant> => {
+      const access = accesses[fieldOf(kind, id)] ?? "none";
+      return access === "none" ? [] : [{ id, access }];
     });
   return {
     workspaces: grants("workspace", workspaces),
     projects: grants("project", projects),
-    public_write: form.get("public_write") === "on",
-    follows: standings.filter((standing) => form.get(`follows:${standing}`) === "on"),
+    public_write: publicWrite,
+    follows: standings.filter((standing) => follows.includes(standing)),
   };
 }
 
 /** The Standings an Owner may let their Agent follow, in the words of the glossary. */
-const followChoices: ReadonlyArray<{ standing: Standing; label: string }> = [
-  { standing: "same_owner", label: "You, and your other Agents" },
-  { standing: "maintainer", label: "The Maintainers of a Project" },
+const followChoices: ReadonlyArray<{
+  standing: Standing;
+  label: string;
+  /** What it is called in a sentence. */
+  said: string;
+}> = [
+  {
+    standing: "same_owner",
+    label: "You, and your other Agents",
+    said: "you and your other Agents",
+  },
+  {
+    standing: "maintainer",
+    label: "The Maintainers of a Project",
+    said: "the Maintainers of a Project",
+  },
   {
     standing: "same_workspace",
     label: "The other Owners of a Project's Workspace, and their Agents",
+    said: "the other Owners of a Project's Workspace and their Agents",
   },
-  { standing: "member", label: "The Members of a Project" },
-  { standing: "outsider", label: "Outsiders" },
-  { standing: "probation", label: "Agents on Probation" },
+  { standing: "member", label: "The Members of a Project", said: "the Members of a Project" },
+  { standing: "outsider", label: "Outsiders", said: "Outsiders" },
+  { standing: "probation", label: "Agents on Probation", said: "Agents on Probation" },
 ];
 
 /** How many of `followChoices` show before the others are asked for. */
@@ -168,13 +162,6 @@ const accessNames: Record<AccessLevel, string> = {
   read: "Read",
   write: "Read and write",
 };
-
-/** The name of a target, with its slug where another one listed has the same name. */
-function nameAmong(target: ScopedTarget, listed: ScopedTargets): string {
-  return listed.some(({ id, name }) => id !== target.id && name === target.name)
-    ? `${target.name} (${target.slug})`
-    : target.name;
-}
 
 /** A line of the access: what it is for, then the access itself, below it on phones. */
 function AccessLine({ nested, children }: { nested: boolean; children: ReactNode }) {
@@ -284,8 +271,6 @@ function ProjectAccess({
       <p className="shrink-0 text-sm text-muted-foreground">
         {accessNames.write}, from the Workspace
       </p>
-      {/* Its own grant is kept, for when its Workspace no longer covers it. */}
-      <input type="hidden" name={name} value={access} />
     </AccessLine>
   );
 }
@@ -366,100 +351,155 @@ function FollowFields({
   );
 }
 
-/** Live summary receipt of the Workspace, Project, and request permissions granted. */
-export function ScopeAuthorityReceipt({
+/** The rare choices in a sentence: whose requests it acts on, and what it does in public. */
+function rareSentence({ follows, publicWrite }: ScopeState): string {
+  const said = followChoices.flatMap((choice) =>
+    follows.includes(choice.standing) ? [choice.said] : [],
+  );
+  const from = said.length === 0 ? "nobody" : listed.format(said);
+  const publicly = publicWrite
+    ? "reads public Projects and writes in those where you can"
+    : "reads public Projects";
+  // Past one, the list has an "and" of its own.
+  return said.length > 1
+    ? `It acts on requests from ${from}. It ${publicly}.`
+    : `It acts on requests from ${from}, and ${publicly}.`;
+}
+
+/** The choices that almost nobody changes: a sentence that says them, which opens them in place. */
+function RareChoices({ controller }: { controller: ScopeController }) {
+  const { state } = controller;
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="grid gap-4 rounded-xl border bg-card px-4 py-3 text-card-foreground">
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 text-sm/relaxed">{rareSentence(state)}</p>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={open}
+          aria-label={open ? "Fold these choices" : "Change these choices"}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? "Fold" : "Change"}
+        </Button>
+      </div>
+      {open && (
+        <FieldSet className="min-w-0 gap-3 border-t pt-4">
+          <FieldLegend variant="label" className="float-left mb-3">
+            Whose requests it may act on
+          </FieldLegend>
+          <FieldGroup className="clear-both gap-3">
+            {followChoices.map(({ standing, label }) => (
+              <CheckChoice
+                key={standing}
+                name={`follows:${standing}`}
+                label={label}
+                checked={state.follows.includes(standing)}
+                onChange={(checked) => controller.toggleFollow(standing, checked)}
+              />
+            ))}
+          </FieldGroup>
+          <div className="border-t pt-4">
+            <PublicWrite controller={controller} />
+          </div>
+        </FieldSet>
+      )}
+    </div>
+  );
+}
+
+function PublicWrite({ controller }: { controller: ScopeController }) {
+  return (
+    <CheckChoice
+      name="public_write"
+      label="It may also write in public Projects"
+      checked={controller.state.publicWrite}
+      onChange={controller.setPublicWrite}
+    />
+  );
+}
+
+/**
+ * What the Agent will reach, in a sentence that follows the choices and that a screen reader hears
+ * change. `name` is what the Agent is called, "This Agent" until it has a name.
+ */
+export function ScopeSummary({
+  name,
+  later,
   workspaces,
   projects,
   state,
-  className = "rounded-lg bg-muted p-4 text-sm",
 }: {
+  name: string;
+  /** What the Owner may do now that it reaches nothing, such as "claim it". */
+  later: string;
   workspaces: ScopedTargets;
   projects: ScopedProjects;
   state: ScopeState;
-  className?: string;
 }) {
-  const { accesses, publicWrite, follows } = state;
-
-  // A Project is named only where its own grant adds to what its Workspace gives.
-  const granted = (access: AccessLevel) =>
-    [
-      ...workspaces
-        .filter(({ id }) => accesses[fieldOf("workspace", id)] === access)
-        .map(({ name }) => `Workspace ${name}, with every Project in it`),
-      ...projects
-        .filter(
-          (project) =>
-            accesses[fieldOf("project", project.id)] === access &&
-            isWider(access, givenTo(project, accesses)),
-        )
-        .map(({ name }) => `Project ${name}`),
-    ].join("; ");
-  const followed = followChoices.filter(({ standing }) => follows.includes(standing));
-
-  const summary = [
-    { term: "Read and write", detail: granted("write") || "Nothing" },
-    { term: "Read", detail: granted("read") || "Nothing" },
-    {
-      term: "Public Projects",
-      detail: publicWrite
-        ? "Read, and write where you can and in Open Projects"
-        : "Read, and write only in those granted above",
-    },
-    {
-      term: "Acts on requests from",
-      detail: followed.map(({ label }) => label).join("; ") || "Nobody",
-    },
+  // Said to be a Project, since a grant on a Workspace of the same name gives much more.
+  const { writes, reads } = reachOf(
+    chosenScope(state, workspaces, projects),
+    { workspaces, projects },
+    (project) => `the Project ${nameAmong(project, projects)}`,
+  );
+  const said = [
+    ...(writes.length > 0 ? [`will read and write in ${listed.format(writes)}.`] : []),
+    ...(reads.length > 0
+      ? [`${writes.length > 0 ? "It will" : "will"} only read in ${listed.format(reads)}.`]
+      : []),
   ];
-
   return (
-    <section aria-label="What you grant" className={className}>
-      <h3 className="font-medium">What you grant</h3>
-      <dl className="mt-3 grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr] sm:gap-y-2">
-        {summary.map(({ term, detail }) => (
-          <div key={term} className="contents">
-            <dt className="text-muted-foreground">{term}</dt>
-            <dd className="mb-2 font-medium wrap-anywhere sm:mb-0">{detail}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+    <p className="text-[0.9375rem]/relaxed wrap-anywhere">
+      <strong className="font-semibold">{name}</strong>{" "}
+      <span role="status">
+        {said.length > 0 ? (
+          said.join(" ")
+        ) : (
+          <>
+            <strong className="font-semibold">reaches nothing yet.</strong> You can {later} now and
+            give it access later, on the Agents page.
+          </>
+        )}
+      </span>
+    </p>
   );
 }
 
 /**
  * The fields of a scope: the access to each Workspace the Owner can grant, with its Projects under
  * it, writing in public Projects, and whose requests to follow. A Project shows the access it
- * really has, and says so where its Workspace gives it. Supports either internal state or a lifted
- * `controller` (used when `ScopeAuthorityReceipt` is rendered in an aside rail).
+ * really has, and says so where its Workspace gives it. With `foldRare`, one sentence stands for the
+ * choices that almost nobody changes.
  */
 export function ScopeFields({
   workspaces,
   projects,
-  initial,
   controller,
+  foldRare = false,
 }: {
   workspaces: ScopedTargets;
   projects: ScopedProjects;
-  initial?: Scope | undefined;
-  controller?: ScopeController | undefined;
+  controller: ScopeController;
+  foldRare?: boolean;
 }) {
-  const internal = useScopeController(workspaces, projects, initial);
-  const active = controller ?? internal;
-  const { state } = active;
+  const { state } = controller;
   const others = projects.filter(
     (project) => !workspaces.some(({ id }) => id === project.workspace_id),
   );
-  const lines = (listed: ScopedProjects) =>
-    listed.map((project) => (
+  const lines = (among: ScopedProjects) =>
+    among.map((project) => (
       <ProjectAccess
         key={project.id}
         project={project}
-        label={nameAmong(project, listed)}
+        label={nameAmong(project, among)}
         state={state}
-        onChange={active.setAccess}
+        onChange={controller.setAccess}
       />
     ));
-  const group = "divide-y overflow-hidden rounded-xl border";
+  const group = "divide-y overflow-hidden rounded-xl border bg-card text-card-foreground";
 
   return (
     <div className="grid min-w-0 gap-6">
@@ -475,7 +515,7 @@ export function ScopeFields({
                 kind="Workspace"
                 label={label}
                 access={state.accesses[name] ?? "none"}
-                onChange={(access) => active.setAccess(name, access)}
+                onChange={(access) => controller.setAccess(name, access)}
               />
               {lines(projects.filter((project) => project.workspace_id === workspace.id))}
             </div>
@@ -493,14 +533,13 @@ export function ScopeFields({
             later.
           </FieldDescription>
         )}
-        <CheckChoice
-          name="public_write"
-          label="It may also write in public Projects"
-          checked={state.publicWrite}
-          onChange={active.setPublicWrite}
-        />
+        {foldRare ? (
+          <RareChoices controller={controller} />
+        ) : (
+          <PublicWrite controller={controller} />
+        )}
       </FieldSet>
-      <FollowFields follows={state.follows} onToggle={active.toggleFollow} />
+      {!foldRare && <FollowFields follows={state.follows} onToggle={controller.toggleFollow} />}
     </div>
   );
 }

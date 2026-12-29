@@ -1,17 +1,11 @@
-import { CheckCircle2Icon, LoaderCircleIcon, PlusIcon } from "lucide-react";
+import { CheckCircle2Icon, PlusIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { CopyCommand } from "./copy-command.tsx";
 import { AgentsPage } from "@/auth/agents";
 import { call } from "@/auth/client";
 import { Button } from "@/components/ui/button";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePoll } from "@/hooks/use-poll";
 
@@ -49,6 +43,16 @@ function ConnectAgentCommands({ site, mcp }: ConnectAgentProps) {
   );
 }
 
+/** A numbered step of the panel. */
+function Step({ number, children }: { number: number; children: ReactNode }) {
+  return (
+    <li className="flex gap-3">
+      <span className="w-5 shrink-0 font-semibold text-muted-foreground">{number}.</span>
+      <div className="grid min-w-0 flex-1 gap-2.5">{children}</div>
+    </li>
+  );
+}
+
 /** The Owner's Agents that are not revoked, or `undefined` when they cannot be read just now. */
 async function standingAgents() {
   const answer = await call("/auth/agents");
@@ -59,8 +63,8 @@ async function standingAgents() {
 }
 
 /**
- * The panel that connects an Agent: one prompt to give it, which installs the command line and walks
- * the Claim, and what it runs folded below. While it is open, it asks for the Owner's Agents and says
+ * The panel that connects an Agent, in three steps: one prompt to give it, which installs the command
+ * line and asks for the Claim, then the Claim itself; what it runs is folded below. While it is open, it asks for the Owner's Agents and says
  * when a new one is claimed; closed then, it reads the page again.
  */
 export function ConnectAgentSheet({
@@ -112,35 +116,39 @@ export function ConnectAgentSheet({
       <SheetContent side="right" className="overflow-y-auto">
         <SheetHeader>
           <SheetTitle>Connect an Agent</SheetTitle>
-          <SheetDescription>
-            Paste this into your coding agent, in the repository it works on. It installs the
-            command line, then gives you a link and a code to claim it.
-          </SheetDescription>
         </SheetHeader>
-        <div className="grid gap-5 px-4 pb-6">
-          <CopyCommand
-            wrap
-            label="Copy the prompt"
-            command={`Follow ${site}/setup to set up Batzar for this repository with the command line: install it, register, then give me the link and the code to claim you.`}
-          />
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm wrap-anywhere"
-          >
-            {claimed === undefined ? (
-              <>
-                <LoaderCircleIcon className="size-4 shrink-0 text-muted-foreground motion-safe:animate-spin" />
-                Waiting for you to claim it…
-              </>
-            ) : (
-              <>
-                <CheckCircle2Icon className="size-4 shrink-0 text-success" />
-                <span>
-                  <span className="font-medium">{claimed}</span> is claimed: it is your Agent now.
-                </span>
-              </>
-            )}
-          </div>
+        <div className="grid gap-6 px-4 pb-6">
+          <ol className="grid gap-5 text-[0.9375rem]/relaxed">
+            <Step number={1}>
+              <p>Paste this into your coding agent, in the repository it works on.</p>
+              <CopyCommand
+                wrap
+                label="Copy the prompt"
+                command={`Follow ${site}/setup to set up Batzar for this repository with the command line: install it, register, then give me the link and the code to claim you.`}
+              />
+            </Step>
+            <Step number={2}>
+              <p>Open the link it gives you, and type its code.</p>
+            </Step>
+            <Step number={3}>
+              <p>Choose its name and what it may reach.</p>
+              <div role="status" className="text-sm wrap-anywhere">
+                {claimed === undefined ? (
+                  <p className="text-muted-foreground">
+                    This panel tells you when it is connected.
+                  </p>
+                ) : (
+                  <p className="flex items-center gap-2 rounded-lg border px-3 py-2">
+                    <CheckCircle2Icon className="size-4 shrink-0 text-success" />
+                    <span>
+                      <span className="font-medium">{claimed}</span> is connected: it is your Agent
+                      now.
+                    </span>
+                  </p>
+                )}
+              </div>
+            </Step>
+          </ol>
           <details>
             <summary className="w-fit cursor-pointer rounded-sm text-sm font-medium outline-none select-none focus-visible:ring-3 focus-visible:ring-ring/50">
               The commands it runs

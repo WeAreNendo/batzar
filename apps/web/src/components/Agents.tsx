@@ -1,13 +1,14 @@
 import type { FormEvent } from "react";
 import { useState } from "react";
 import type { AgentsPage, OwnedAgent } from "../auth/agents.ts";
+import type { Scope } from "../auth/claim.ts";
 import { call } from "../auth/client.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
 import { ActorAvatar } from "@/components/batzar/actor-chip";
 import { BusyButton } from "@/components/batzar/busy-button";
 import { menuItem, MoreMenu } from "@/components/batzar/more-menu";
 import { RelativeTime } from "@/components/batzar/relative-time";
-import { chosenScope, isWider, ScopeFields } from "./ScopeFields.tsx";
+import { chosenScope, ScopeFields, useScopeController } from "./ScopeFields.tsx";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { FieldError } from "@/components/ui/field";
 import {
@@ -25,36 +26,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-
-/** What an Agent reaches, in words: the places it writes in, and those it only reads. */
-interface Reach {
-  readonly writes: ReadonlyArray<string>;
-  readonly reads: ReadonlyArray<string>;
-}
-
-/**
- * What the scope of an Agent gives it: its Workspaces, then the Projects whose own grant adds to
- * that of their Workspace, then writing in public Projects. A Workspace or Project the page does not
- * list, such as one the Owner left, is out of the Agent's reach and is left out.
- */
-function reachOf({ scope }: OwnedAgent, page: AgentsPage): Reach {
-  const given = new Map(scope.workspaces.map(({ id, access }) => [id, access]));
-  const own = new Map(scope.projects.map(({ id, access }) => [id, access]));
-  const reached = [
-    ...page.workspaces.map(({ id, name }) => ({ name, access: given.get(id) ?? "none" })),
-    ...page.projects.map(({ id, name, workspace_id: workspace }) => {
-      const access = own.get(id) ?? "none";
-      const inherited = given.get(workspace ?? "") ?? "none";
-      return { name, access: isWider(access, inherited) ? access : "none" };
-    }),
-  ];
-  const named = (wanted: "read" | "write") =>
-    reached.flatMap(({ name, access }) => (access === wanted ? [name] : []));
-  return {
-    writes: [...named("write"), ...(scope.public_write ? ["public Projects"] : [])],
-    reads: named("read"),
-  };
-}
+import { listed, reachOf } from "@/lib/reach";
+import type { Reach } from "@/lib/reach";
 
 const readOnly = (name: string) => `${name} (read only)`;
 
@@ -62,8 +35,6 @@ const readOnly = (name: string) => `${name} (read only)`;
 function reachColumn({ writes, reads }: Reach): string {
   return [...writes, ...reads.map(readOnly)].join(", ") || "Nothing yet";
 }
-
-const listed = new Intl.ListFormat("en", { type: "conjunction" });
 
 /** What an Agent reaches, as a sentence, where there is no column to name it. */
 function reachSentence({ writes, reads }: Reach): string {
@@ -90,10 +61,17 @@ function AccessPanel({
   page: AgentsPage;
   busy: boolean;
   error: string | undefined;
-  onSave: (event: FormEvent<HTMLFormElement>) => void;
+  onSave: (scope: Scope) => void;
 }) {
   const expires = agent.identity_expires_at;
   const [now] = useState(() => Date.now());
+  const controller = useScopeController(page.workspaces, page.projects, agent.scope);
+
+  function save(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    onSave(chosenScope(controller.state, page.workspaces, page.projects));
+  }
+
   return (
     <>
       <SheetHeader className="p-5 sm:p-7">
@@ -107,12 +85,11 @@ function AccessPanel({
           </SheetDescription>
         )}
       </SheetHeader>
-      <form onSubmit={onSave} className="grid gap-6 px-5 pb-8 sm:px-7">
+      <form onSubmit={save} className="grid gap-6 px-5 pb-8 sm:px-7">
         <ScopeFields
-          key={agent.id}
           workspaces={page.workspaces}
           projects={page.projects}
-          initial={agent.scope}
+          controller={controller}
         />
         {error !== undefined && <FieldError>{error}</FieldError>}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -151,18 +128,13 @@ export function Agents({ page }: { page: AgentsPage }) {
     setSelectedId(agent.id);
   }
 
-  async function changeScope(agent: OwnedAgent, event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
+  async function changeScope(agent: OwnedAgent, scope: Scope): Promise<void> {
     if (busy) {
       return;
     }
-    const form = new FormData(event.currentTarget);
     setBusy(true);
     setError(undefined);
-    const answer = await call(
-      `/auth/agents/${agent.id}/scope`,
-      chosenScope(form, page.workspaces, page.projects),
-    );
+    const answer = await call(`/auth/agents/${agent.id}/scope`, scope);
     if (answer.ok) {
       window.location.reload();
       return;
@@ -189,7 +161,7 @@ export function Agents({ page }: { page: AgentsPage }) {
             </TableHeader>
             <TableBody>
               {active.map((agent) => {
-                const reach = reachOf(agent, page);
+                const reach = reachOf(agent.scope, page);
                 return (
                   <TableRow key={agent.id} data-agent={agent.id}>
                     <TableCell className="px-4 py-2.5 whitespace-normal @2xl:px-5">
@@ -322,11 +294,12 @@ export function Agents({ page }: { page: AgentsPage }) {
         >
           {selectedAgent !== undefined && (
             <AccessPanel
+              key={selectedAgent.id}
               agent={selectedAgent}
               page={page}
               busy={busy}
               error={error}
-              onSave={(event) => void changeScope(selectedAgent, event)}
+              onSave={(scope) => void changeScope(selectedAgent, scope)}
             />
           )}
         </SheetContent>
