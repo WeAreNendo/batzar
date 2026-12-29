@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
-import { askOf, byUrgency, rankItems, rowsOf, settlingOf, urgencyOf } from "../src/auth/inbox.ts";
+import { askOf, glanceOf, rankItems, rowsOf, settlingOf, threadsOf } from "../src/auth/inbox.ts";
 import type { InboxItem, ShownItem } from "../src/auth/inbox.ts";
 
-// What Home says an item asks, and in which order: what the pages cannot show, since the stand-in
-// for the API serves one Inbox.
+// What Home and the Inbox say an item asks, and in which order: what the pages cannot show, since
+// the stand-in for the API serves one Inbox.
 
 const owner = "own_1";
 
@@ -45,66 +45,37 @@ function item(
   };
 }
 
-describe("what an item of the Inbox asks on Home", () => {
+describe("what an item of the Inbox asks, once its Message is read", () => {
   test.each([
-    ["a call for help", item("addressed", { type: "blocker" }), "Unblock", 0, "#write"],
-    ["a Lease about to lapse", item("lease_expiring"), "Check the Lease", 0, "#msg_"],
-    ["a result to review", item("review_requested"), "Review the result", 1, "#msg_"],
-    ["a review blocked", item("review_unmet"), "Change the review policy", 1, "/settings#review"],
-    ["a question", item("addressed", { type: "question" }), "Answer the question", 1, "#write"],
+    ["a call for help", item("addressed", { type: "blocker" }), "Unblock", "#write"],
+    ["a Lease about to lapse", item("lease_expiring"), "Check the Lease", "#msg_"],
+    ["a result to review", item("review_requested"), "Review the result", "#msg_"],
+    ["a review blocked", item("review_unmet"), "Change the review policy", "/settings#review"],
+    ["a question", item("addressed", { type: "question" }), "Answer the question", "#write"],
     [
       "a question to acknowledge, which a reply does",
       item("ack_required", { type: "question", ack: true }),
       "Answer the question",
-      1,
       "#write",
     ],
     [
       "a note to acknowledge",
       item("ack_required", { type: "note", ack: true }),
       "Acknowledge",
-      2,
       "#msg_",
     ],
-    ["a note", item("addressed", { type: "note" }), "Read the Message", 2, "#msg_"],
+    ["a note", item("addressed", { type: "note" }), "Read the Message", "#msg_"],
     [
       "a question meant for someone else, which no reply of the Owner answers",
       item("addressed", { type: "question", to: "agt_gone" }),
       "Read the Message",
-      2,
       "#msg_",
     ],
-    ["a kind it does not know", item("verdict_given"), "Open the Thread", 2, "#msg_"],
-  ])("%s", (_what, shown, action, urgency, end) => {
+    ["a kind it does not know", item("verdict_given"), "Open the Thread", "#msg_"],
+  ])("%s", (_what, shown, action, end) => {
     const ask = askOf(shown, owner);
-    expect(ask).toMatchObject({ action, urgency });
+    expect(ask).toMatchObject({ action });
     expect(ask.href).toContain(end);
-  });
-
-  test("puts first what is urgent, then the oldest, in one row for each Thread", () => {
-    const shown = [
-      item("addressed", { type: "note", thread: "thr_a", at: "08:00" }),
-      item("addressed", { type: "question", thread: "thr_b", at: "10:00" }),
-      item("review_requested", { thread: "thr_c", at: "09:00" }),
-      item("task_landed", { thread: "thr_d", at: "07:00" }),
-      item("addressed", { type: "blocker", thread: "thr_a", at: "11:00" }),
-      item("lease_expiring", { thread: "thr_e", at: "10:30" }),
-    ];
-    const rows = rowsOf(byUrgency(shown, owner));
-    expect(
-      rows.map(({ first, items }) => [
-        first.item.thread_id,
-        askOf(first, owner).action,
-        items.length,
-      ]),
-    ).toEqual([
-      ["thr_e", "Check the Lease", 1],
-      // Its note is older, but its call for help is what it asks.
-      ["thr_a", "Unblock", 2],
-      ["thr_c", "Review the result", 1],
-      ["thr_b", "Answer the question", 1],
-      ["thr_d", "See what landed", 1],
-    ]);
   });
 });
 
@@ -129,7 +100,7 @@ function settling(shown: Array<ShownItem>) {
   };
 }
 
-describe("what settles a row on Home (#416)", () => {
+describe("what settles a row (#416)", () => {
   test("answers the latest question, for the call for help too, and leaves the review", () => {
     const help = item("addressed", { type: "blocker", thread: "thr_s", at: "11:00" });
     const early = item("addressed", { type: "question", thread: "thr_s", at: "09:00" });
@@ -185,22 +156,67 @@ function pointer(
   return shown;
 }
 
-describe("how Home ranks the Inbox before reading any Thread (#380)", () => {
+describe("how Home and the Inbox rank and word items before reading any Thread (#380, #412)", () => {
   test.each([
-    ["a call for help", pointer("addressed", { type: "blocker" }), 0],
-    ["a Lease about to lapse", pointer("lease_expiring"), 0],
-    ["a result to review", pointer("review_requested", { type: "result" }), 1],
-    ["a review blocked", pointer("review_unmet"), 1],
-    ["a question", pointer("ack_required", { type: "question" }), 1],
+    ["a call for help", pointer("addressed", { type: "blocker" }), "Unblock", 0],
+    [
+      "a call for help meant for someone else",
+      pointer("addressed", { type: "blocker", meantFor: "agt_gone" }),
+      "Unblock",
+      0,
+    ],
+    ["a Lease about to lapse", pointer("lease_expiring"), "Check Lease", 0],
+    ["a result to review", pointer("review_requested", { type: "result" }), "Review", 1],
+    ["a review blocked", pointer("review_unmet"), "Change policy", 1],
+    ["a question", pointer("ack_required", { type: "question" }), "Answer", 1],
     [
       "a question meant for someone else",
       pointer("addressed", { type: "question", meantFor: "agt_gone" }),
+      "Read",
       2,
     ],
-    ["a note", pointer("addressed", { type: "note" }), 2],
-    ["an item from before the Inbox gave the type", pointer("addressed"), 2],
-  ])("%s, as its Message would rank it", (_what, item, urgency) => {
-    expect(urgencyOf(item, owner)).toBe(urgency);
+    ["a note to acknowledge", pointer("ack_required", { type: "note" }), "Acknowledge", 2],
+    [
+      "a note someone else had to acknowledge",
+      pointer("ack_required", { type: "note", meantFor: "agt_gone" }),
+      "Read",
+      2,
+    ],
+    ["a note", pointer("addressed", { type: "note" }), "Read", 2],
+    ["an item from before the Inbox gave the type", pointer("addressed"), "Read", 2],
+    ["a Task parked that is ready", pointer("task_ready"), "Task ready", 2],
+    ["a Task that landed", pointer("task_landed"), "Landed", 2],
+    ["a kind it does not know", pointer("verdict_given"), "Open", 2],
+  ])("%s", (_what, item, word, urgency) => {
+    expect(glanceOf(item, owner)).toEqual({ word, urgency });
+  });
+
+  test("makes one row of each Thread, at the rank of its most urgent item, then the oldest", () => {
+    const threads = threadsOf(
+      [
+        pointer("addressed", { type: "note", thread: "thr_a", at: "08:00" }),
+        pointer("addressed", { type: "question", thread: "thr_b", at: "10:00" }),
+        pointer("review_requested", { thread: "thr_c", at: "09:00" }),
+        pointer("task_landed", { thread: "thr_d", at: "07:00" }),
+        pointer("addressed", { type: "blocker", thread: "thr_a", at: "11:00" }),
+        pointer("lease_expiring", { thread: "thr_e", at: "10:30" }),
+      ],
+      owner,
+    );
+    expect(
+      threads.map(({ first, items }) => [
+        first.thread_id,
+        glanceOf(first, owner).word,
+        items.length,
+      ]),
+    ).toEqual([
+      ["thr_e", "Check Lease", 1],
+      // Its note is older, but its call for help is what it asks.
+      ["thr_a", "Unblock", 2],
+      ["thr_c", "Review", 1],
+      ["thr_b", "Answer", 1],
+      ["thr_d", "Landed", 1],
+    ]);
   });
 
   test("ranks every item, keeps those of the first Threads, and counts the Threads left out", () => {

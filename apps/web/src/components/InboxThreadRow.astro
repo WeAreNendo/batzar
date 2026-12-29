@@ -1,0 +1,71 @@
+---
+import type { AwaitingThread } from "../auth/inbox.ts";
+import type { Names } from "../auth/names.ts";
+import AskWord from "./AskWord.astro";
+import RelativeTime from "./RelativeTime.astro";
+import { formatActorLabel } from "@/components/batzar/actor-chip";
+import { Badge } from "@/components/ui/badge";
+
+// A row of the Inbox's list: one Thread or Task, from its items alone, with a link that shows it.
+// Beside the Thread shown, on a wide screen, its row is marked by a bar and a heavier title too,
+// not by its background alone.
+interface Props {
+  thread: AwaitingThread;
+  ownerId: string;
+  names: Names;
+  /** The name of its Project, where the Owner may read it. */
+  project: string | undefined;
+  shown: boolean;
+}
+
+const { thread, ownerId, names, project, shown } = Astro.props;
+const { first, items } = thread;
+const sender =
+  first.sender_id === undefined || first.sender_kind === undefined
+    ? undefined
+    : formatActorLabel({
+        name: first.sender_handle ?? names.get(first.sender_id),
+        kind: first.sender_kind,
+        isSelf: first.sender_id === ownerId,
+      });
+const where = project ?? first.project_id;
+---
+
+<li
+  id={first.id}
+  data-shown={shown ? "" : undefined}
+  class:list={[
+    "relative grid gap-1 px-4 py-3 hover:bg-accent/40 pointer-coarse:min-h-11",
+    shown &&
+      "lg:bg-accent/60 lg:before:absolute lg:before:inset-y-0 lg:before:left-0 lg:before:border-l-3 lg:before:border-foreground",
+  ]}
+>
+  <p class="flex items-baseline justify-between gap-3 text-xs">
+    <AskWord item={first} ownerId={ownerId} />
+    <span class="shrink-0 text-muted-foreground tabular-nums">
+      <RelativeTime date={first.created_at} />
+    </span>
+  </p>
+  <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+    <a
+      href={`/inbox?thread=${encodeURIComponent(first.thread_id)}#thread`}
+      class:list={[
+        "text-sm font-medium wrap-anywhere outline-none after:absolute after:inset-0 hover:underline hover:underline-offset-4 focus-visible:after:ring-3 focus-visible:after:ring-ring/50 focus-visible:after:ring-inset",
+        shown && "lg:font-semibold",
+      ]}
+      >{first.thread_title ?? first.thread_id}{
+        shown && <span class="sr-only max-lg:hidden"> (shown)</span>
+      }</a
+    >
+    {
+      items.length > 1 && (
+        <Badge variant="outline" className="shrink-0 tabular-nums">
+          {items.length} items
+        </Badge>
+      )
+    }
+  </p>
+  <p class="text-xs text-muted-foreground wrap-anywhere">
+    {sender === undefined ? where : `${sender} in ${where}`}
+  </p>
+</li>

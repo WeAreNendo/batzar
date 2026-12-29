@@ -1,0 +1,23 @@
+---
+import { glanceOf } from "../auth/inbox.ts";
+import type { InboxItem } from "../auth/inbox.ts";
+
+// What a row of Home or of the Inbox asks, in a word: red for a call for help, blue for a question
+// or a review, quiet for the rest.
+interface Props {
+  item: InboxItem;
+  ownerId: string;
+  class?: string;
+}
+
+const { item, ownerId, class: size } = Astro.props;
+const { word } = glanceOf(item, ownerId);
+const tone =
+  word === "Unblock"
+    ? "text-destructive"
+    : word === "Answer" || word === "Review"
+      ? "text-info"
+      : "text-muted-foreground";
+---
+
+<span class:list={["font-medium", tone, size]}>{word}</span>
