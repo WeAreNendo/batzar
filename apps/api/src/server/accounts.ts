@@ -26,6 +26,7 @@ import { AgentScope } from "../identity/scope.ts";
 import type { WorkspaceLimits } from "../project/store.ts";
 import { accountDeletionPlan, deleteAccount, ownerWithEmail } from "./account-deletion.ts";
 import { removeMember } from "./departures.ts";
+import { setMemberRole } from "./member-roles.ts";
 import { inTransaction } from "./sql.ts";
 
 /**
@@ -807,6 +808,8 @@ function workspaces(pool: Pool): WorkspaceStore {
   return {
     remove: (workspaceId, actorId, memberId, now) =>
       removeMember(pool, workspaceId, actorId, memberId, now),
+    setRole: (workspaceId, actorId, memberId, role) =>
+      setMemberRole(pool, workspaceId, actorId, memberId, role),
     async personal(ownerId) {
       const { rows } = await pool.query<{ id: string; slug: string; name: string }>(
         "SELECT id, slug, name FROM workspaces WHERE personal_owner_id = $1",

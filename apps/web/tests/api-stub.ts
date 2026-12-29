@@ -98,6 +98,16 @@ const deletionPlan = {
   last_owner_of: [],
 };
 
+/** The same for an Owner who is the last `owner` of Workspaces that others share. */
+const blockedDeletionPlan = {
+  ...deletionPlan,
+  left_workspaces: [],
+  last_owner_of: [
+    { id: "ws_team", slug: "platform", name: "Platform team", personal: false, projects: 1 },
+    { id: "ws_data", slug: "data", name: "Data team", personal: false, projects: 0 },
+  ],
+};
+
 const workspacesPage = {
   workspaces: [
     {
@@ -1560,7 +1570,7 @@ export default {
       }
       if (url.pathname === "/auth/account/deletion" && request.method === "GET") {
         return cookie.includes("batzar.session_token=new-owner")
-          ? Response.json(deletionPlan)
+          ? Response.json(blockedDeletionPlan)
           : error(404, "route_not_found", "No such route.");
       }
     }

@@ -900,6 +900,23 @@ describe("the sign-in area", () => {
     expect(html).toContain("Delete my account for good");
   });
 
+  test("leads the last owner of shared Workspaces to the Members of each before a deletion", async () => {
+    const response = await get(site, "/account", {
+      headers: { cookie: "batzar.session_token=new-owner" },
+    });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(spacedTextOf(html)).toMatch(
+      /You are the last owner of Platform team ?, Data team ?, which others share\. Make another Member an owner there/,
+    );
+    const links = [...html.matchAll(/href="(\/workspaces\?w=[^"]*)"/g)];
+    expect(links.map(([, href]) => href?.replace(/&(?:amp|#38);/, "&"))).toEqual([
+      "/workspaces?w=platform&tab=members",
+      "/workspaces?w=data&tab=members",
+    ]);
+    expect(html).not.toContain("Delete my account for good");
+  });
+
   test("redirects /account/delete to sign-in when signed out and to /account#delete-account when signed in", async () => {
     const signedOut = await get(site, "/account/delete");
     expect(signedOut.status).toBe(303);
@@ -1306,7 +1323,11 @@ describe("the sign-in area", () => {
     const teamDetail = await (
       await get(site, "/workspaces?workspace=ws_team", { headers: signedIn })
     ).text();
-    expect(spacedTextOf(teamDetail)).toContain("Bob Member");
+    // An owner picks the role of each other Member, and reads their own.
+    expect(spacedTextOf(teamDetail)).toContain("Ada Owner Bob Owner Admin Member Remove");
+    expect(teamDetail).toMatch(
+      /aria-label="Role of Bob"[^>]*>.*?<option\b[^>]*value="member"[^>]*selected/s,
+    );
     expect(teamDetail).toContain("Save identity");
     expect(teamDetail).toContain('value="300"');
     expect(teamDetail).toContain("Save quotas");

@@ -12,6 +12,7 @@ import type { WorkspaceOfDeletion } from "../auth/account.ts";
 import { Account } from "../components/Account.tsx";
 import { AccountDeletion } from "../components/AccountDeletion.tsx";
 import { InboxEmail } from "../components/InboxEmail.tsx";
+import { addressOf } from "../components/Workspaces.tsx";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { Callout } from "@/components/batzar/callout";
 import { SettingsSection } from "@/components/batzar/settings-section";
@@ -97,12 +98,19 @@ function deletionLine(workspace: WorkspaceOfDeletion): string {
               <div class="blocked">
                 <Callout variant="destructive" title="Transfer Workspace ownership first">
                   You are the last owner of{" "}
-                  {plan.last_owner_of.map((workspace) => workspace.name).join(", ")}, which others
-                  share. Make another Member an owner on{" "}
-                  <a href="/workspaces" class="underline underline-offset-4">
-                    your Workspaces
-                  </a>{" "}
-                  before deleting your account.
+                  {plan.last_owner_of.map((workspace, index) => (
+                    <Fragment>
+                      {index > 0 && ", "}
+                      <a
+                        href={addressOf({ workspaceId: workspace.id, tab: "members" }, [workspace])}
+                        class="underline underline-offset-4"
+                      >
+                        {workspace.name}
+                      </a>
+                    </Fragment>
+                  ))}
+                  , which others share. Make another Member an owner there before deleting your
+                  account.
                 </Callout>
               </div>
             )}

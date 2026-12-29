@@ -416,6 +416,16 @@ export interface WorkspaceStore {
     now: number,
   ) => Promise<Departure>;
   /**
+   * Gives the Member `memberId` of a team Workspace the role `role`, on behalf of `actorId`, one of
+   * its `owner`s (issue #410), in one step with the check that `actorId` still is one.
+   */
+  readonly setRole: (
+    workspaceId: string,
+    actorId: string,
+    memberId: string,
+    role: string,
+  ) => Promise<RoleChange>;
+  /**
    * Sets the limits `changes` names, `null` for the default, and raises their version, while
    * `ownerId` is an `owner` or an `admin`: `undefined` otherwise.
    */
@@ -441,6 +451,20 @@ export type Departure =
   | "owner_role_required"
   | "member_not_found"
   | "last_owner";
+
+/**
+ * What changing a Member's role came to (issue #410): `changed`, or why not. The actor is no Member
+ * (`workspace_not_found`); the Workspace is personal (`workspace_personal`); the actor is no `owner`
+ * of it (`role_required`), or changes their own role (`own_role`); or the Owner named is no Member
+ * (`member_not_found`).
+ */
+export type RoleChange =
+  | "changed"
+  | "workspace_not_found"
+  | "workspace_personal"
+  | "role_required"
+  | "own_role"
+  | "member_not_found";
 
 /** The days a settled invitation stays listed, with no address, before it is deleted. */
 export const settledInvitationDays = 30;

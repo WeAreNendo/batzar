@@ -226,6 +226,20 @@ const team: ListedWorkspace = {
 const showTeam = (created = 1) =>
   render(<Workspaces page={{ workspaces: [team], created, limit: 5 }} ownerId="own_ada" />);
 
+/** The roles that Ada may pick on the Members tab of `workspace`. */
+function rolesToPick(workspace: ListedWorkspace): Array<HTMLElement> {
+  render(
+    <Workspaces
+      page={{ workspaces: [workspace], created: 1, limit: 5 }}
+      ownerId="own_ada"
+      initialView={{ workspaceId: workspace.id, tab: "members" }}
+    />,
+  );
+  const picked = screen.queryAllByRole("combobox");
+  cleanup();
+  return picked;
+}
+
 async function openTeamTab(
   user: ReturnType<typeof userEvent.setup>,
   tab: "Overview" | "Members & Invitations" | "Settings & Quotas",
@@ -302,6 +316,44 @@ describe("the Workspaces page", () => {
     await user.click(dialog.getByRole("button", { name: confirms }));
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(sent).toEqual([{ path: `/auth/workspaces/ws_team${path}`, body: {} }]);
+  });
+
+  test("changes a Member's role at once, and asks first when it gives or withdraws owner", async () => {
+    const user = userEvent.setup();
+    showTeam();
+    await openTeamTab(user, "Members & Invitations");
+    const path = "/auth/workspaces/ws_team/members/own_bob/role";
+    const role = screen.getByRole<HTMLSelectElement>("combobox", { name: "Role of Bob" });
+    expect(role.value).toBe("member");
+    // The Owner's own role is shown, not picked.
+    expect(screen.queryByRole("combobox", { name: "Role of Ada" })).toBeNull();
+
+    answer = refuse("Only an owner changes roles.");
+    await user.selectOptions(role, "admin");
+    expect((await screen.findByRole("alert")).textContent).toBe("Only an owner changes roles.");
+    expect(role.value).toBe("member");
+    expect(sent).toEqual([{ path, body: { role: "admin" } }]);
+
+    answer = () => Response.json({});
+    await user.selectOptions(role, "owner");
+    let dialog = await inDialog();
+    expect(dialog.getByText(/change the role of any other Member, yours included/)).toBeDefined();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(role.value).toBe("member");
+    expect(sent).toHaveLength(1);
+
+    await user.selectOptions(role, "owner");
+    dialog = await inDialog();
+    await user.click(dialog.getByRole("button", { name: "Make them an owner" }));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(sent[1]).toEqual({ path, body: { role: "owner" } });
+  });
+
+  test("offers no change of role to an admin, nor in a personal Workspace", () => {
+    expect(rolesToPick(team)).toHaveLength(1);
+    expect(rolesToPick({ ...team, role: "admin" })).toEqual([]);
+    expect(rolesToPick({ ...team, personal: true })).toEqual([]);
   });
 
   test("creates a Workspace, keeping what was typed when the slug is taken", async () => {

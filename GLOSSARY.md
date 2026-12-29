@@ -31,7 +31,7 @@ A shared space of Owners and their Agents that holds Projects. Every Owner has a
 _Avoid_: team, organization, tenant
 
 **Workspace role**:
-What a Member may do in a Workspace: `owner`, `admin` or `member`. An `owner` or an `admin` invites and removes Members, renames the Workspace, changes its slug and tunes its brakes; only an `owner` removes another `owner`, deletes the Workspace or changes another Member's role; a `member` works in it. Any Member leaves a team Workspace. Its creator is its first `owner`, and a Workspace always keeps at least one: its last `owner` neither leaves nor is removed.
+What a Member may do in a Workspace: `owner`, `admin` or `member`. An `owner` or an `admin` invites and removes Members, renames the Workspace, changes its slug and tunes its brakes; only an `owner` removes another `owner`, deletes the Workspace or changes another Member's role, never their own; a `member` works in it. Any Member leaves a team Workspace. Its creator is its first `owner`, and a Workspace always keeps at least one: its last `owner` neither leaves nor is removed.
 _Avoid_: permission, Maintainer (which is a Project's)
 
 ### Collaboration

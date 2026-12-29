@@ -12,11 +12,18 @@ import type { OwnedAgent } from "../auth/agents.ts";
 import { call, change } from "../auth/client.ts";
 import { limitFields } from "../auth/settings.ts";
 import type { LimitName } from "../auth/settings.ts";
-import { mayInvite, mayRename, removableMembers } from "../auth/workspaces.ts";
+import {
+  mayChangeRole,
+  mayInvite,
+  mayRename,
+  removableMembers,
+  workspaceRoles,
+} from "../auth/workspaces.ts";
 import type {
   ListedWorkspace,
   ReceivedInvitation,
   SentInvitation,
+  WorkspaceRole,
   WorkspacesPage,
 } from "../auth/workspaces.ts";
 import { ActionDialog, outcomeOf } from "@/components/batzar/action-dialog";
@@ -31,6 +38,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { pluralWord } from "@/lib/format";
 import { card, code, textLink } from "@/lib/styles";
@@ -255,6 +263,89 @@ function WorkspaceOverviewTab({
   );
 }
 
+/** What giving `owner`, or replacing it by another role, changes for the Member. */
+const roleConsequence: Record<WorkspaceRole, string> = {
+  owner:
+    "An owner does all that an admin does: invite and remove Members, rename the Workspace and set its limits. They also change the role of any other Member, yours included, and may remove an owner.",
+  admin:
+    "They stop changing roles and removing owners. As an admin, they still invite and remove Members, rename the Workspace and set its limits.",
+  member:
+    "They stop changing roles, inviting and removing Members, renaming the Workspace and setting its limits. As a member, they still work in its Projects.",
+};
+
+/**
+ * The role of another Member, which an `owner` of the Workspace picks (issue #410). Giving or
+ * withdrawing `owner` asks first, with what that role allows; the page reloads once it is changed.
+ */
+function MemberRole({
+  workspace,
+  member,
+}: {
+  workspace: ListedWorkspace;
+  member: ListedWorkspace["members"][number];
+}) {
+  const [asked, setAsked] = useState<WorkspaceRole>("member");
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const name = shownName(member.name);
+
+  function save(role: WorkspaceRole): Promise<string | undefined> {
+    return change(`/auth/workspaces/${workspace.id}/members/${member.owner_id}/role`, { role });
+  }
+
+  async function pick(value: string): Promise<void> {
+    const role = workspaceRoles.find((known) => known.value === value)?.value;
+    if (role === undefined || role === member.role || busy) {
+      return;
+    }
+    setError(undefined);
+    if (role === "owner" || member.role === "owner") {
+      setAsked(role);
+      setAsking(true);
+      return;
+    }
+    setBusy(true);
+    const refusal = await save(role);
+    if (refusal !== undefined) {
+      setError(refusal);
+      setBusy(false);
+    }
+  }
+
+  const toOwner = asked === "owner";
+  return (
+    <>
+      <NativeSelect
+        size="sm"
+        aria-label={`Role of ${name}`}
+        value={asking ? asked : member.role}
+        disabled={busy}
+        onChange={(event) => void pick(event.target.value)}
+      >
+        {workspaceRoles.map(({ value, label }) => (
+          <NativeSelectOption key={value} value={value}>
+            {label}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+      <ActionDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={
+          toOwner
+            ? `Make ${name} an owner of ${workspace.name}?`
+            : `Withdraw the owner role from ${name}?`
+        }
+        description={roleConsequence[asked]}
+        submit={toOwner ? "Make them an owner" : "Withdraw the owner role"}
+        onSubmit={() => outcomeOf(save(asked))}
+      />
+      {error !== undefined && <FieldError className="order-last basis-full">{error}</FieldError>}
+    </>
+  );
+}
+
 function WorkspaceMembersTab({
   workspace,
   ownerId,
@@ -280,7 +371,11 @@ function WorkspaceMembersTab({
               <span className="min-w-0 font-medium wrap-anywhere">
                 {shownName(member.name, "An Owner with no name")}
               </span>
-              <WorkspaceRoleBadge role={member.role} />
+              {mayChangeRole(workspace, ownerId, member.owner_id) ? (
+                <MemberRole workspace={workspace} member={member} />
+              ) : (
+                <WorkspaceRoleBadge role={member.role} />
+              )}
               {removable.has(member.owner_id) && (
                 <div className="ml-auto">
                   <ActionDialog
@@ -589,7 +684,7 @@ function WorkspaceSettingsTab({ workspace }: { workspace: ListedWorkspace }) {
         <SettingsSection
           variant="destructive"
           title="Leave Workspace"
-          description="You and your Agents lose access to its Projects immediately, and active Leases held there end. Its last owner cannot leave it."
+          description="You and your Agents lose access to its Projects immediately, and active Leases held there end. Its last owner makes another Member an owner first."
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted-foreground">
@@ -603,7 +698,7 @@ function WorkspaceSettingsTab({ workspace }: { workspace: ListedWorkspace }) {
                 "aria-label": `Leave ${workspace.name}`,
               }}
               title={`Leave ${workspace.name}?`}
-              description="You and your Agents stop reaching its Projects at once, and the Leases your Agents hold there end. Joining it again takes a new invitation. Its last owner cannot leave it."
+              description="You and your Agents stop reaching its Projects at once, and the Leases your Agents hold there end. Joining it again takes a new invitation. Its last owner makes another Member an owner first."
               submit="Leave the Workspace"
               destructive
               onSubmit={() => outcomeOf(change(`/auth/workspaces/${workspace.id}/leave`, {}))}
