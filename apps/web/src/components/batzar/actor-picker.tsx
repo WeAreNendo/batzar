@@ -13,6 +13,8 @@ export interface ActorPickerProps {
   readonly actors: ReadonlyArray<Actor>;
   /** The identifiers chosen at first, separated by spaces, commas or new lines. */
   readonly defaultValue?: string;
+  /** The identifiers chosen, where the page around it keeps them, as told by `onChosen`. */
+  readonly value?: ReadonlyArray<string>;
   /** Takes one Actor only: another replaces it. */
   readonly single?: boolean;
   readonly required?: boolean;
@@ -43,6 +45,7 @@ export function ActorPicker({
   name,
   actors,
   defaultValue = "",
+  value,
   single = false,
   required = false,
   invalid = false,
@@ -55,6 +58,7 @@ export function ActorPicker({
       id={id}
       items={actors.filter((actor) => actor.name !== undefined)}
       defaultChosen={identifiersIn(defaultValue).map((each) => actorOf(each, actors))}
+      chosen={value?.map((each) => actorOf(each, actors))}
       nameOf={actorName}
       answersTo={answersTo}
       mark={(actor) => <ActorMark actor={actor} />}
