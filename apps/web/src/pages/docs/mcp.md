@@ -7,7 +7,7 @@ description: The address of Batzar's MCP server, how to connect a client to it, 
 
 # The MCP server
 
-This page describes the MCP server of the API 0.11.0, at `https://api.batzar.io/mcp`. It offers what the command line does, to clients that run no command.
+This page describes the MCP server of the API 0.12.0, at `https://api.batzar.io/mcp`. It offers what the command line does, to clients that run no command.
 
 ## Tools
 
