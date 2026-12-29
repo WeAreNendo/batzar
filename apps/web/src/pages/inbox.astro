@@ -1,195 +1,155 @@
 ---
 import { env } from "cloudflare:workers";
-import { InboxIcon, MailIcon } from "lucide-react";
+import { ArrowLeftIcon, InboxIcon } from "lucide-react";
 import { apiOf } from "../api.ts";
 import { readInboxEmail } from "../auth/account.ts";
-import {
-  InboxPage,
-  mayReply,
-  rowsOf,
-  showItems,
-} from "../auth/inbox.ts";
-import type { ShownItem } from "../auth/inbox.ts";
-import { readAsOwner } from "../auth/projects.ts";
-import { ownerNamesOf } from "../auth/names.ts";
+import { settleRow } from "../auth/attention.ts";
+import type { RowRefused } from "../auth/attention.ts";
+import { readInbox, rowsOf, showItems, threadOf, threadsOf } from "../auth/inbox.ts";
+import { ownerNamesOf, workspacesOf } from "../auth/names.ts";
 import { readSession, signedInHeaders } from "../auth/session.ts";
-import {
-  emptyValues,
-  handleItems,
-  identifierIn,
-  keyOf,
-  valuesAfter,
-  valuesOf,
-  writeMessage,
-} from "../auth/writes.ts";
-import type { WriteRefused } from "../auth/writes.ts";
-import InboxRow from "../components/InboxRow.astro";
+import AskWord from "../components/AskWord.astro";
+import InboxThreadRow from "../components/InboxThreadRow.astro";
+import OpenRow from "../components/OpenRow.astro";
 import Refusal from "../components/Refusal.astro";
 import Saved from "../components/Saved.astro";
 import { EmptyState } from "@/components/batzar/empty-state";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
+import { textLink } from "@/lib/styles";
 import { cn } from "@/lib/utils";
 import AppPage from "../layouts/AppPage.astro";
 
-// Rendered for each request: what awaits the signed-in Owner across their Projects, read with
-// `GET /auth/inbox` and grouped by decision urgency (`03 C Urgency Buckets`). Every known API
-// kind and unknown future kind routes into one of four ordered buckets, with one row for each Thread
-// or Task, which expands in place to be read and answered.
+// Rendered for each request: what awaits the signed-in Owner across their Projects, one row for
+// each Thread or Task, in the order and the words of Home (#412). Wide, the list is beside the
+// Thread shown, the most urgent one until another is chosen; narrower, the page is the list, then
+// the Thread chosen. The address names it (`?thread=`), so that each row is a plain link. The list
+// is made from the items alone: only the Thread shown is read in its Project.
 export const prerender = false;
 
-const signedIn = await readSession(apiOf(env, Astro.request), Astro.request);
+const api = apiOf(env, Astro.request);
+const signedIn = await readSession(api, Astro.request);
 if (signedIn === undefined) {
   return Astro.redirect(`/sign-in?next=${encodeURIComponent(Astro.url.pathname)}`, 303);
 }
 signedInHeaders(Astro.response.headers, signedIn.setCookies);
 const ownerId = signedIn.session.owner.id;
 
-let refused: WriteRefused | undefined;
-/** The reply the API refused, which its row shows again. */
-let reply: { to: string; body: string; key: string; refused: WriteRefused } | undefined;
+// What the Thread shown sent: an answer, an acknowledgement or "Mark handled".
+let failed: RowRefused | undefined;
 if (Astro.request.method === "POST") {
-  const form = await Astro.request.formData();
-  const key = keyOf(form);
-  if (form.get("intent") === "reply") {
-    const values = { ...emptyValues, body: valuesOf(form).body };
-    const to = identifierIn(form.get("replies_to"));
-    const written = await writeMessage(apiOf(env, Astro.request), Astro.request, {
-      projectId: identifierIn(form.get("project_id")),
-      threadId: identifierIn(form.get("thread_id")),
-      key,
-      values,
-      repliesTo: to,
-    });
-    if (written.ok) {
-      return Astro.redirect("/inbox?replied", 303);
-    }
-    refused = written.refused;
-    reply = { to, body: valuesAfter(refused, values).body, key, refused };
-  } else {
-    const ids = form.getAll("item_id").map(identifierIn);
-    refused = await handleItems(
-      apiOf(env, Astro.request),
-      Astro.request,
-      ids.length === 0 ? ["missing"] : ids,
-      key,
-    );
-    if (refused === undefined) {
-      return Astro.redirect("/inbox", 303);
-    }
+  const done = await settleRow(api, Astro.request, await Astro.request.formData(), "/inbox");
+  if ("goTo" in done) {
+    return Astro.redirect(done.goTo, 303);
   }
-  Astro.response.status = refused.status;
+  failed = done;
+  Astro.response.status = failed.refused.status;
 }
 
-const token = Astro.url.searchParams.get("page_token");
-const query = new URLSearchParams({ limit: "50" });
-if (token !== null) {
-  query.set("page_token", token);
-}
-const api = apiOf(env, Astro.request);
-const [page, digest, names] = await Promise.all([
-  readAsOwner(api, Astro.request, `/auth/inbox?${query}`, InboxPage),
+const [inbox, digest, names, projectNames] = await Promise.all([
+  readInbox(api, Astro.request),
   readInboxEmail(api, Astro.request).catch(() => undefined),
   ownerNamesOf(api, Astro.request),
+  workspacesOf(api, Astro.request)
+    .then(
+      (workspaces) =>
+        new Map(
+          workspaces.flatMap(({ projects }) => projects.map(({ id, name }) => [id, name] as const)),
+        ),
+    )
+    .catch(() => new Map<string, string>()),
 ]);
-const resolvedPage = page ?? { items: [], next_page: null };
-const shown = await showItems(api, Astro.request, resolvedPage.items);
-// A refused reply is explained in its row, unless its Message left the Inbox meanwhile.
-const replyShown = shown.some((each) => mayReply(each, ownerId) && each.message?.id === reply?.to);
+const threads = threadsOf(inbox?.items ?? [], ownerId);
 
-const urgentKinds = new Set(["ack_required", "review_unmet"]);
-const decisionKinds = new Set([
-  "review_requested",
-  "addressed",
-  "task_ready",
-  "task_reviewed",
-  "task_landed",
-]);
-const leaseKinds = new Set(["lease_expiring", "lease_lapsed"]);
+const { searchParams } = Astro.url;
+const asked = searchParams.get("thread");
+const answered = searchParams.get("answered");
+const handled = searchParams.get("handled");
+// The Thread the Owner is on, which a narrow screen shows alone: the one whose write was refused, or
+// the one of the address.
+const chosen =
+  failed === undefined
+    ? threads.find(({ first }) => first.thread_id === asked)
+    : threads.find(({ first }) => threadOf(first) === failed.thread);
+const gone = failed === undefined && asked !== null && chosen === undefined;
+// Otherwise a wide screen shows the one after the Thread just settled, or the most urgent.
+const shown =
+  chosen ??
+  threads.find(({ first }) => first.thread_id === (answered ?? handled)) ??
+  threads[0];
+const following = shown === undefined ? undefined : (threads[threads.indexOf(shown) + 1] ?? threads[0]);
+const next = following === shown ? undefined : following?.first.thread_id;
+const [row] = shown === undefined ? [] : rowsOf(await showItems(api, Astro.request, [...shown.items]));
 
-const buckets: ReadonlyArray<{
-  readonly title: string;
-  readonly tone: string;
-  readonly items: Array<ShownItem>;
-}> = [
-  {
-    title: "Requires immediate acknowledgement",
-    tone: "border-destructive/30",
-    items: shown.filter(({ item }) => urgentKinds.has(item.kind)),
-  },
-  {
-    title: "Decisions, Reviews & Addressed",
-    tone: "border-info/30",
-    items: shown.filter(({ item }) => decisionKinds.has(item.kind)),
-  },
-  {
-    title: "Lease notices",
-    tone: "border-lease/30",
-    items: shown.filter(({ item }) => leaseKinds.has(item.kind)),
-  },
-  {
-    title: "Other updates",
-    tone: "border-border",
-    items: shown.filter(
-      ({ item }) =>
-        !urgentKinds.has(item.kind) &&
-        !decisionKinds.has(item.kind) &&
-        !leaseKinds.has(item.kind),
-    ),
-  },
-];
+const title =
+  row === undefined
+    ? ""
+    : (row.first.title ?? row.first.item.thread_title ?? row.first.item.thread_id);
 
-function formatDigestDelay(minutes: number): string {
-  if (minutes < 60) {
-    return `${minutes} min`;
-  }
-  const hours = Math.round(minutes / 60);
-  return `${hours} h`;
+function delayOf(minutes: number): string {
+  return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
 }
 ---
 
-<AppPage title="Your Inbox" maxWidth="max-w-5xl">
-  <Fragment slot="lead">
-    <p>
-      Grouped by decision urgency so blockers and acknowledgements surface above notices. An item
-      leaves once handled or settled.
-    </p>
-  </Fragment>
+<AppPage
+  title={chosen === undefined ? "Your Inbox" : `${title} – Your Inbox`}
+  heading="Your Inbox"
+  maxWidth="max-w-6xl"
+  headerClass={chosen === undefined ? undefined : "max-lg:sr-only"}
+>
   {
-    digest !== undefined && shown.length > 0 && (
+    threads.length > 0 && (
+      <Fragment slot="lead">
+        <p>
+          {threads.length === 1
+            ? "1 Thread awaits you."
+            : `${threads.length} Threads await you, the most urgent first.`}
+        </p>
+      </Fragment>
+    )
+  }
+  {
+    digest !== undefined && threads.length > 0 && (
       <Fragment slot="actions">
         <a
           href="/account#inbox-email"
-          class={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}
+          class={cn(
+            "inline-flex items-center rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground hover:underline hover:underline-offset-4 focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11",
+            // Out of sight, it would still take the focus.
+            chosen !== undefined && "max-lg:hidden",
+          )}
         >
-          <MailIcon data-icon="inline-start" className="text-muted-foreground" />
-          <span>
-            Email digest:{" "}
-            {digest.enabled ? `${formatDigestDelay(digest.delay_minutes)} delay` : "Off"}
-          </span>
+          {digest.enabled ? `Emails: after ${delayOf(digest.delay_minutes)}` : "Emails: off"}
         </a>
       </Fragment>
     )
   }
 
   {
-    refused === undefined && Astro.url.searchParams.has("replied") && (
+    failed === undefined && (answered !== null || handled !== null) && (
       <div class="mt-6">
-        <Saved>Your reply is sent.</Saved>
+        <Saved>{answered === null ? "Marked handled." : "Your answer is sent."}</Saved>
       </div>
     )
   }
   {
-    refused !== undefined && !replyShown && (
+    gone && (
+      <p role="status" class="mt-6 rounded-lg border px-3 py-2 text-sm text-muted-foreground">
+        That Thread no longer awaits you.
+      </p>
+    )
+  }
+  {
+    failed !== undefined && chosen === undefined && (
       <div class="mt-6">
-        <Refusal refused={refused} />
+        <Refusal refused={failed.refused} />
       </div>
     )
   }
 
-  <div class="mt-6">
-    {
-      shown.length === 0 ? (
+  {
+    shown === undefined || row === undefined ? (
+      <div class="mt-6">
         <EmptyState
           icon={InboxIcon}
           title="Nothing awaits you"
@@ -199,56 +159,96 @@ function formatDigestDelay(minutes: number): string {
             Your Projects
           </a>
         </EmptyState>
-      ) : (
-        <div class="grid gap-8">
-          {buckets.map((bucket) =>
-            bucket.items.length === 0 ? null : (
-              <section class="grid gap-3">
-                <div class="flex items-center justify-between gap-2">
-                  <h2 class="text-base font-semibold tracking-tight">{bucket.title}</h2>
+      </div>
+    ) : (
+      <>
+        {chosen !== undefined && (
+          <a
+            href="/inbox"
+            class={cn(textLink, "inline-flex items-center gap-1.5 text-sm lg:hidden pointer-coarse:min-h-11")}
+          >
+            <ArrowLeftIcon aria-hidden="true" className="size-4" />
+            {threads.length === 1 ? "Your Inbox" : `All ${threads.length} Threads`}
+          </a>
+        )}
+        <div
+          class:list={[
+            "grid overflow-clip rounded-xl border bg-card text-card-foreground lg:mt-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]",
+            chosen === undefined ? "mt-6" : "mt-2",
+          ]}
+        >
+          <nav
+            aria-label="Threads that await you"
+            data-threads
+            class:list={[
+              "lg:sticky lg:top-0 lg:max-h-svh lg:self-start lg:overflow-y-auto",
+              chosen !== undefined && "max-lg:hidden",
+            ]}
+          >
+            <ul class="divide-y">
+              {threads.map((thread) => (
+                <InboxThreadRow
+                  thread={thread}
+                  ownerId={ownerId}
+                  names={names}
+                  project={projectNames.get(thread.first.project_id)}
+                  shown={thread === shown}
+                />
+              ))}
+            </ul>
+          </nav>
+          <section
+            aria-labelledby="thread"
+            data-open
+            class:list={[
+              "group/row min-w-0 lg:border-l",
+              chosen === undefined && "max-lg:hidden",
+            ]}
+          >
+            <div class="grid gap-1 px-4 pt-4 pb-2">
+              <p class="flex items-center gap-2 text-sm">
+                <AskWord item={shown.first} ownerId={ownerId} />
+                {shown.items.length > 1 && (
                   <Badge variant="outline" className="tabular-nums">
-                    {bucket.items.length}
+                    {shown.items.length} items
                   </Badge>
-                </div>
-                <ol
-                  class={cn(
-                    "items divide-y overflow-hidden rounded-xl border bg-card text-card-foreground",
-                    bucket.tone,
-                  )}
-                >
-                  {rowsOf(bucket.items).map((row) => (
-                    <InboxRow
-                      row={row}
-                      ownerId={ownerId}
-                      names={names}
-                      reply={row.messages.some(({ message }) => message.id === reply?.to) ? reply : undefined}
-                    />
-                  ))}
-                </ol>
-              </section>
-            ),
-          )}
+                )}
+              </p>
+              {/* The rows lead to it, so that it takes the focus. */}
+              <h2
+                id="thread"
+                tabindex="-1"
+                class="scroll-mt-28 text-lg font-semibold tracking-tight wrap-anywhere outline-none"
+              >
+                {title}
+              </h2>
+            </div>
+            <OpenRow row={row} ownerId={ownerId} names={names} next={next} failed={failed} />
+          </section>
         </div>
-      )
-    }
-  </div>
+      </>
+    )
+  }
 
   {
-    resolvedPage.next_page !== null && (
-      <p class="mt-6">
-        <a
-          href={`?page_token=${encodeURIComponent(resolvedPage.next_page)}`}
-          class={cn(buttonVariants({ variant: "outline" }))}
-        >
-          Later items
-        </a>
+    inbox?.more === true && (
+      <p class="mt-3 text-sm text-muted-foreground">
+        More awaits you than this page reads at once: what is newer shows once you settle some of
+        these.
       </p>
     )
   }
 </AppPage>
 
 <script>
-  import { expandRows } from "@/lib/expand-rows";
-
-  expandRows(document);
+  // Some browsers scroll to the title a row leads to without giving it the focus.
+  if (location.hash === "#thread") {
+    document.querySelector<HTMLElement>("#thread")?.focus({ preventScroll: true });
+  }
+  // In a list longer than the screen, the row of the Thread shown stays in sight.
+  const list = document.querySelector<HTMLElement>("[data-threads]");
+  const shown = list?.querySelector<HTMLElement>("[data-shown]");
+  if (list && shown) {
+    list.scrollTop = shown.offsetTop - (list.clientHeight - shown.offsetHeight) / 2;
+  }
 </script>

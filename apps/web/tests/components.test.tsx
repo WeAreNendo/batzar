@@ -939,55 +939,7 @@ describe("the forms that write a Message", () => {
 });
 
 describe("the rows of the Inbox", () => {
-  test("expand with Enter, with the focus in the reply, and collapse again", async () => {
-    const user = userEvent.setup();
-    render(
-      <ol>
-        <li data-row="">
-          <a data-expand="" href="#thread">
-            Which bundler?
-          </a>
-          <div data-panel="" id="panel">
-            <textarea aria-label="Reply" />
-          </div>
-        </li>
-        <li data-row="">
-          <a data-expand="" href="#task">
-            Write the docs
-          </a>
-          <div data-panel="" id="other">
-            <p>Done.</p>
-          </div>
-        </li>
-      </ol>,
-    );
-    expandRows(document);
-    const title = screen.getByRole("link", { name: "Which bundler?" });
-    const row = title.closest("li");
-    expect(title.getAttribute("aria-expanded")).toBe("false");
-    expect(title.getAttribute("aria-controls")).toBe("panel");
-
-    await user.tab();
-    await user.keyboard("{Enter}");
-    expect(row?.dataset.open).toBe("");
-    expect(title.getAttribute("aria-expanded")).toBe("true");
-    expect(document.activeElement).toBe(screen.getByLabelText("Reply"));
-    expect(globalThis.location.hash).toBe("");
-    // The other rows stay as they were.
-    expect(document.querySelectorAll("[data-open]")).toHaveLength(1);
-
-    await user.click(title);
-    expect(row?.dataset.open).toBeUndefined();
-    expect(title.getAttribute("aria-expanded")).toBe("false");
-
-    // Asked for in a new tab, it stays the link it is.
-    await user.keyboard("{Meta>}");
-    await user.click(title);
-    await user.keyboard("{/Meta}");
-    expect(row?.dataset.open).toBeUndefined();
-  });
-
-  test("expand one at a time on Home, with the focus left on the title", async () => {
+  test("expand one at a time, with the focus left on the title", async () => {
     const user = userEvent.setup();
     const scrolled = vi.fn<() => void>();
     Element.prototype.scrollIntoView = scrolled;
@@ -1011,7 +963,7 @@ describe("the rows of the Inbox", () => {
         </li>
       </ul>,
     );
-    expandRows(document, { one: true });
+    expandRows(document);
     const first = screen.getByRole("link", { name: "Which bundler?" });
     const second = screen.getByRole("link", { name: "Write the docs" });
     expect(first.getAttribute("aria-expanded")).toBe("true");
@@ -1026,6 +978,15 @@ describe("the rows of the Inbox", () => {
     expect(scrolled).toHaveBeenCalledOnce();
 
     await user.keyboard("{Enter}");
+    expect(document.querySelectorAll("[data-open]")).toHaveLength(0);
+    expect(second.getAttribute("aria-expanded")).toBe("false");
+    expect(second.getAttribute("aria-controls")).toBe("other");
+    expect(globalThis.location.hash).toBe("");
+
+    // Asked for in a new tab, it stays the link it is.
+    await user.keyboard("{Meta>}");
+    await user.click(second);
+    await user.keyboard("{/Meta}");
     expect(document.querySelectorAll("[data-open]")).toHaveLength(0);
   });
 });

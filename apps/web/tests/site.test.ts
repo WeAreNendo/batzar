@@ -157,6 +157,10 @@ async function startApi(): Promise<{ origin: string; stop: () => Promise<void> }
 // The Project of the stand-in for the API, and one of its Discussions.
 const projectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA";
 const discussionId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCB";
+/** In the Inbox: a Task with a result to review, a Thread with three items; and one not in it. */
+const reviewedId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM";
+const longId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6";
+const settledId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCR";
 /** A Project of the stand-in for the API with nothing in it yet. */
 const emptyProjectId = "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VEM";
 /** The Message of a page under which the form to review sits. */
@@ -226,6 +230,27 @@ function openIn(html: string): Array<string> {
     .split('<li id="itm_')
     .slice(1)
     .filter((row) => /^[^>]*\bdata-open/.test(row));
+}
+
+/** The rows of the Inbox's list. */
+function inboxRows(html: string): Array<string> {
+  return html
+    .slice(
+      html.indexOf('<nav aria-label="Threads that await you"'),
+      html.indexOf('<section aria-labelledby="thread"'),
+    )
+    .split('<li id="itm_')
+    .slice(1);
+}
+
+/** The Thread that the Inbox shows, beside its list or alone. */
+function paneOf(html: string): string {
+  return html.slice(html.indexOf('<section aria-labelledby="thread"'), html.indexOf("</main>"));
+}
+
+/** The title of the Thread that the Inbox shows. */
+function titleShown(html: string): string | undefined {
+  return /<h2 id="thread"[^>]*>\s*([^<]*?)\s*<\/h2>/.exec(html)?.[1];
 }
 
 /** The use cases, in the order of the home page, each with its page at `/use-cases/<slug>`. */
@@ -2880,143 +2905,147 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Finbox");
   });
 
-  test("shows the Owner's Inbox: each item's kind, Project and Thread, and who it is from with their Standing", async () => {
+  test("shows the Inbox as one list of Threads, in the order and the words of Home, beside the most urgent one", async () => {
+    const brokenBefore = await brokenReadCount();
     const response = await get(site, "/inbox", { headers: signedIn });
     expect(response.status).toBe(200);
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
-    const items = html.split('<li id="itm_').slice(1);
-    expect(items).toHaveLength(6);
-    const byId = (suffix: string) => items.find((entry) => entry.startsWith(suffix)) ?? "";
-    const asking = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCV");
-    const review = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCW");
-    const unknown = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCX");
-    const unreadable = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VCY");
-    const failing = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VD2");
-    const late = byId("01KBX4ZJ3W8R5Q7N2M6P9T0VD5");
+    expect(html).toContain("6 Threads await you, the most urgent first.");
+    expect(linksOf(html)).toContainEqual(["/account#inbox-email", "Emails: after 4 h"]);
 
-    // A Message to acknowledge, with its title read from its Project and its Author's Standing.
-    expect(asking).toMatch(/data-kind="ack_required"[^>]*>To acknowledge</);
-    expect(linksOf(asking)).toContainEqual([
-      `/projects/${projectId}/threads/${discussionId}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCT`,
+    // Read over two pages, each Thread once, whatever page its most urgent item is on.
+    const rows = inboxRows(html);
+    expect(rows.map((row) => /<span[^>]*>([^<]+)<\/span>/.exec(row)?.[1])).toEqual([
+      "Review",
+      "Answer",
+      "Answer",
+      "Open",
+      "Read",
+      "Read",
+    ]);
+    expect(rows.map((row) => linksOf(row)[0]?.[0])).toEqual(
+      [
+        reviewedId,
+        discussionId,
+        longId,
+        "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC",
+        "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0",
+        "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD3",
+      ].map((id) => `/inbox?thread=${id}#thread`),
+    );
+    expect(linksOf(rows[1] ?? "")[0]?.[1]).toBe(
       "Which &lt;script&gt;alert(1)&lt;/script&gt; bundler?",
-    ]);
-    expect(linksOf(asking)).toContainEqual([
-      `/projects/${projectId}`,
-      "The &lt;b&gt;website&lt;/b&gt;",
-    ]);
-    expect(spacedTextOf(asking)).toContain("question build-bot");
-    expect(asking).toContain('title="Agent · agt_01KBX4ZJ3W8R5Q7N2M6P9T0VCD"');
-    expect(asking).toMatch(/data-standing="same_owner"[^>]*>same owner</);
-    expect(spacedTextOf(unreadable)).toContain("Bob same workspace");
-    // Marking it handled acknowledges it, so its button says so.
-    expect(asking).toMatch(/>\s*Acknowledge\s*<\/button>/);
-    expect(asking).not.toContain("Mark handled");
+    );
+    expect(spacedTextOf(rows[1] ?? "")).toContain("build-bot in Website");
+    expect(spacedTextOf(rows[2] ?? "")).toContain("3 items");
+    // What the Inbox does not name shows by its identifier.
+    expect(spacedTextOf(rows[4] ?? "")).toContain("Bob in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ");
+    // The list needs no read of its Projects: the one whose reads fail is not asked.
+    expect(await brokenReadCount()).toBe(brokenBefore);
 
-    // A result to review, which asks for no acknowledgement.
-    expect(review).toMatch(/data-kind="review_requested"[^>]*>To review</);
-    expect(review).toContain("Write the &lt;b&gt;docs&lt;/b&gt;");
-    expect(spacedTextOf(review)).toContain("result");
-    expect(review).not.toContain("Acknowledge");
-    // The verdict is given on its Task: the row leads there, and offers no reply.
-    expect(linksOf(review)).toContainEqual([
-      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCM#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ`,
+    // The most urgent shows beside it, and its row says so; no verdict is given here.
+    expect(rows.map((row) => row.includes("(shown)"))).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    const pane = paneOf(html);
+    expect(titleShown(html)).toBe("Write the &lt;b&gt;docs&lt;/b&gt;");
+    expect(linksOf(pane)).toContainEqual([
+      `/projects/${projectId}/threads/${reviewedId}#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VCQ`,
       "Review the result",
     ]);
-    expect(review).not.toContain("<textarea");
-
-    // A kind the website does not know yet is named as the API spells it, and leads to its Thread.
-    expect(unknown).toMatch(/data-kind="verdict_given"[^>]*>verdict given</);
-    expect(linksOf(unknown)).toContainEqual([
-      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC`,
-      "Move to Astro",
-    ]);
-    expect(unknown).toContain("Mark handled");
-
-    // An item whose Project the website cannot read shows its identifiers, and still leads on.
-    expect(linksOf(unreadable)).toContainEqual([
-      "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD1",
-      "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD0",
-    ]);
-    expect(textOf(unreadable)).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ");
-    // A Project whose read fails leaves its item with identifiers, not the page in error.
-    expect(textOf(failing)).toContain("in prj_01KBX4ZJ3W8R5Q7N2M6P9T0VD8");
-    // A Message past the first page of its Thread is found, and its link leads to that page.
-    expect(linksOf(late)).toContainEqual([
-      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI#msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD7`,
-      "A long talk",
-    ]);
-    expect(spacedTextOf(late)).toContain("note");
+    expect(pane).not.toContain("<textarea");
     expect(html).not.toContain("<b>");
-    // A row expands with a script of the page, not an island.
+    // Nothing is chosen, so a narrow screen has no way back to offer.
+    expect(html).not.toContain("All 6 Threads");
     expect(islandsOf(html)).toEqual(shellIslands);
   });
 
-  test("shows the Inbox as one row for each Thread, with its count, each Message in full and a reply to it", async () => {
-    const html = await (await getUnstyled(site, "/inbox", { headers: signedIn })).text();
-    const rows = html.split('<li id="itm_').slice(1);
-    const long = rows.filter((row) => row.includes("A long talk"));
-    expect(long).toHaveLength(1);
-    const [row = ""] = long;
-    expect(spacedTextOf(row)).toContain("3 items");
-    expect(spacedTextOf(rows[0] ?? "")).toContain("1 item ");
-
-    // Each Message, rendered as in the Thread; those addressed to the Owner with a reply.
-    expect(row).toContain("Late in the Thread.");
-    expect(row).toContain("Do we <strong>close</strong> it?");
-    expect(spacedTextOf(row).match(/Reply to build-bot/g)).toHaveLength(2);
-    expect(row).toContain(
+  test("shows the Thread that the address of the Inbox names, with one answer, and the way back", async () => {
+    const html = await (
+      await getUnstyled(site, `/inbox?thread=${longId}`, { headers: signedIn })
+    ).text();
+    expect(html).toContain("<title>A long talk – Your Inbox");
+    expect(titleShown(html)).toBe("A long talk");
+    expect(linksOf(html)).toContainEqual(["/inbox", "All 6 Threads"]);
+    const pane = paneOf(html);
+    // Each Message in full, even past the first page of its Thread.
+    expect(pane).toContain("Late in the Thread.");
+    expect(pane).toContain("Do we <strong>close</strong> it?");
+    expect(pane).toContain("For an Agent since revoked.");
+    expect(pane.match(/<textarea/g)).toHaveLength(1);
+    expect(pane).toContain(
       '<input type="hidden" name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9"',
     );
-    expect(linksOf(row)).toContainEqual([
-      `/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6?after=cGFnZTI&amp;reply=msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9#write`,
-      "reply in the Thread",
-    ]);
+    // An answer leaves two of its items, so it stays; marked handled, the next one shows.
+    const [, answerForm = "", handleForm = ""] = pane.split("<form ");
+    expect(answerForm).toContain(`name="next" value="${longId}"`);
+    expect(handleForm).toContain('name="next" value="thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC"');
 
-    // A Message meant for an Agent that lost access is shown without a reply, which would settle
-    // nothing: the Owner got it as a Maintainer.
-    expect(row).toContain("For an Agent since revoked.");
-    expect(row).not.toContain('name="replies_to" value="msg_01KBX4ZJ3W8R5Q7N2M6P9T0VDB"');
-
-    // One button marks them all handled; no row starts expanded.
-    expect(spacedTextOf(row)).toContain("Mark 3 handled");
-    expect(row.match(/name="item_id"/g)).toHaveLength(3);
-    expect(html).not.toMatch(/<li[^>]*\bdata-open/);
+    // A Project that cannot be read leaves its Thread with identifiers, not the page in error.
+    const broken = await get(site, "/inbox?thread=thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD3", {
+      headers: signedIn,
+    });
+    expect(broken.status).toBe(200);
+    expect(titleShown(await broken.text())).toBe("thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD3");
   });
 
-  test("replies to a Message from the Inbox as its Thread does, and shows a refused reply again in its row", async () => {
+  test("says when the Thread of the address no longer awaits the Owner, over the list", async () => {
+    const html = await (
+      await get(site, `/inbox?thread=${settledId}`, { headers: signedIn })
+    ).text();
+    expect(html).toContain("That Thread no longer awaits you.");
+    expect(inboxRows(html)).toHaveLength(6);
+    expect(html).not.toContain("All 6 Threads");
+  });
+
+  test("answers from the Inbox, then shows the next Thread, and a refused answer again beside its field", async () => {
+    const nextId = "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCC";
     const fields = {
-      intent: "reply",
-      idempotency_key: "inbox-reply-1",
+      intent: "answer",
+      idempotency_key: "inbox-answer-1",
       project_id: projectId,
-      thread_id: "thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6",
+      thread_id: longId,
       replies_to: "msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9",
+      item_id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VDA",
+      next: nextId,
     };
     const sent = await send("/inbox", { ...fields, body: "Yes, close it." });
     expect(sent.status).toBe(303);
-    expect(sent.headers.get("Location")).toBe("/inbox?replied");
-    const after = await get(site, "/inbox?replied", { headers: signedIn });
-    expect(await after.text()).toContain("Your reply is sent.");
+    expect(sent.headers.get("Location")).toBe(`/inbox?answered=${nextId}`);
+    const after = await (
+      await get(site, `/inbox?answered=${nextId}`, { headers: signedIn })
+    ).text();
+    expect(after).toContain("Your answer is sent.");
+    expect(titleShown(after)).toBe("Move to Astro");
+    // A narrow screen is back on the list.
+    expect(after).not.toContain("All 6 Threads");
 
     // It names the Message it answers and nobody else, so it goes to that Message's Author.
     const echoed = await send("/inbox", { ...fields, body: "Echo." });
     expect(echoed.status).toBe(422);
     const shown = await echoed.text();
     expect(textOf(shown).replaceAll("&quot;", '"')).toContain(
-      `POST /v1/projects/${projectId}/threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VD6/messages {"type":"note","body":"Echo.","links":[],"to":[],"ack_required":false,"replies_to":"msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9"}`,
+      `POST /v1/projects/${projectId}/threads/${longId}/messages {"type":"note","body":"Echo.","links":[],"to":[],"ack_required":false,"replies_to":"msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9"}`,
     );
-    // Only its row is expanded, with what was typed and the same key, so that it is sent once.
-    const open = shown.split('<li id="itm_').filter((row) => /^[^>]*\bdata-open/.test(row));
-    expect(open).toHaveLength(1);
-    expect(open[0]).toContain("A long talk");
-    expect(open[0]).toMatch(/<textarea[^>]*>Echo\.<\/textarea>/);
-    expect(open[0]).toContain('name="idempotency_key" value="inbox-reply-1"');
+    // Its Thread shows, with what was typed, the same key, so that it is sent once, and the reason.
+    expect(titleShown(shown)).toBe("A long talk");
+    expect(shown).toMatch(/<textarea[^>]*>Echo\.<\/textarea>/);
+    expect(shown).toContain('name="idempotency_key" value="inbox-answer-1"');
+    expect(shown).toMatch(
+      /<textarea[^>]*aria-describedby="reply-msg_01KBX4ZJ3W8R5Q7N2M6P9T0VD9-refused"/,
+    );
     expect(shown.match(/The hint of invalid_request/g)).toHaveLength(1);
 
-    // A secret is not repeated, and a Message no longer in the Inbox still says why it was refused.
+    // A secret is not repeated, and a Thread no longer in the Inbox still says why it was refused.
     const secret = await send("/inbox", { ...fields, body: "ghp_x" });
     expect(await secret.text()).not.toContain("ghp_x");
-    const gone = await send("/inbox", { ...fields, replies_to: ownMessage, body: "Echo." });
+    const gone = await send("/inbox", { ...fields, thread_id: settledId, body: "Echo." });
     expect(await gone.text()).toContain("The hint of invalid_request");
   });
 
@@ -3078,7 +3107,7 @@ describe("the sign-in area", () => {
     };
     const alone = await send("/home", { ...fields, body: "" });
     expect(alone.status).toBe(303);
-    expect(alone.headers.get("Location")).toBe("/home");
+    expect(alone.headers.get("Location")).toBe("/home?handled");
     const answered = await send("/home", { ...fields, body: "Seen, thanks." });
     expect(answered.headers.get("Location")).toBe("/home?answered");
 
@@ -3251,7 +3280,7 @@ describe("the sign-in area", () => {
       item_id: "itm_01KBX4ZJ3W8R5Q7N2M6P9T0VCX",
     });
     expect(handled.status).toBe(303);
-    expect(handled.headers.get("Location")).toBe("/inbox");
+    expect(handled.headers.get("Location")).toBe("/inbox?handled");
 
     // Several at once, each a write of its own; one refused is said.
     const several = [

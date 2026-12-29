@@ -17,9 +17,8 @@ import {
   rowsShown,
 } from "../auth/home.ts";
 import {
-  askOf,
   awaitingOf,
-  byUrgency,
+  glanceOf,
   rankItems,
   readInbox,
   rowsOf,
@@ -65,7 +64,7 @@ const { owner } = signedIn.session;
 // What a row of the Inbox sent: an answer, an acknowledgement or "Mark handled" (#416).
 let failed: RowRefused | undefined;
 if (Astro.request.method === "POST") {
-  const done = await settleRow(api, Astro.request, await Astro.request.formData());
+  const done = await settleRow(api, Astro.request, await Astro.request.formData(), "/home");
   if ("goTo" in done) {
     return Astro.redirect(done.goTo, 303);
   }
@@ -112,10 +111,10 @@ const dashboard = guided
       // in their Projects (#380). The Inbox failing leaves its part empty, not the whole home in
       // error.
       readInbox(api, Astro.request)
-        .then(async (items) => {
-          const ranked = rankItems(items ?? [], owner.id, rowsShown, failed?.thread);
+        .then(async (inbox) => {
+          const ranked = rankItems(inbox?.items ?? [], owner.id, rowsShown, failed?.thread);
           const shown = await showItems(api, Astro.request, ranked.items);
-          return { rows: rowsOf(byUrgency(shown, owner.id)), more: ranked.more };
+          return { rows: rowsOf(shown), more: ranked.more };
         })
         .catch(() => undefined),
       ownerNamesOf(api, Astro.request),
@@ -128,15 +127,16 @@ const dashboard = guided
       agents: agentsAtWork(agentsPage.agents),
     }));
 const rows = dashboard?.rows ?? [];
-// The row that opens: the one whose write was refused, the one after the row just answered, or the
+// The row that opens: the one whose write was refused, the one after the row just settled, or the
 // first when it is urgent.
 const answered = Astro.url.searchParams.get("answered") ?? undefined;
+const after = answered ?? Astro.url.searchParams.get("handled") ?? undefined;
 const [firstRow] = rows;
 const failedRow = rows.find(({ first }) => threadOf(first.item) === failed?.thread);
 const openRow =
   failedRow ??
-  rows.find(({ first }) => first.item.thread_id === answered) ??
-  (firstRow !== undefined && askOf(firstRow.first, owner.id).urgency < 2 ? firstRow : undefined);
+  rows.find(({ first }) => first.item.thread_id === after) ??
+  (firstRow !== undefined && glanceOf(firstRow.first.item, owner.id).urgency < 2 ? firstRow : undefined);
 const firstName = owner.name.trim().split(/\s+/)[0] ?? "";
 const heading = guided
   ? firstName === ""
@@ -491,5 +491,5 @@ const awaitingLead =
 <script>
   import { expandRows } from "@/lib/expand-rows";
 
-  expandRows(document, { one: true });
+  expandRows(document);
 </script>

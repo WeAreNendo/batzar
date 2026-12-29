@@ -12,17 +12,17 @@ import {
 import type { WriteRefused } from "./writes.ts";
 
 /**
- * What an Owner sends from a row of "Needs your attention" on Home (#416): an answer, an
- * acknowledgement with an answer or not, or "Mark handled".
+ * What an Owner sends from a row of "Needs your attention" on Home (#416), or from the Thread the
+ * Inbox shows (#412): an answer, an acknowledgement with an answer or not, or "Mark handled".
  */
 
-/** What Home shows of a write that did not go through, in the row it came from. */
+/** What the page shows of a write that did not go through, with the Thread it is about. */
 export interface RowRefused {
   /** The Thread of the row, as `threadOf` names it. */
   readonly thread: string;
   readonly refused: WriteRefused;
-  /** Whether the answer went out before: only the rest of the row is left to settle. */
-  readonly answered: boolean;
+  /** Whether the answer was refused, went out before the rest was, or was not sent at all. */
+  readonly answer: "refused" | "sent" | "none";
   /** What was typed, with the key it was sent with, so that it makes one Message however often sent. */
   readonly body: string;
   readonly key: string;
@@ -40,14 +40,15 @@ function restRefused(refused?: WriteRefused): WriteRefused {
 }
 
 /**
- * Sends what `form` carries. Answers the address Home goes to once it is done, or what its row
- * shows. An answer goes first, then the items it settles: sent again after a failure in between,
+ * Sends what `form`, posted from `page`, carries. Answers the address to go to once it is done, with
+ * the Thread to show next, or what to show of the refusal. An answer goes first, then the items it settles: sent again after a failure in between,
  * its key makes the API answer with the Message already written, and only the items are left to do.
  */
 export async function settleRow(
   api: Api,
   request: Request,
   form: FormData,
+  page: "/home" | "/inbox",
 ): Promise<{ readonly goTo: string } | RowRefused> {
   const key = keyOf(form);
   const { body } = valuesOf(form);
@@ -56,6 +57,8 @@ export async function settleRow(
   const row = { thread: `${projectId}/${threadId}`, key };
   const items = form.getAll("item_id").map(identifierIn);
   const intent = form.get("intent");
+  const next = form.get("next");
+  const following = typeof next === "string" && isIdentifier(next) ? `=${next}` : "";
 
   // An acknowledgement goes with an answer only where the Owner typed one.
   if (intent === "answer" || (intent === "acknowledge" && body !== "")) {
@@ -69,22 +72,20 @@ export async function settleRow(
     });
     if (!written.ok) {
       const { refused } = written;
-      return { ...row, refused, answered: false, body: valuesAfter(refused, values).body };
+      return { ...row, refused, answer: "refused", body: valuesAfter(refused, values).body };
     }
     // Whatever keeps the items, even an API that no longer answers, the page says the answer is sent.
     const failed = await handleItems(api, request, items, `${key.slice(0, 200)}-handle`).catch(() =>
       restRefused(),
     );
     if (failed !== undefined) {
-      return { ...row, refused: restRefused(failed), answered: true, body: "" };
+      return { ...row, refused: restRefused(failed), answer: "sent", body: "" };
     }
-    // The next row opens in the place of the one that leaves.
-    const next = form.get("next");
-    return {
-      goTo: `/home?answered${typeof next === "string" && isIdentifier(next) ? `=${next}` : ""}`,
-    };
+    return { goTo: `${page}?answered${following}` };
   }
 
   const refused = await handleItems(api, request, items.length === 0 ? ["missing"] : items, key);
-  return refused === undefined ? { goTo: "/home" } : { ...row, refused, answered: false, body };
+  return refused === undefined
+    ? { goTo: `${page}?handled${following}` }
+    : { ...row, refused, answer: "none", body };
 }

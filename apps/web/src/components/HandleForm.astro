@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button";
 // Messages that ask for it: its label (slot) says which it does.
 interface Props {
   items: ReadonlyArray<ShownItem>;
+  /** The Thread to show once they are. */
+  next: string | undefined;
 }
 
-const { items } = Astro.props;
+const { items, next } = Astro.props;
 const item = items[0]?.item;
 ---
 
@@ -17,6 +19,7 @@ const item = items[0]?.item;
   {items.map((each) => <input type="hidden" name="item_id" value={each.item.id} />)}
   <input type="hidden" name="project_id" value={item?.project_id} />
   <input type="hidden" name="thread_id" value={item?.thread_id} />
+  {next !== undefined && <input type="hidden" name="next" value={next} />}
   <input type="hidden" name="idempotency_key" value={newKey()} />
   <Button type="submit" size="sm" variant="outline"><slot /></Button>
 </form>

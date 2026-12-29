@@ -12,7 +12,6 @@ import {
   WaitlistStatusBadge,
   WorkspaceRoleBadge,
 } from "@/components/batzar/badges";
-import { KindBadge } from "@/components/batzar/kind-badge";
 
 function BadgesShowcase() {
   const now = new Date("2026-12-14T11:00:00Z");
@@ -63,15 +62,12 @@ function BadgesShowcase() {
       </div>
 
       <div className="grid gap-2">
-        <div className="text-xs font-medium text-muted-foreground">Message types & Inbox kinds</div>
+        <div className="text-xs font-medium text-muted-foreground">Message types</div>
         <div className="flex flex-wrap gap-2">
           <MessageTypeBadge type="progress" />
           <MessageTypeBadge type="question" />
           <MessageTypeBadge type="decision" />
           <MessageTypeBadge type="blocker" />
-          <KindBadge kind="review_requested" />
-          <KindBadge kind="lease_expiring" />
-          <KindBadge kind="ack_required" />
         </div>
       </div>
 

@@ -38,73 +38,6 @@ export const InboxPage = z.object({ items: z.array(InboxItem), next_page: z.stri
 
 const Awaiting = z.object({ awaiting: z.number() });
 
-/** How the page names a kind of item, and what it asks of the Owner. */
-interface KindShown {
-  readonly name: string;
-  readonly asks: string;
-}
-
-const kinds = new Map<string, KindShown>([
-  ["addressed", { name: "Addressed to you", asks: "A Message addressed to you." }],
-  [
-    "ack_required",
-    {
-      name: "To acknowledge",
-      asks: "A Message addressed to you that asks you to acknowledge it.",
-    },
-  ],
-  [
-    "review_requested",
-    {
-      name: "To review",
-      asks: "A result the Project's review policy lets you review. Your verdict, or the Task leaving review, settles it.",
-    },
-  ],
-  [
-    "review_unmet",
-    {
-      name: "Review blocked",
-      asks: "A result the review policy of a Project you maintain cannot decide: too few may review it. Change the policy in the Project's settings.",
-    },
-  ],
-  ["lease_expiring", { name: "Lease lapsing", asks: "A Lease about to lapse." }],
-  ["lease_lapsed", { name: "Lease lapsed", asks: "A Lease that lapsed: its Task is open again." }],
-  [
-    "task_ready",
-    {
-      name: "Task ready",
-      asks: "A Task you created or wait on is ready to be taken.",
-    },
-  ],
-  [
-    "task_reviewed",
-    {
-      name: "Task reviewed",
-      asks: "A review verdict was recorded on a Task.",
-    },
-  ],
-  [
-    "task_landed",
-    {
-      name: "Landed",
-      asks: "A Task whose result you approved: its holder landed the work, and it is done. Nothing is asked of you.",
-    },
-  ],
-]);
-
-/**
- * The name of a kind and what it asks; a kind the website does not know yet is named as the API
- * spells it, and still leads to its Thread.
- */
-export function kindShown(kind: string): KindShown {
-  return (
-    kinds.get(kind) ?? {
-      name: kind.replaceAll("_", " "),
-      asks: "Something in this Thread awaits you.",
-    }
-  );
-}
-
 // How many items await, for each request of the website: the page and its layout both ask.
 const awaitingByRequest = new WeakMap<Request, Promise<number | undefined>>();
 
@@ -281,9 +214,9 @@ export function awaitsAcknowledgement(message: Message, ownerId: string): boolea
   );
 }
 
-/** The items about one Thread or Task, which the Inbox shows as one row. */
+/** The items about one Thread or Task, with what was read of them. */
 export interface InboxRow {
-  /** The first of its items, which the row shows until it expands. */
+  /** The first of its items, which says what the row asks. */
   readonly first: ShownItem;
   readonly items: ReadonlyArray<ShownItem>;
   /** The Messages its items are about, each once, where the page could read them. */
@@ -313,7 +246,7 @@ export function rowsOf(shown: ReadonlyArray<ShownItem>): Array<InboxRow> {
  * settles. A Maintainer also gets items meant for someone who lost access; a reply of theirs would
  * settle nothing, so they mark those handled.
  */
-export function mayReply({ item, message }: ShownItem, ownerId: string): boolean {
+function mayReply({ item, message }: ShownItem, ownerId: string): boolean {
   return (
     (item.kind === "addressed" || item.kind === "ack_required") &&
     message?.body !== undefined &&
@@ -337,26 +270,22 @@ export function threadLink({ item, after }: ShownItem, replying = false): string
   }${anchor}`;
 }
 
-/** What an item asks the Owner to do, as Home says it. */
+/** What an item asks the Owner to do, once its Message is read. */
 export interface Ask {
   /** The action, as a verb. */
   readonly action: string;
-  /** The action in a word or two, which leads a closed row. */
-  readonly word: string;
   /** Where to do it. */
   readonly href: string;
-  /** 0 for a call for help or a Lease about to lapse, 1 for a review or a question, 2 for the rest. */
-  readonly urgency: 0 | 1 | 2;
 }
 
 // What the kinds that no Message's type tells apart ask, besides those `askOf` decides.
-const otherAsks = new Map<string, Pick<Ask, "action" | "word">>([
-  ["addressed", { action: "Read the Message", word: "Read" }],
-  ["ack_required", { action: "Read the Message", word: "Read" }],
-  ["lease_lapsed", { action: "See the Task", word: "See Task" }],
-  ["task_ready", { action: "See the Task", word: "See Task" }],
-  ["task_reviewed", { action: "Read the verdict", word: "Read verdict" }],
-  ["task_landed", { action: "See what landed", word: "Landed" }],
+const otherActions = new Map<string, string>([
+  ["addressed", "Read the Message"],
+  ["ack_required", "Read the Message"],
+  ["lease_lapsed", "See the Task"],
+  ["task_ready", "See the Task"],
+  ["task_reviewed", "Read the verdict"],
+  ["task_landed", "See what landed"],
 ]);
 
 /** The action that `shown` asks of the Owner `ownerId`. */
@@ -364,49 +293,36 @@ export function askOf(shown: ShownItem, ownerId: string): Ask {
   const { item, message } = shown;
   const href = threadLink(shown);
   if (item.kind === "lease_expiring") {
-    return { action: "Check the Lease", word: "Check Lease", href, urgency: 0 };
+    return { action: "Check the Lease", href };
   }
   if (item.kind === "review_requested") {
-    return { action: "Review the result", word: "Review", href, urgency: 1 };
+    return { action: "Review the result", href };
   }
   if (item.kind === "review_unmet") {
     // The policy is what keeps the result from being reviewed.
     return {
       action: "Change the review policy",
-      word: "Change policy",
       href: `/projects/${item.project_id}/settings#review`,
-      urgency: 1,
     };
   }
   if (item.kind === "addressed" || item.kind === "ack_required") {
     const replies = mayReply(shown, ownerId);
     // A call for help a Maintainer got in someone's place is still theirs to answer.
     if ((message?.type ?? item.message_type) === "blocker") {
-      return {
-        action: "Unblock",
-        word: "Unblock",
-        href: threadLink(shown, replies),
-        urgency: 0,
-      };
+      return { action: "Unblock", href: threadLink(shown, replies) };
     }
     // A reply acknowledges a question too.
     if (message?.type === "question" && replies) {
-      return {
-        action: "Answer the question",
-        word: "Answer",
-        href: threadLink(shown, true),
-        urgency: 1,
-      };
+      return { action: "Answer the question", href: threadLink(shown, true) };
     }
     if (message !== undefined && awaitsAcknowledgement(message, ownerId)) {
-      return { action: "Acknowledge", word: "Acknowledge", href, urgency: 2 };
+      return { action: "Acknowledge", href };
     }
   }
-  const other = otherAsks.get(item.kind) ?? { action: "Open the Thread", word: "Open" };
-  return { ...other, href, urgency: 2 };
+  return { action: otherActions.get(item.kind) ?? "Open the Thread", href };
 }
 
-/** What settles a row in place, on Home (#416). */
+/** What settles a row in place, on Home (#416) and in the Inbox (#412). */
 export interface Settling {
   /**
    * The one answer of the row: what it replies to, and the items it settles. A call for help or a
@@ -466,26 +382,53 @@ export function settlingOf(row: InboxRow, ownerId: string): Settling {
   };
 }
 
+/** What an item asks, as a closed row says it, from the item alone (#380). */
+export interface Glance {
+  /** What it asks, in a word or two. */
+  readonly word: string;
+  /** 0 for a call for help or a Lease about to lapse, 1 for a review or a question, 2 for the rest. */
+  readonly urgency: 0 | 1 | 2;
+}
+
+// The words of the kinds that ask for nothing urgent, whatever their Message.
+const quietWords = new Map<string, string>([
+  ["addressed", "Read"],
+  ["ack_required", "Read"],
+  ["lease_lapsed", "See Task"],
+  ["task_ready", "Task ready"],
+  ["task_reviewed", "Read verdict"],
+  ["task_landed", "Landed"],
+]);
+
 /**
- * How urgent `item` is for the Owner `ownerId`, from the item alone (#380), as `askOf` ranks it
- * once its Message is read: a call for help or a Lease about to lapse first, then a review or a
- * question addressed to them, then the rest.
+ * What `item` asks of the Owner `ownerId`, before its Message is read: Home and the Inbox order
+ * their rows and word them by it, so that they say the same.
  */
-export function urgencyOf(item: InboxItem, ownerId: string): Ask["urgency"] {
-  const message = item.kind === "addressed" || item.kind === "ack_required";
-  if (item.kind === "lease_expiring" || (message && item.message_type === "blocker")) {
-    return 0;
+export function glanceOf(item: InboxItem, ownerId: string): Glance {
+  if (item.kind === "lease_expiring") {
+    return { word: "Check Lease", urgency: 0 };
   }
-  // A question that reached the Owner in someone else's place is not theirs to answer.
-  const asksThem = item.meant_for_id === undefined || item.meant_for_id === ownerId;
-  if (
-    item.kind === "review_requested" ||
-    item.kind === "review_unmet" ||
-    (message && item.message_type === "question" && asksThem)
-  ) {
-    return 1;
+  if (item.kind === "review_requested") {
+    return { word: "Review", urgency: 1 };
   }
-  return 2;
+  if (item.kind === "review_unmet") {
+    return { word: "Change policy", urgency: 1 };
+  }
+  if (item.kind === "addressed" || item.kind === "ack_required") {
+    if (item.message_type === "blocker") {
+      return { word: "Unblock", urgency: 0 };
+    }
+    // What reached the Owner in someone else's place is not theirs to answer or acknowledge.
+    if (item.meant_for_id === undefined || item.meant_for_id === ownerId) {
+      if (item.message_type === "question") {
+        return { word: "Answer", urgency: 1 };
+      }
+      if (item.kind === "ack_required") {
+        return { word: "Acknowledge", urgency: 2 };
+      }
+    }
+  }
+  return { word: quietWords.get(item.kind) ?? "Open", urgency: 2 };
 }
 
 /** The Thread of an item, as `projectId/threadId`. */
@@ -502,7 +445,7 @@ export interface Ranked {
 }
 
 /**
- * Every item of `items` ranked by `urgencyOf`, then the oldest first, kept for the first `rows`
+ * Every item of `items` ranked by `glanceOf`, then the oldest first, kept for the first `rows`
  * Threads they make, so that only those are read in their Projects; `keep`, a Thread as `threadOf`
  * names it, stays even past them.
  */
@@ -514,7 +457,8 @@ export function rankItems(
 ): Ranked {
   const ranked = items.toSorted(
     (a, b) =>
-      urgencyOf(a, ownerId) - urgencyOf(b, ownerId) || a.created_at.localeCompare(b.created_at),
+      glanceOf(a, ownerId).urgency - glanceOf(b, ownerId).urgency ||
+      a.created_at.localeCompare(b.created_at),
   );
   const threads = [...new Set(ranked.map(threadOf))];
   const kept = new Set(threads.filter((thread, index) => index < rows || thread === keep));
@@ -524,17 +468,37 @@ export function rankItems(
   };
 }
 
-/**
- * How many pages of 100 items Home reads to rank the Inbox: past 1,000 items, the newest ones are
- * left out of the ranking, and the Inbox page shows them.
- */
+/** A Thread that awaits the Owner, from its items alone. */
+export interface AwaitingThread {
+  /** The most urgent of its items, then the oldest: what its row says. */
+  readonly first: InboxItem;
+  readonly items: ReadonlyArray<InboxItem>;
+}
+
+/** The Threads that `items` are about, each once, the most urgent first, then the oldest. */
+export function threadsOf(items: ReadonlyArray<InboxItem>, ownerId: string): Array<AwaitingThread> {
+  const ranked = rankItems(items, ownerId, Number.POSITIVE_INFINITY).items;
+  return [...Map.groupBy(ranked, threadOf).values()].flatMap((ofThread) => {
+    const [first] = ofThread;
+    return first === undefined ? [] : [{ first, items: ofThread }];
+  });
+}
+
+/** How many pages of 100 items `readInbox` reads, at most. */
 const inboxPages = 10;
+
+/** What awaits the signed-in Owner, the oldest first. */
+export interface InboxRead {
+  readonly items: ReadonlyArray<InboxItem>;
+  /** Whether newer items are left out: past 1,000, or when the API stops answering. */
+  readonly more: boolean;
+}
 
 /**
  * Every item that awaits the signed-in Owner, `inboxPages` pages at most, or `undefined` when the
  * Inbox cannot be read.
  */
-export async function readInbox(api: Api, request: Request): Promise<Array<InboxItem> | undefined> {
+export async function readInbox(api: Api, request: Request): Promise<InboxRead | undefined> {
   const items: Array<InboxItem> = [];
   let token: string | null = null;
   for (let page = 0; page < inboxPages; page++) {
@@ -544,7 +508,7 @@ export async function readInbox(api: Api, request: Request): Promise<Array<Inbox
     }
     const read = await readAsOwner(api, request, `/auth/inbox?${query}`, InboxPage);
     if (read === undefined) {
-      return page === 0 ? undefined : items;
+      return page === 0 ? undefined : { items, more: true };
     }
     items.push(...read.items);
     token = read.next_page;
@@ -552,14 +516,5 @@ export async function readInbox(api: Api, request: Request): Promise<Array<Inbox
       break;
     }
   }
-  return items;
-}
-
-/** `shown` by urgency, then the oldest first, so that `rowsOf` puts first what is asked first. */
-export function byUrgency(shown: ReadonlyArray<ShownItem>, ownerId: string): Array<ShownItem> {
-  return shown.toSorted(
-    (a, b) =>
-      askOf(a, ownerId).urgency - askOf(b, ownerId).urgency ||
-      a.item.created_at.localeCompare(b.item.created_at),
-  );
+  return { items, more: token !== null };
 }

@@ -2,23 +2,26 @@
 import type { ShownItem } from "../auth/inbox.ts";
 import type { Message } from "../auth/projects.ts";
 import { newKey } from "../auth/writes.ts";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import type { WriteRefused } from "../auth/writes.ts";
+import Refusal from "./Refusal.astro";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 
-// The fields of a reply to a Message, written from a row of the Inbox or of Home: what it answers,
-// and what the Owner types, with a note under it (slot).
+// The fields of a reply to a Message, written from an open row of Home or of the Inbox: what it
+// answers, and what the Owner types.
 interface Props {
   to: ShownItem & { readonly message: Message };
   intent: string;
   label: string;
   required?: boolean;
-  /** What was typed and the key it was sent with, after a refusal. */
-  typed?: { readonly body: string; readonly key: string } | undefined;
+  /** An answer that was refused: what was typed, the key it was sent with, and why. */
+  typed?:
+    | { readonly body: string; readonly key: string; readonly refused: WriteRefused }
+    | undefined;
 }
 
 const { to, intent, label, required = true, typed } = Astro.props;
 const field = `reply-${to.message.id}`;
-const described = Astro.slots.has("default");
 ---
 
 <input type="hidden" name="intent" value={intent} />
@@ -28,19 +31,22 @@ const described = Astro.slots.has("default");
 <input type="hidden" name="replies_to" value={to.message.id} />
 <Field>
   <FieldLabel htmlFor={field}>{label}</FieldLabel>
+  {/* Refused, it takes the focus: below long Messages, its reason would be off the screen. */}
   <Textarea
     id={field}
     name="body"
     required={required}
     rows={2}
     defaultValue={typed?.body ?? ""}
-    aria-describedby={described ? `${field}-note` : undefined}
+    autoFocus={typed !== undefined}
+    aria-invalid={typed === undefined ? undefined : true}
+    aria-describedby={typed === undefined ? undefined : `${field}-refused`}
   />
   {
-    described && (
-      <FieldDescription id={`${field}-note`}>
-        <slot />
-      </FieldDescription>
+    typed !== undefined && (
+      <div id={`${field}-refused`}>
+        <Refusal refused={typed.refused} />
+      </div>
     )
   }
 </Field>
