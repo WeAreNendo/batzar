@@ -2,14 +2,22 @@
 import { env } from "cloudflare:workers";
 import { apiOf } from "../api.ts";
 import { readAgents } from "../auth/agents.ts";
-import { Workspaces, viewOf } from "../components/Workspaces.tsx";
+import { workspaceChoices } from "../auth/new-project.ts";
+import { WorkspaceDetail } from "../components/WorkspaceDetail.tsx";
+import {
+  WorkspaceActions,
+  WorkspaceList,
+  createdSummary,
+  viewOf,
+  workspaceSummary,
+} from "../components/Workspaces.tsx";
 import { readSession, signedInHeaders } from "../auth/session.ts";
 import { readInvitations, readWorkspaces } from "../auth/workspaces.ts";
 import AppPage from "../layouts/AppPage.astro";
+import { CreateProjectDialog } from "@/components/batzar/create-project-dialog";
 
-// Rendered for each request: the Workspaces the signed-in Owner belongs to (`11 A Master
-// Directory + Tabbed Detail`), sharing memoized `readInvitations` with the App Shell and optionally
-// matching authorized Agents from `readAgents`. Supports `?workspace=<id>` deep linking.
+// Rendered for each request: the Workspaces the signed-in Owner belongs to, or the one that `?w=`
+// names, under its own title, on the tab that `?tab=` names (issue #427).
 export const prerender = false;
 
 const api = apiOf(env, Astro.request);
@@ -24,23 +32,45 @@ const [page, agentsPage, pendingInvitations] = await Promise.all([
   readAgents(api, Astro.request).catch(() => undefined),
   readInvitations(api, Astro.request).catch(() => []),
 ]);
-const initialView = viewOf(Astro.url.searchParams, page.workspaces);
+const view = viewOf(Astro.url.searchParams, page.workspaces);
+const workspace = page.workspaces.find((each) => each.id === view.workspaceId);
 ---
 
-<AppPage title="Your Workspaces" maxWidth="max-w-6xl">
-  <Fragment slot="lead">
-    <p>
-      Manage Workspaces, team Members, pending invitations, and default Project quotas.
-    </p>
-  </Fragment>
-  <div class="mt-6">
-    <Workspaces
-      client:load
-      page={page}
-      ownerId={signedIn.session.owner.id}
-      agents={agentsPage?.agents}
-      pendingInvitations={pendingInvitations}
-      initialView={initialView}
-    />
-  </div>
-</AppPage>
+{
+  workspace === undefined ? (
+    <AppPage title="Workspaces" maxWidth="max-w-6xl">
+      <p slot="lead">{createdSummary(page)}</p>
+      <WorkspaceActions slot="actions" client:load created={page.created} limit={page.limit} />
+      <div class="mt-6">
+        <WorkspaceList
+          page={page}
+          agents={agentsPage?.agents}
+          pendingInvitations={pendingInvitations}
+        />
+      </div>
+    </AppPage>
+  ) : (
+    <AppPage
+      title={workspace.name}
+      back={{ name: "Workspaces", path: "/workspaces" }}
+      maxWidth="max-w-6xl"
+    >
+      <p slot="lead">{workspaceSummary(workspace)}</p>
+      <div class="mt-6">
+        <WorkspaceDetail
+          client:load
+          workspace={workspace}
+          ownerId={signedIn.session.owner.id}
+          agents={agentsPage?.agents}
+          initialTab={view.tab}
+          now={new Date().toISOString()}
+        />
+      </div>
+      <CreateProjectDialog
+        client:load
+        workspaces={workspaceChoices(page.workspaces)}
+        workspaceId={workspace.id}
+      />
+    </AppPage>
+  )
+}

@@ -29,9 +29,12 @@ function opens(event: MouseEvent): boolean {
  */
 export function CreateProjectDialog({
   workspaces,
+  workspaceId = "",
 }: {
   /** The Workspaces it may go in, personal first. */
   readonly workspaces: ReadonlyArray<{ id: string; name: string }>;
+  /** The Workspace chosen when it opens; the personal one unless given. */
+  readonly workspaceId?: string;
 }) {
   const [open, setOpen] = useState(false);
   // One idempotency key for each time the dialog opens, so that sending it twice makes one Project.
@@ -48,14 +51,14 @@ export function CreateProjectDialog({
       }
       event.preventDefault();
       setKey(crypto.randomUUID());
-      setValues(emptyProject);
+      setValues({ ...emptyProject, workspaceId });
       setRefused(undefined);
       setRound((n) => n + 1);
       setOpen(true);
     }
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
-  }, []);
+  }, [workspaceId]);
 
   async function send(form: FormData): Promise<Outcome> {
     form.set("idempotency_key", key);

@@ -57,9 +57,13 @@ if (form !== undefined) {
 }
 
 // Without them the form offers the personal Workspace alone.
-const workspaces = workspaceChoices(
-  (await readWorkspaces(api, Astro.request).catch(() => undefined))?.workspaces ?? [],
-);
+const listed = (await readWorkspaces(api, Astro.request).catch(() => undefined))?.workspaces ?? [];
+const workspaces = workspaceChoices(listed);
+// A link from a Workspace's page names it by its slug, as `?w=`.
+const from = listed.find((workspace) => workspace.slug === Astro.url.searchParams.get("w"));
+if (form === undefined && from !== undefined) {
+  values = { ...emptyProject, workspaceId: from.id };
+}
 const field = refused === undefined ? undefined : fieldOf(refused, workspaces.length > 1);
 ---
 

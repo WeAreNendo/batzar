@@ -115,6 +115,20 @@ export function mayChangeRole(
   return !workspace.personal && workspace.role === "owner" && memberId !== ownerId;
 }
 
+/**
+ * Whether the signed-in Owner is the only `owner` of a team Workspace, which they leave only once
+ * another Member is one (#95).
+ */
+export function isOnlyOwner(
+  workspace: Pick<ListedWorkspace, "role" | "personal" | "members">,
+): boolean {
+  return (
+    !workspace.personal &&
+    workspace.role === "owner" &&
+    workspace.members.filter((member) => member.role === "owner").length === 1
+  );
+}
+
 /** An invitation pending for the signed-in Owner, from the API's `GET /auth/invitations`. */
 export const ReceivedInvitation = z.object({
   id: z.string(),
