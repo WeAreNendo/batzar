@@ -627,6 +627,9 @@ describe("the app shell", () => {
     expect(signedInPage({ origin, search: "?next=%2Fclaim%3Fattempt%3Dclk_1" })).toBe(
       "/claim?attempt=clk_1",
     );
+    expect(signedInPage({ origin, search: "?next=%2Faccount%23passkeys" })).toBe(
+      "/account#passkeys",
+    );
     for (const elsewhere of [
       "https://evil.test/",
       "//evil.test/",

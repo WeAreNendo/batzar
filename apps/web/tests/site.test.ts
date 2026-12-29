@@ -858,7 +858,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in");
   });
 
-  test("shows the signed-in Owner's name, personal Workspace and passkeys", async () => {
+  test("shows the signed-in Owner's name and passkeys, and asks for no recent sign-in yet", async () => {
     const response = await get(site, "/account", {
       headers: { cookie: "batzar.session_token=signed-in" },
     });
@@ -871,13 +871,19 @@ describe("the sign-in area", () => {
     const html = await response.text();
     expect(html).toContain("Your account");
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Account"/);
-    expect(html).toContain("w-abcd2345");
-    expect(html).toContain('value="Work laptop"');
+    expect(html).toContain('value="Ada"');
+    expect(html).toContain('aria-label="Rename Work laptop"');
     expect(html).toContain('aria-label="Remove Work laptop"');
     expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-05T18:30:00\.000Z"/);
     expect(html).toContain('title="Dec 5, 2026, 18:30 UTC"');
-    expect(html).toContain("Add a passkey on this device");
-    expect(html).toContain("Sign out");
+    expect(html).toContain("Add a passkey");
+    expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="SignOut"/);
+    // The stand-in's sign-in is not recent: only an action that needs one says so.
+    expect(textOf(html)).not.toMatch(/sign in again/i);
+    // What emails and the sign-in link to.
+    for (const anchor of ["profile", "inbox-email", "passkeys", "providers", "delete-account"]) {
+      expect(html).toContain(`id="${anchor}"`);
+    }
   });
 
   test("lists offered providers alongside linked ones, each with unlink or link controls", async () => {
@@ -888,17 +894,11 @@ describe("the sign-in area", () => {
     expect(spacedTextOf(items[0]?.[0] ?? "")).toMatch(/^GitHub Linked .+ Unlink$/);
     expect(items[0]?.[0]).toContain('aria-label="Unlink GitHub"');
     expect(html).toContain('data-offered-provider="google"');
-    expect(html).toContain("Link Google");
-    // The stand-in's sign-in is not recent, which unlinking needs.
-    expect(spacedTextOf(html)).toContain(
-      "Unlinking a provider needs a sign-in from the last 10 minutes",
-    );
+    expect(html).toContain('aria-label="Link Google"');
   });
 
-  test("says how to link a provider when none is, and keeps the account page when they cannot be read", async () => {
-    expect(await accountText("new-owner")).toContain(
-      "No provider is linked. To link one, choose GitHub or Google the next time you sign in",
-    );
+  test("offers to link the providers when none is, and keeps the account page when they cannot be read", async () => {
+    expect(await accountText("new-owner")).toMatch(/GitHub Not linked\. Link Google Not linked\./);
     const unread = await accountText("claimed-owner");
     expect(unread).toContain("Your linked providers could not be read just now.");
     expect(unread).toContain("Sign out");
@@ -909,44 +909,34 @@ describe("the sign-in area", () => {
       await get(site, "/account", { headers: { cookie: "batzar.session_token=signed-in" } })
     ).text();
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="InboxEmail"/);
-    expect(html).toContain("Inbox email");
+    expect(html).toContain("Email me when something awaits me");
     expect(html).toMatch(/<input\b[^>]*\bname="delay"[^>]*\bvalue="240"/);
-    expect(html).toContain("4 hours after the first item that waits");
+    expect(html).toContain("4 hours after the first item");
   });
 
-  test("names what deleting the account does inline on the account page before confirming", async () => {
-    const response = await get(site, "/account", {
-      headers: { cookie: "batzar.session_token=signed-in" },
-    });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
-    const html = await response.text();
-    expect(html).toContain('id="delete-account"');
-    expect(html).toContain("cannot be undone");
-    expect(html).toContain("2 Agents are");
-    expect(html).toContain("your personal Workspace (w-abcd2345), with 3 Projects");
-    expect(html).toContain("You leave Platform team (platform)");
-    expect(html).toContain("deleted person or Agent");
+  test("offers the deletion of the account in one line", async () => {
+    const html = await (await get(site, "/account", { headers: signedIn })).text();
+    expect(textOf(html)).toContain("It happens at once and cannot be undone.");
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="AccountDeletion"/);
-    expect(html).toContain("Delete my account for good");
+    // What it does is said in the dialog, which `tests/account.test.tsx` opens.
+    expect(html).toContain("Delete your account…");
   });
 
-  test("leads the last owner of shared Workspaces to the Members of each before a deletion", async () => {
+  test("leads the only owner of shared Workspaces to the Members of each before a deletion", async () => {
     const response = await get(site, "/account", {
       headers: { cookie: "batzar.session_token=new-owner" },
     });
     expect(response.status).toBe(200);
     const html = await response.text();
-    expect(spacedTextOf(html)).toMatch(
-      /You are the last owner of Platform team ?, Data team ?, which others share\. Make another Member an owner there/,
+    expect(textOf(html)).toContain(
+      "You are the only owner of Platform team and Data team. Before you delete your account, make another Member of each an owner.",
     );
     const links = [...html.matchAll(/href="(\/workspaces\?w=[^"]*)"/g)];
     expect(links.map(([, href]) => href?.replace(/&(?:amp|#38);/, "&"))).toEqual([
       "/workspaces?w=platform&tab=members",
       "/workspaces?w=data&tab=members",
     ]);
-    expect(html).not.toContain("Delete my account for good");
+    expect(html).not.toContain("Delete your account…");
   });
 
   test("redirects /account/delete to sign-in when signed out and to /account#delete-account when signed in", async () => {

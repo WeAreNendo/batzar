@@ -30,7 +30,7 @@ export function PasskeyOffer({ next }: { next: string }) {
       window.location.assign(next);
       return;
     }
-    setError(failure);
+    setError(failure.message);
     setBusy(false);
   }
 

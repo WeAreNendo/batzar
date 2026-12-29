@@ -2,7 +2,7 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import type { LinkedProvider } from "../src/auth/account.ts";
+import type { DeletionPlan, LinkedProvider } from "../src/auth/account.ts";
 import type { AccountSession } from "../src/auth/session.ts";
 import type { ListedWorkspace, ReceivedInvitation } from "../src/auth/workspaces.ts";
 import { Account } from "../src/components/Account.tsx";
@@ -11,6 +11,7 @@ import { AccountDeletion } from "../src/components/AccountDeletion.tsx";
 import { AwaitingLead } from "../src/components/AwaitingLead.tsx";
 import { InboxEmail } from "../src/components/InboxEmail.tsx";
 import { Invitations } from "../src/components/Invitations.tsx";
+import { SignOut } from "../src/components/SignOut.tsx";
 import { WorkspaceDetail } from "../src/components/WorkspaceDetail.tsx";
 import { WorkspacesOverview } from "../src/components/WorkspacesOverview.tsx";
 import {
@@ -76,6 +77,22 @@ const google: LinkedProvider = {
   linked_at: "2026-12-11T09:00:00.000Z",
 };
 
+const shared = {
+  id: "ws_team",
+  slug: "platform",
+  name: "Platform",
+  personal: false,
+  projects: 2,
+};
+const plan: DeletionPlan = {
+  agents: 2,
+  erased_workspaces: [
+    { id: "ws_ada", slug: "ada", name: "Ada's Workspace", personal: true, projects: 1 },
+  ],
+  left_workspaces: [shared],
+  last_owner_of: [],
+};
+
 describe("the account page", () => {
   test("unlinks the provider the Owner chose, once they confirmed it", async () => {
     const user = userEvent.setup();
@@ -129,20 +146,118 @@ describe("the account page", () => {
     await waitFor(() => expect(reload).toHaveBeenCalledOnce());
   });
 
-  test("names the providers the Owner may link, if any is offered", () => {
-    const { rerender } = render(<Account session={session} providers={[]} offered={["GitHub"]} />);
-    expect(screen.getByText(/choose GitHub the next time you sign in/)).toBeDefined();
-    rerender(<Account session={session} providers={[]} offered={[]} />);
-    expect(screen.getByText(/none is offered here/)).toBeDefined();
+  test("lists every way to sign in at once, the code by email first", () => {
+    render(
+      <Account
+        session={session}
+        providers={[github]}
+        offered={[
+          { id: "github", name: "GitHub" },
+          { id: "google", name: "Google" },
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole("listitem").map((way) => way.textContent)).toEqual([
+      "A code by emailIt always works.",
+      "LaptopPasskey. Never used to sign in.Remove",
+      expect.stringMatching(/^GitHubLinked .+\.Unlink$/),
+      "GoogleNot linked.Link",
+    ]);
+    cleanup();
+
+    render(<Account session={{ ...session, passkeys: [] }} providers={[]} offered={[]} />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(button("Add a passkey")).toBeDefined();
   });
 
-  test("asks for a recent sign-in only of an Owner whose sign-in is not", () => {
-    const { rerender } = render(<Account session={session} providers={[github]} offered={[]} />);
-    expect(screen.queryByText(/needs a sign-in from/)).toBeNull();
-    rerender(
-      <Account session={{ ...session, recent_sign_in: false }} providers={[github]} offered={[]} />,
+  test("links a provider from the list, or says why it could not start", async () => {
+    const user = userEvent.setup();
+    render(
+      <Account session={session} providers={[]} offered={[{ id: "google", name: "Google" }]} />,
     );
-    expect(screen.getAllByText(/needs a sign-in from/)).toHaveLength(2);
+    answer = () => Response.json({ code: "provider_not_offered", message: "No." }, { status: 404 });
+    await user.click(button("Link Google"));
+    expect((await screen.findByRole("alert")).textContent).toContain("does not offer sign-in");
+
+    answer = () => Response.json({ url: "https://provider.test/start" });
+    await user.click(button("Link Google"));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith("https://provider.test/start"));
+    expect(sent.at(-1)).toEqual({
+      path: "/auth/providers/google/sign-in",
+      body: { return_to: "/account#providers" },
+    });
+  });
+
+  test.each([
+    {
+      change: "removing a passkey",
+      code: "SESSION_NOT_FRESH",
+      open: "Remove Laptop",
+      confirm: "Remove the passkey",
+      section: "passkeys",
+    },
+    {
+      change: "unlinking a provider",
+      code: "recent_sign_in_required",
+      open: "Unlink GitHub",
+      confirm: "Unlink GitHub",
+      section: "providers",
+    },
+    {
+      change: "deleting the account",
+      code: "recent_sign_in_required",
+      open: "Delete your account…",
+      confirm: "Delete my account",
+      section: "delete-account",
+    },
+  ])(
+    "asks to sign in again when $change needs it, and comes back to its section",
+    async ({ code, open, confirm, section }) => {
+      const user = userEvent.setup();
+      render(
+        <>
+          <Account
+            session={{ ...session, recent_sign_in: false }}
+            providers={[github]}
+            offered={[]}
+          />
+          <AccountDeletion email="ada@example.test" plan={plan} />
+        </>,
+      );
+      expect(screen.queryByText(/Sign in again/)).toBeNull();
+      answer = () => Response.json({ code, message: "Too old." }, { status: 403 });
+      await user.click(button(open));
+      const dialog = await inDialog();
+      const address = dialog.queryByRole("textbox");
+      if (address !== null) {
+        await user.type(address, "ada@example.test");
+      }
+      await user.click(dialog.getByRole("button", { name: confirm }));
+      expect((await dialog.findByRole("alert")).textContent).toBe("Sign in again to do this.");
+      expect(dialog.getByRole("link", { name: "Sign in again" }).getAttribute("href")).toBe(
+        `/sign-in?next=%2Faccount%23${section}`,
+      );
+    },
+  );
+
+  test("opens the name of a new passkey in place, and asks to sign in again when it must", async () => {
+    vi.stubGlobal("PublicKeyCredential", () => undefined);
+    const user = userEvent.setup();
+    answer = () =>
+      Response.json({ code: "SESSION_NOT_FRESH", message: "Not fresh." }, { status: 403 });
+    render(<Account session={session} providers={[]} offered={[]} />);
+    await user.click(button("Add a passkey"));
+    const name = screen.getByRole("textbox", { name: "What to call it" });
+    expect(document.activeElement).toBe(name);
+    await user.type(name, "Phone{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toBe("Sign in again to do this.");
+    expect(screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")).toBe(
+      "/sign-in?next=%2Faccount%23passkeys",
+    );
+    expect(name).toHaveProperty("value", "Phone");
+
+    await user.click(button("Cancel"));
+    expect(document.activeElement).toBe(button("Add a passkey"));
   });
 
   test("renames the Owner and a passkey, and removes a passkey once confirmed", async () => {
@@ -154,11 +269,15 @@ describe("the account page", () => {
     await user.type(name, "Ada L.{Enter}");
     expect((await screen.findByRole("alert")).textContent).toBe("Not now.");
 
+    await user.click(button("Rename Laptop"));
     const passkey = screen.getByRole("textbox", { name: "Passkey name" });
+    expect(document.activeElement).toBe(passkey);
     await user.clear(passkey);
     await user.type(passkey, "Desk{Enter}");
     await waitFor(() => expect(sent).toHaveLength(2));
-    await waitFor(() => expect(button("Remove Laptop")).toHaveProperty("disabled", false));
+    await waitFor(() => expect(button("Cancel")).toHaveProperty("disabled", false));
+    await user.click(button("Cancel"));
+    expect(document.activeElement).toBe(button("Rename Laptop"));
 
     answer = () => Response.json({});
     await user.click(button("Remove Laptop"));
@@ -172,32 +291,66 @@ describe("the account page", () => {
     ]);
   });
 
-  test("turns the Inbox email off, keeping the delay it had", async () => {
+  test("saves the delay of the Inbox email as it is picked, keeping it when turned off", async () => {
     const user = userEvent.setup();
     render(<InboxEmail settings={{ enabled: true, delay_minutes: 240, delays: [60, 240] }} />);
-    const choice = screen.getByRole("combobox", { name: "Email me" });
-    expect(choice.textContent).toContain("4 hours after the first item that waits");
+    const choice = screen.getByRole("combobox", { name: "Email me when something awaits me" });
+    expect(choice.textContent).toContain("4 hours after the first item");
     await user.click(choice);
     await user.click(await screen.findByRole("option", { name: "Never" }));
-    await user.click(button("Save"));
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Saved"));
     expect(sent).toEqual([
       { path: "/auth/account/inbox-email", body: { enabled: false, delay_minutes: 240 } },
     ]);
+    expect(reload).not.toHaveBeenCalled();
   });
 
-  test("deletes the account with the address typed, or says why not", async () => {
+  test("goes back to the delay in force when the API refuses another, and says why", async () => {
     const user = userEvent.setup();
-    render(<AccountDeletion email="ada@example.test" allowed />);
-    answer = refuse("The address typed is not the account's.");
-    await user.type(
-      screen.getByRole("textbox", { name: /Type your address, ada@example.test/ }),
-      "eve@example.test",
+    answer = refuse("Not now.");
+    render(<InboxEmail settings={{ enabled: true, delay_minutes: 240, delays: [60, 240] }} />);
+    const choice = screen.getByRole("combobox", { name: "Email me when something awaits me" });
+    await user.click(choice);
+    await user.click(await screen.findByRole("option", { name: "1 hour after the first item" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not saved. Not now.");
+    expect(choice.textContent).toContain("4 hours after the first item");
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  test("says what the deletion does, and deletes only with the exact address", async () => {
+    const user = userEvent.setup();
+    render(<AccountDeletion email="ada@example.test" plan={plan} />);
+    await user.click(button("Delete your account…"));
+    const dialog = await inDialog();
+    expect(dialog.getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+      "Your 2 Agents are revoked, and their Tasks are released.",
+      "Your personal Workspace is erased, with 1 Project.",
+      "Platform stays, with its Projects and its other Members.",
+      "What you and your Agents wrote in the Projects of others stays, with no name.",
+      "Your name, your address and your passkeys are erased.",
+    ]);
+    const address = dialog.getByRole("textbox", { name: "Type ada@example.test to confirm" });
+    await user.type(address, "eve@example.test");
+    await user.click(dialog.getByRole("button", { name: "Delete my account" }));
+    expect((await dialog.findByRole("alert")).textContent).toBe("Type ada@example.test exactly.");
+    expect(sent).toEqual([]);
+
+    await user.clear(address);
+    await user.type(address, "ada@example.test");
+    await user.click(dialog.getByRole("button", { name: "Delete my account" }));
+    await waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith("/"));
+    expect(sent).toEqual([{ path: "/auth/account/delete", body: { email: "ada@example.test" } }]);
+  });
+
+  test("leads the only owner of a shared Workspace to its Members, with no button", () => {
+    render(
+      <AccountDeletion email="ada@example.test" plan={{ ...plan, last_owner_of: [shared] }} />,
     );
-    await user.click(button("Delete my account for good"));
-    expect((await screen.findByRole("alert")).textContent).toContain("not the account's");
-    expect(sent).toEqual([{ path: "/auth/account/delete", body: { email: "eve@example.test" } }]);
-    expect(assign).not.toHaveBeenCalled();
+    expect(screen.getByText(/^You are the only owner of Platform\./)).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: "make another Member an owner" }).getAttribute("href"),
+    ).toBe("/workspaces?w=platform&tab=members");
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
@@ -703,7 +856,7 @@ describe("signing out", () => {
     },
     {
       from: "the account page",
-      page: () => <Account session={session} providers={[]} offered={[]} />,
+      page: () => <SignOut />,
       open: undefined,
       role: "button",
     },

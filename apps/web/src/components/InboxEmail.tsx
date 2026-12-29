@@ -1,10 +1,10 @@
-import type { FormEvent } from "react";
-import { useState } from "react";
-import { change } from "../auth/client.ts";
+import { useRef, useState } from "react";
+import { call } from "../auth/client.ts";
 import type { InboxEmailSettings } from "../auth/account.ts";
-import { BusyButton } from "@/components/batzar/busy-button";
+import { RefusedReason, SavedSign } from "@/components/batzar/saved-sign";
+import type { SaveStatus } from "@/components/batzar/saved-sign";
 import { SettingsSection } from "@/components/batzar/settings-section";
-import { Field, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import {
   Select,
   SelectContent,
@@ -25,33 +25,49 @@ function delayName(minutes: number): string {
 
 /**
  * The Owner's Inbox email (#103): whether they are emailed when items await them in their Inbox,
- * and how long after the first one. Saving reloads the page, which reads the settings again.
+ * and how long after the first one. A choice is saved as it is made, one after the other, so that
+ * the last one is in force; one refused gives way to the one that still is.
  */
 export function InboxEmail({ settings }: { settings: InboxEmailSettings }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const inForce = settings.enabled ? String(settings.delay_minutes) : "off";
+  const [picked, setPicked] = useState(inForce);
+  const [status, setStatus] = useState<SaveStatus>();
+  const wanted = useRef(inForce);
+  const saved = useRef({ choice: inForce, delay: settings.delay_minutes });
+  const saving = useRef(false);
 
-  function save(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const choice = String(form.get("delay") ?? "");
-    setBusy(true);
-    setError(undefined);
-    void change("/auth/account/inbox-email", {
-      enabled: choice !== "off",
-      delay_minutes: choice === "off" ? settings.delay_minutes : Number(choice),
-    }).then((refusal) => {
-      if (refusal !== undefined) {
-        setError(refusal);
-        setBusy(false);
+  async function save(): Promise<void> {
+    if (saving.current) {
+      return;
+    }
+    saving.current = true;
+    while (wanted.current !== saved.current.choice) {
+      const choice = wanted.current;
+      // Turned off, it keeps the delay it had.
+      const delay = choice === "off" ? saved.current.delay : Number(choice);
+      setStatus({ state: "saving" });
+      const answer = await call("/auth/account/inbox-email", {
+        enabled: choice !== "off",
+        delay_minutes: delay,
+      });
+      if (answer.ok) {
+        saved.current = { choice, delay };
+        setStatus({ state: "saved" });
+      } else if (wanted.current === choice) {
+        wanted.current = saved.current.choice;
+        setPicked(saved.current.choice);
+        setStatus({ state: "refused", reason: answer.message });
       }
-    });
+    }
+    // Picked again what was in force while another choice was being refused: nothing is left to say.
+    setStatus((last) => (last?.state === "saving" ? undefined : last));
+    saving.current = false;
   }
 
   const choices = [
     ...settings.delays.map((delay) => ({
       value: String(delay),
-      label: `${delayName(delay)} after the first item that waits`,
+      label: `${delayName(delay)} after the first item`,
     })),
     { value: "off", label: "Never" },
   ];
@@ -60,44 +76,53 @@ export function InboxEmail({ settings }: { settings: InboxEmailSettings }) {
     <div data-island="inbox-email">
       <SettingsSection
         id="inbox-email"
-        title="Inbox email"
+        title="Email"
         description={
           <p>
-            When items await you in your <a href="/inbox">Inbox</a>, an email says how many, of
-            which kinds and in which Projects, at most once a day. It carries nothing written in the
+            An email says how many items await you in your <a href="/inbox">Inbox</a>, and in which
             Projects.
           </p>
         }
       >
-        <form onSubmit={save}>
-          <Field>
-            <FieldLabel htmlFor="inbox-email-delay">Email me</FieldLabel>
-            <div className="flex flex-wrap gap-2">
-              <Select
-                name="delay"
-                defaultValue={settings.enabled ? String(settings.delay_minutes) : "off"}
-                items={choices}
-              >
-                <SelectTrigger id="inbox-email-delay" className="min-w-0 flex-1 basis-64">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {choices.map(({ value, label }) => (
-                      <SelectItem key={value} value={value}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-              <BusyButton type="submit" busy={busy}>
-                Save
-              </BusyButton>
-            </div>
-          </Field>
-          {error === undefined ? null : <FieldError className="mt-4">{error}</FieldError>}
-        </form>
+        <Field>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <FieldLabel htmlFor="inbox-email-delay">Email me when something awaits me</FieldLabel>
+            <SavedSign status={status} />
+          </div>
+          <Select<string>
+            name="delay"
+            value={picked}
+            onValueChange={(choice) => {
+              if (choice !== null) {
+                wanted.current = choice;
+                setPicked(choice);
+                void save();
+              }
+            }}
+            items={choices}
+          >
+            <SelectTrigger
+              id="inbox-email-delay"
+              aria-describedby="inbox-email-note"
+              className="max-w-90"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {choices.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <RefusedReason status={status} />
+          <FieldDescription id="inbox-email-note">
+            At most once a day, and never with what was written.
+          </FieldDescription>
+        </Field>
       </SettingsSection>
     </div>
   );

@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
  * What an action came to: nothing once it is done and the page is on its way to show it, the error
  * that stopped it, or, once it is done, a notice to read before the page reloads.
  */
-export type Outcome = undefined | { readonly error: string } | { readonly notice: string };
+export type Outcome = undefined | { readonly error: ReactNode } | { readonly notice: string };
 
 /** The outcome of a change that answers the message of its refusal, or nothing once it is done. */
 export async function outcomeOf(changed: Promise<string | undefined>): Promise<Outcome> {
