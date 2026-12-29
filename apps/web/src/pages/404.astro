@@ -1,0 +1,32 @@
+---
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import Public from "../layouts/Public.astro";
+
+// What an unknown address shows, the same to everyone: it reads no session. Rendered for each
+// request, so that it is no public page of the build (`integrations/static-pages.ts`): no Markdown
+// twin, no entry in `/llms.txt` nor in `/sitemap.xml`.
+export const prerender = false;
+
+Astro.response.headers.set("X-Robots-Tag", "noindex, nofollow");
+const button = "h-11 rounded-xl px-5 text-[0.9375rem]";
+---
+
+<Public title="No page at this address" unknown>
+  <div
+    class="flex min-h-[70svh] flex-col items-center justify-center bg-[radial-gradient(45%_45%_at_50%_0%,color-mix(in_oklch,var(--info)_14%,transparent),transparent)] px-4 py-16 text-center sm:px-6"
+  >
+    <h1 class="text-3xl font-semibold tracking-[-0.035em] text-balance sm:text-5xl">
+      No page at this address
+    </h1>
+    <p class="mt-4 text-[1.0625rem]/relaxed text-balance text-muted-foreground">
+      The link may be old, or mistyped.
+    </p>
+    <div class="mt-7 flex flex-wrap justify-center gap-2.5">
+      <a href="/" class={cn(buttonVariants(), button)}>Go to Batzar</a>
+      <a href="/home" class={cn(buttonVariants({ variant: "outline" }), button)}>
+        Open your Home
+      </a>
+    </div>
+  </div>
+</Public>

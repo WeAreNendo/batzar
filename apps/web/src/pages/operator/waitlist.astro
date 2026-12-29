@@ -4,8 +4,8 @@ import { apiOf } from "../../api.ts";
 import { readSession, signedInHeaders } from "../../auth/session.ts";
 import { cursorOf, readWaitlist } from "../../auth/waitlist.ts";
 import { WaitlistAdmissions } from "../../components/WaitlistAdmissions.tsx";
-import { buttonVariants } from "@/components/ui/button";
 import AppPage from "../../layouts/AppPage.astro";
+import { linkButton } from "@/lib/styles";
 
 // Rendered for each request: `17 B` Status-Segmented Queue for an Operator (user story 109,
 // ADR-0033). The API says who is an Operator: any other Owner gets a 404.
@@ -25,15 +25,12 @@ if (page === undefined) {
 }
 ---
 
-<AppPage title={page === undefined ? "Page not found" : "Waitlist"} maxWidth="max-w-5xl">
+<AppPage title={page === undefined ? "No page at this address" : "Waitlist"} maxWidth="max-w-5xl">
   {
     page === undefined ? (
-      <div class="mt-4">
-        <p class="text-sm text-muted-foreground">There is no page at this address.</p>
-        <a href="/home" class={buttonVariants({ variant: "outline", className: "mt-6" })}>
-          Go to your home
-        </a>
-      </div>
+      <a href="/home" class:list={["mt-6", linkButton]}>
+        Open your Home
+      </a>
     ) : (
       <>
         <Fragment slot="lead">

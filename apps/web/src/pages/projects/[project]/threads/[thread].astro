@@ -424,10 +424,7 @@ const shownMessages = flattenMessageTree(roots).length;
 
 {
   project === undefined || thread === undefined ? (
-    <NotFound
-      title="No such Thread"
-      description="This address leads to no Thread of a Project of your Workspaces."
-    />
+    <NotFound what="Thread" email={signedIn.session.owner.email} project={project} />
   ) : (
     <AppPage
       title={thread.title}

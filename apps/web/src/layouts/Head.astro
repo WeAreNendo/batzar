@@ -6,15 +6,18 @@ interface Props {
   title: string;
   /** What the page is about, in one sentence, for search engines and `/llms.txt`. */
   description?: string | undefined;
-  /** A page of the signed-in area, which no search engine indexes, whatever `INDEXING` says. */
-  signedIn?: boolean;
+  /**
+   * A page that no search engine indexes, whatever `INDEXING` says: one of the signed-in area, or
+   * the one of an unknown address.
+   */
+  unindexed?: boolean;
 }
-const { title, description, signedIn = false } = Astro.props;
+const { title, description, unindexed = false } = Astro.props;
 ---
 
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 {description !== undefined && <meta name="description" content={description} />}
 <title>{title === "Batzar" ? title : `${title} · Batzar`}</title>
-{signedIn && <meta name="robots" content="noindex, nofollow" />}
+{unindexed && <meta name="robots" content="noindex, nofollow" />}
 <slot />

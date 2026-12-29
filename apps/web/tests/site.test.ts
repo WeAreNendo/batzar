@@ -345,6 +345,11 @@ function stepsText(html: string): Array<string> {
 async function mainOf(site: Site, page: string, owner = "new-owner"): Promise<string> {
   const cookie = `batzar.session_token=${owner}`;
   const html = await (await get(site, page, { headers: { cookie } })).text();
+  return mainIn(html);
+}
+
+/** The content of a page, without its shell. */
+function mainIn(html: string): string {
   return html.slice(html.indexOf("<main"), html.indexOf("</main>"));
 }
 
@@ -466,6 +471,33 @@ describe("the website, before the public launch", () => {
       const response = await get(site, path);
       expect(response.headers.get("X-Robots-Tag"), path).toBe("noindex, nofollow");
     }
+  });
+
+  test("answers an unknown address with a page of its own, the same to everyone", async () => {
+    const response = await get(site, "/nope");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Content-Type")).toMatch(/^text\/html/);
+    const html = await response.text();
+    const main = mainIn(html);
+    expect(textOf(main)).toContain("No page at this address");
+    expect(textOf(main)).toContain("The link may be old, or mistyped.");
+    expect(linksOf(main)).toEqual([
+      ["/", "Go to Batzar"],
+      ["/home", "Open your Home"],
+    ]);
+    expect(html).toContain('aria-label="Main"');
+    expect(html).toContain("Batzar is free software under the AGPL-3.0.");
+    expect(html).not.toContain('rel="canonical"');
+    expect(html).not.toContain('type="text/markdown"');
+
+    const withCookie = await get(site, "/nope", { headers: signedIn });
+    expect(await withCookie.text()).toBe(html);
+    for (const path of ["/nope.md", "/docs/nope", "/404"]) {
+      expect((await get(site, path)).status, path).toBe(404);
+    }
+    const markdown = await get(site, "/nope", { headers: { Accept: "text/markdown" } });
+    expect(markdown.status).toBe(404);
+    expect(await (await get(site, "/llms.txt")).text()).not.toContain("404");
   });
 
   test("refuses indexing by header on static files", async () => {
@@ -1786,6 +1818,47 @@ describe("the sign-in area", () => {
       expect(response.status, path).toBe(404);
       expect(response.headers.get("X-Robots-Tag"), path).toBe("noindex, nofollow");
     }
+  });
+
+  test("says once that a Project is not here, and never which of the reasons is the true one", async () => {
+    const mains = new Set<string>();
+    for (const path of [
+      "/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ",
+      "/projects/not-an-id",
+      ...["board", "brief", "threads", "settings", "new-task", "new-discussion"].map(
+        (page) => `/projects/prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ/${page}`,
+      ),
+    ]) {
+      const response = await getUnstyled(site, path, { headers: signedIn });
+      expect(response.status, path).toBe(404);
+      const html = await response.text();
+      expect(html, path).toContain("<title>Projects · Batzar</title>");
+      mains.add(mainIn(html));
+    }
+    expect(mains.size).toBe(1);
+    const [main = ""] = mains;
+    expect(spacedTextOf(main).trim()).toMatch(
+      /^Projects This Project is not here It may have been deleted, or belong to a Workspace that you are not a Member of\. You are signed in as ada@example\.test\. See your Projects$/,
+    );
+    expect(linksOf(main)).toEqual([["/projects", "See your Projects"]]);
+  });
+
+  test("leads from a missing Thread to its Project, when the Owner can read it", async () => {
+    const missing = "threads/thr_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ";
+    const mains: Array<string> = [];
+    for (const project of [projectId, "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCZ"]) {
+      const path = `/projects/${project}/${missing}`;
+      const response = await getUnstyled(site, path, { headers: signedIn });
+      expect(response.status, path).toBe(404);
+      mains.push(mainIn(await response.text()));
+    }
+    const [readable = "", unreadable = ""] = mains;
+    expect(spacedTextOf(readable)).toContain("This Thread is not here");
+    expect(linksOf(readable)).toEqual([
+      [`/projects/${projectId}`, "Go to The &lt;b&gt;website&lt;/b&gt;"],
+    ]);
+    expect(spacedTextOf(unreadable)).toContain("This Thread is not here");
+    expect(linksOf(unreadable)).toEqual([["/projects", "See your Projects"]]);
   });
 
   /** Sends a form of a page as the browser does: from the website's origin, with the cookie. */
@@ -3757,6 +3830,9 @@ describe("the sign-in area", () => {
     expect(response.status).toBe(404);
     const html = await response.text();
     expect(html).not.toContain("example.test · ");
+    const main = mainIn(html);
+    expect(spacedTextOf(main).trim()).toBe("No page at this address Open your Home");
+    expect(linksOf(main)).toEqual([["/home", "Open your Home"]]);
     expect(islandsOf(html)).toEqual(shellIslands);
     for (const page of [html, await (await get(site, "/home", { headers: signedIn })).text()]) {
       expect(page).not.toMatch(/href="\/operator/);
@@ -3968,11 +4044,18 @@ describe("the website, once INDEXING is set to allowed", () => {
     }
   });
 
-  test("sends no refusal header on any response", async () => {
-    for (const path of ["/", "/robots.txt", "/no-such-page", await islandScript(site)]) {
+  test("sends no refusal header on any public page or file", async () => {
+    for (const path of ["/", "/robots.txt", await islandScript(site)]) {
       const response = await get(site, path);
       expect(response.headers.has("X-Robots-Tag"), path).toBe(false);
     }
+  });
+
+  test("still refuses indexing of the page of an unknown address", async () => {
+    const response = await get(site, "/nope");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+    expect(await response.text()).toContain('<meta name="robots" content="noindex, nofollow">');
   });
 
   test("sends no refusal header with the Markdown twins and /llms.txt", async () => {

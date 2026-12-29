@@ -45,6 +45,8 @@ Run them from this directory with `vp run <task>`, or `pnpm <task>`. Astro keeps
 - `/operator/waitlist` (rendered per request): the Waitlist, for an Operator (ADR-0033), newest first, 50 entries a page, read from the API's `GET /auth/operator/waitlist` ([`src/auth/waitlist.ts`](src/auth/waitlist.ts)): each entry's address, note, how and when it joined, and once admitted, whether its email went or waits; and how many emails the Invitations' share still has. The island [`src/components/WaitlistAdmissions.tsx`](src/components/WaitlistAdmissions.tsx) admits or removes an entry after a confirmation, then reads the page again from the API. The API decides who is an Operator: any other Owner gets a 404, and the sidebar shows the link only where `GET /auth/session` says `operator`.
 - Pages are built as `sign-in.html` and served at `/sign-in`, without a trailing slash.
 
+An unknown address is answered by [`src/pages/404.astro`](src/pages/404.astro), a page of the public site that reads no session, so it is the same to everyone; no search engine indexes it, whatever `INDEXING` says. The address of a Project or a Thread that the Owner cannot reach answers 404 inside the app ([`src/components/NotFound.astro`](src/components/NotFound.astro)): it gives the possible reasons, never which one is true, and the address the Owner is signed in with.
+
 A page that cannot be rendered, since the API failed or refused it, is answered by [`src/pages/500.astro`](src/pages/500.astro): an answer the page did not expect is thrown as an `ApiFailure` ([`src/auth/failure.ts`](src/auth/failure.ts)). When the API refuses for too many calls in a minute, the page says how long to wait, and the Worker answers 429 with `Retry-After`.
 
 ## Design system
