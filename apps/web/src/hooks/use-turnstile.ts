@@ -95,7 +95,8 @@ export function useTurnstile(action: "sign-in-code" | "waitlist"): Turnstile {
       action,
       appearance: "interaction-only",
       theme: "dark",
-      size: "flexible",
+      // The flexible widget is 300 pixels wide at least, more than a small phone leaves it.
+      size: container.current.clientWidth < 300 ? "compact" : "flexible",
       callback: (token) => {
         setCheck("passed");
         if (now.waiting === undefined) {

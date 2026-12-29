@@ -1,6 +1,6 @@
 import { Loader2Icon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import type { Turnstile } from "../../hooks/use-turnstile.ts";
+import type { Check, Turnstile } from "../../hooks/use-turnstile.ts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -45,38 +45,53 @@ export function Refusal({ children }: { children: string | undefined }) {
   );
 }
 
+/** What the check that a person is asking has to say, if anything. */
+function checkSays(check: Check, waitsFor: string, waiting: boolean): string | undefined {
+  switch (check) {
+    case "passed":
+      return undefined;
+    case "checking":
+      return waiting
+        ? `Checking this browser first: ${waitsFor} waits for it, and goes on by itself.`
+        : undefined;
+    case "interactive":
+      return `Confirm below that you are a person. Only ${waitsFor} waits for it.`;
+    default:
+      return `The check that you are a person did not pass. Only ${waitsFor} needs it.`;
+  }
+}
+
 /**
- * Where the check that a person is asking stands, and the place where Turnstile shows itself when
- * Cloudflare wants an interaction. `waitsFor` names the one thing that needs it.
+ * The check that a person is asking, silent unless there is something to do or to know: Turnstile
+ * wants an interaction, the check did not pass, or what was asked for is `waiting` for it.
+ * `waitsFor` names the one thing that needs it. Where that is not on screen, `shown` is false: the
+ * place where Turnstile shows itself stays in the page, unseen, so that the check goes on.
  */
-export function TurnstileLine({ turnstile, waitsFor }: { turnstile: Turnstile; waitsFor: string }) {
+export function TurnstileLine({
+  turnstile,
+  waitsFor,
+  waiting,
+  shown = true,
+}: {
+  turnstile: Turnstile;
+  waitsFor: string;
+  waiting: boolean;
+  shown?: boolean;
+}) {
   const { check, container } = turnstile;
-  const passing = check === "passed" || check === "checking";
   return (
-    <div className="mt-5">
-      {passing ? (
-        <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-          <span
-            aria-hidden="true"
-            className={cn(
-              "size-1.5 shrink-0 rounded-full",
-              check === "passed"
-                ? "bg-success"
-                : "animate-pulse bg-lease motion-reduce:animate-none",
-            )}
-          />
-          {check === "passed"
-            ? "Browser checked by Cloudflare Turnstile"
-            : "Checking this browser in the background…"}
-        </p>
-      ) : (
-        <p role="status" className="text-center text-xs text-pretty text-muted-foreground">
-          {check === "interactive"
-            ? `Confirm below that you are a person. Only ${waitsFor} waits for it.`
-            : `The check that you are a person did not pass. Only ${waitsFor} needs it.`}
-        </p>
-      )}
-      <div ref={container} data-turnstile className="mt-3 flex justify-center empty:hidden" />
+    <div className={cn(!shown && "invisible h-0 overflow-hidden")}>
+      <p
+        role="status"
+        className="text-center text-xs text-pretty text-muted-foreground not-empty:mt-5"
+      >
+        {shown && checkSays(check, waitsFor, waiting)}
+      </p>
+      <div
+        ref={container}
+        data-turnstile
+        className={cn("flex justify-center", check === "interactive" && "mt-3")}
+      />
     </div>
   );
 }
