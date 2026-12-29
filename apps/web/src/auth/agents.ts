@@ -34,6 +34,8 @@ export type OwnedAgent = z.infer<typeof OwnedAgent>;
 /** A Project as `GET /auth/agents` lists it, with its last write and active Leases. */
 export const OwnedProject = z.object({
   id: z.string(),
+  /** Its Workspace; optional while an older API answers. */
+  workspace_id: z.string().optional(),
   slug: z.string(),
   name: z.string(),
   /** When the last write in the Project happened; optional while an older API answers. */

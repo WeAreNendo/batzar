@@ -75,6 +75,7 @@ export function registerOwnerAgents(api: Api): void {
       workspaces: await workspacesOf(home, owner.ownerId),
       projects: activity.projects.map((project) => ({
         id: project.id,
+        workspace_id: project.workspaceId,
         slug: project.slug,
         name: project.name,
         last_activity_at:

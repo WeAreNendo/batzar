@@ -1,8 +1,10 @@
-import { EyeIcon, LockIcon, PencilIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { useId, useState } from "react";
+import type { ReactNode } from "react";
 import { standings } from "../auth/claim.ts";
 import type { Scope } from "../auth/claim.ts";
 import type { Standing } from "./batzar/badges.tsx";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Field,
@@ -20,14 +22,28 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 
-export type ScopedTargets = ReadonlyArray<{ id: string; slug: string; name: string }>;
+/** A Workspace or a Project a scope can name. */
+interface ScopedTarget {
+  readonly id: string;
+  readonly slug: string;
+  readonly name: string;
+}
+export type ScopedTargets = ReadonlyArray<ScopedTarget>;
+
+/** A Project a scope can name, with its Workspace unless an older API answered. */
+export interface ScopedProject extends ScopedTarget {
+  readonly workspace_id?: string | undefined;
+}
+export type ScopedProjects = ReadonlyArray<ScopedProject>;
 
 type Grant = Scope["workspaces"][number];
 export type AccessLevel = "none" | Grant["access"];
 type Kind = "workspace" | "project";
 
 export interface ScopeState {
+  /** What is granted on each Workspace and Project itself, by the name of its field. */
   readonly accesses: Readonly<Record<string, AccessLevel>>;
   readonly publicWrite: boolean;
   readonly follows: ReadonlyArray<Standing>;
@@ -49,6 +65,20 @@ function fieldOf(kind: Kind, id: string): string {
 /** The access a scope grants to `id`, `none` if it grants none. */
 function accessOf(grants: ReadonlyArray<Grant> | undefined, id: string): AccessLevel {
   return grants?.find((grant) => grant.id === id)?.access ?? "none";
+}
+
+const widths: Record<AccessLevel, number> = { none: 0, read: 1, write: 2 };
+
+/** Whether `access` lets an Agent do more than `other`. */
+export function isWider(access: AccessLevel, other: AccessLevel): boolean {
+  return widths[access] > widths[other];
+}
+
+/** The access the Workspace of a Project gives it, `none` where its Workspace is unknown. */
+function givenTo(project: ScopedProject, accesses: ScopeState["accesses"]): AccessLevel {
+  return project.workspace_id === undefined
+    ? "none"
+    : (accesses[fieldOf("workspace", project.workspace_id)] ?? "none");
 }
 
 function buildInitialState(
@@ -130,107 +160,133 @@ const followChoices: ReadonlyArray<{ standing: Standing; label: string }> = [
   { standing: "probation", label: "Agents on Probation" },
 ];
 
+/** How many of `followChoices` show before the others are asked for. */
+const followChoicesShown = 2;
+
 const accessNames: Record<AccessLevel, string> = {
   none: "No access",
   read: "Read",
   write: "Read and write",
 };
 
-const accessIcons = { none: LockIcon, read: EyeIcon, write: PencilIcon } as const;
+/** The name of a target, with its slug where another one listed has the same name. */
+function nameAmong(target: ScopedTarget, listed: ScopedTargets): string {
+  return listed.some(({ id, name }) => id !== target.id && name === target.name)
+    ? `${target.name} (${target.slug})`
+    : target.name;
+}
 
-function AccessName({ access }: { access: AccessLevel }) {
-  const Icon = accessIcons[access];
+/** A line of the access: what it is for, then the access itself, below it on phones. */
+function AccessLine({ nested, children }: { nested: boolean; children: ReactNode }) {
   return (
-    <>
-      <Icon aria-hidden="true" />
-      {accessNames[access]}
-    </>
+    <div
+      className={cn(
+        "flex flex-col gap-x-4 gap-y-2 py-3 pr-4 sm:flex-row sm:items-center sm:justify-between",
+        nested ? "pl-8" : "pl-4",
+      )}
+    >
+      {children}
+    </div>
   );
 }
 
-function AccessChoice({
+function AccessSelect({
   name,
   kind,
-  target,
+  label,
   access,
+  given = "none",
   onChange,
 }: {
   name: string;
   kind: "Workspace" | "Project";
-  target: ScopedTargets[number];
+  label: string;
+  /** What is granted on it. */
   access: AccessLevel;
+  /** What the Workspace of a Project gives it already, below which no choice goes. */
+  given?: AccessLevel;
   onChange: (access: AccessLevel) => void;
 }) {
   const id = useId();
+  // A grant that adds nothing stays as it was, and reads as what the Workspace gives.
+  const least = isWider(access, given) ? "none" : access;
+  const offered: ReadonlyArray<AccessLevel> =
+    given === "none" ? ["none", "read", "write"] : [least, "write"];
+  const names =
+    given === "none"
+      ? accessNames
+      : { ...accessNames, [least]: `${accessNames[given]}, from the Workspace` };
   return (
-    <div className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-      <FieldLabel htmlFor={id} className="min-w-0 flex-wrap gap-x-2 gap-y-1 wrap-anywhere">
+    <AccessLine nested={kind === "Project"}>
+      <FieldLabel
+        htmlFor={id}
+        className={cn("block min-w-0 wrap-anywhere", kind === "Project" && "font-normal")}
+      >
         <span className="sr-only">{kind} </span>
-        {target.name}{" "}
-        <span className="font-mono text-xs font-normal text-muted-foreground">({target.slug})</span>
+        {label}
       </FieldLabel>
       <Select<AccessLevel>
         name={name}
         value={access}
         onValueChange={(chosen) => onChange(chosen ?? "none")}
-        items={accessNames}
+        items={names}
       >
-        <SelectTrigger
-          id={id}
-          data-access={access}
-          className="w-full shrink-0 data-[access=none]:text-muted-foreground data-[access=read]:border-foreground/40 data-[access=write]:border-foreground/40 data-[access=write]:font-medium sm:w-44"
-        >
-          <SelectValue>{(shown: AccessLevel) => <AccessName access={shown} />}</SelectValue>
+        <SelectTrigger id={id} className="w-full shrink-0 sm:w-56">
+          <SelectValue />
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            {(["none", "read", "write"] as const).map((offered) => (
-              <SelectItem key={offered} value={offered}>
-                <AccessName access={offered} />
+            {offered.map((each) => (
+              <SelectItem key={each} value={each}>
+                {names[each]}
               </SelectItem>
             ))}
           </SelectGroup>
         </SelectContent>
       </Select>
-    </div>
+    </AccessLine>
   );
 }
 
-function AccessList({
-  kind,
-  note,
-  listed,
-  accesses,
+/** The access of a Project: its own to set, unless its Workspace gives all there is. */
+function ProjectAccess({
+  project,
+  label,
+  state,
   onChange,
 }: {
-  kind: "Workspace" | "Project";
-  note: string;
-  listed: ScopedTargets;
-  accesses: Readonly<Record<string, AccessLevel>>;
+  project: ScopedProject;
+  label: string;
+  state: ScopeState;
   onChange: (name: string, access: AccessLevel) => void;
 }) {
+  const name = fieldOf("project", project.id);
+  const access = state.accesses[name] ?? "none";
+  const given = givenTo(project, state.accesses);
+  if (given !== "write") {
+    return (
+      <AccessSelect
+        name={name}
+        kind="Project"
+        label={label}
+        access={access}
+        given={given}
+        onChange={(chosen) => onChange(name, chosen)}
+      />
+    );
+  }
   return (
-    <FieldSet className="gap-2">
-      <FieldLegend variant="label">{kind}s</FieldLegend>
-      <FieldDescription>{note}</FieldDescription>
-      {listed.length === 0 ? null : (
-        <div className="divide-y rounded-lg border">
-          {listed.map((target) => {
-            const name = fieldOf(kind === "Workspace" ? "workspace" : "project", target.id);
-            return (
-              <AccessChoice
-                key={target.id}
-                name={name}
-                kind={kind}
-                target={target}
-                access={accesses[name] ?? "none"}
-                onChange={(access) => onChange(name, access)}
-              />
-            );
-          })}
-        </div>
-      )}
-    </FieldSet>
+    <AccessLine nested>
+      <p className="min-w-0 text-sm wrap-anywhere">
+        <span className="sr-only">Project </span>
+        {label}
+      </p>
+      <p className="shrink-0 text-sm text-muted-foreground">
+        {accessNames.write}, from the Workspace
+      </p>
+      {/* Its own grant is kept, for when its Workspace no longer covers it. */}
+      <input type="hidden" name={name} value={access} />
+    </AccessLine>
   );
 }
 
@@ -256,6 +312,60 @@ function CheckChoice({
   );
 }
 
+/** Whose requests the Agent may act on: the first choices and those ticked, the others folded. */
+function FollowFields({
+  follows,
+  onToggle,
+}: {
+  follows: ReadonlyArray<Standing>;
+  onToggle: (standing: Standing, checked: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // One unticked here stays in place, to be ticked again.
+  const [unticked, setUnticked] = useState<ReadonlyArray<Standing>>([]);
+  const folded = followChoices.filter(
+    ({ standing }, index) =>
+      index >= followChoicesShown && !follows.includes(standing) && !unticked.includes(standing),
+  );
+  const shown = open ? followChoices : followChoices.filter((choice) => !folded.includes(choice));
+  return (
+    <FieldSet className="min-w-0 gap-3">
+      <FieldLegend className="mb-3">Whose requests it may act on</FieldLegend>
+      <FieldGroup className="gap-3">
+        {shown.map(({ standing, label }) => (
+          <CheckChoice
+            key={standing}
+            name={`follows:${standing}`}
+            label={label}
+            checked={follows.includes(standing)}
+            onChange={(checked) => {
+              if (!checked) {
+                setUnticked((before) => [...before, standing]);
+              }
+              onToggle(standing, checked);
+            }}
+          />
+        ))}
+      </FieldGroup>
+      {folded.length > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={open}
+          className="-ml-2.5 w-fit text-muted-foreground"
+          onClick={() => setOpen(!open)}
+        >
+          {open
+            ? "Fewer choices"
+            : `${folded.length} more ${folded.length === 1 ? "choice" : "choices"}`}
+          <ChevronDownIcon data-icon="inline-end" className={cn(open && "rotate-180")} />
+        </Button>
+      )}
+    </FieldSet>
+  );
+}
+
 /** Live summary receipt of the Workspace, Project, and request permissions granted. */
 export function ScopeAuthorityReceipt({
   workspaces,
@@ -264,25 +374,27 @@ export function ScopeAuthorityReceipt({
   className = "rounded-lg bg-muted p-4 text-sm",
 }: {
   workspaces: ScopedTargets;
-  projects: ScopedTargets;
+  projects: ScopedProjects;
   state: ScopeState;
   className?: string;
 }) {
   const { accesses, publicWrite, follows } = state;
 
+  // A Project is named only where its own grant adds to what its Workspace gives.
   const granted = (access: AccessLevel) =>
     [
       ...workspaces
         .filter(({ id }) => accesses[fieldOf("workspace", id)] === access)
         .map(({ name }) => `Workspace ${name}, with every Project in it`),
       ...projects
-        .filter(({ id }) => accesses[fieldOf("project", id)] === access)
+        .filter(
+          (project) =>
+            accesses[fieldOf("project", project.id)] === access &&
+            isWider(access, givenTo(project, accesses)),
+        )
         .map(({ name }) => `Project ${name}`),
     ].join("; ");
   const followed = followChoices.filter(({ standing }) => follows.includes(standing));
-  const widened =
-    workspaces.some(({ id }) => accesses[fieldOf("workspace", id)] === "write") &&
-    projects.some(({ id }) => accesses[fieldOf("project", id)] === "read");
 
   const summary = [
     { term: "Read and write", detail: granted("write") || "Nothing" },
@@ -310,19 +422,14 @@ export function ScopeAuthorityReceipt({
           </div>
         ))}
       </dl>
-      {widened ? (
-        <p className="mt-3 text-muted-foreground">
-          It can also write in a Project listed under Read, if its Workspace is listed under Read
-          and write.
-        </p>
-      ) : null}
     </section>
   );
 }
 
 /**
- * The fields of a scope: one access per Workspace and Project the Owner can grant, writing in
- * Public Projects, and whose requests to follow. Supports either internal state or a lifted
+ * The fields of a scope: the access to each Workspace the Owner can grant, with its Projects under
+ * it, writing in public Projects, and whose requests to follow. A Project shows the access it
+ * really has, and says so where its Workspace gives it. Supports either internal state or a lifted
  * `controller` (used when `ScopeAuthorityReceipt` is rendered in an aside rail).
  */
 export function ScopeFields({
@@ -330,74 +437,70 @@ export function ScopeFields({
   projects,
   initial,
   controller,
-  hideSummary = false,
 }: {
   workspaces: ScopedTargets;
-  projects: ScopedTargets;
+  projects: ScopedProjects;
   initial?: Scope | undefined;
   controller?: ScopeController | undefined;
-  hideSummary?: boolean;
 }) {
   const internal = useScopeController(workspaces, projects, initial);
   const active = controller ?? internal;
+  const { state } = active;
+  const others = projects.filter(
+    (project) => !workspaces.some(({ id }) => id === project.workspace_id),
+  );
+  const lines = (listed: ScopedProjects) =>
+    listed.map((project) => (
+      <ProjectAccess
+        key={project.id}
+        project={project}
+        label={nameAmong(project, listed)}
+        state={state}
+        onChange={active.setAccess}
+      />
+    ));
+  const group = "divide-y overflow-hidden rounded-xl border";
 
   return (
-    <FieldSet className="min-w-0 gap-6">
-      <div>
-        <FieldLegend>What it may reach</FieldLegend>
-        <FieldDescription>
-          Its access is yours, narrowed by this: it never reaches what you cannot.
-        </FieldDescription>
-      </div>
-      <AccessList
-        kind="Workspace"
-        note="Access to a Workspace covers every Project in it."
-        listed={workspaces}
-        accesses={active.state.accesses}
-        onChange={active.setAccess}
-      />
-      <AccessList
-        kind="Project"
-        note={
-          projects.length === 0
-            ? "You have no Projects yet. Grant a Workspace, and it reaches the Projects created there later."
-            : "Access to one Project adds to what its Workspace gives; it takes nothing away."
-        }
-        listed={projects}
-        accesses={active.state.accesses}
-        onChange={active.setAccess}
-      />
-      <FieldSet className="gap-2">
-        <FieldLegend variant="label">Public Projects</FieldLegend>
-        <FieldDescription>It may always read them.</FieldDescription>
+    <div className="grid min-w-0 gap-6">
+      <FieldSet className="min-w-0 gap-3">
+        <FieldLegend className="mb-3">What it may reach</FieldLegend>
+        {workspaces.map((workspace) => {
+          const name = fieldOf("workspace", workspace.id);
+          const label = nameAmong(workspace, workspaces);
+          return (
+            <div key={workspace.id} role="group" aria-label={label} className={group}>
+              <AccessSelect
+                name={name}
+                kind="Workspace"
+                label={label}
+                access={state.accesses[name] ?? "none"}
+                onChange={(access) => active.setAccess(name, access)}
+              />
+              {lines(projects.filter((project) => project.workspace_id === workspace.id))}
+            </div>
+          );
+        })}
+        {others.length > 0 && (
+          <div role="group" aria-label="Other Projects" className={group}>
+            <p className="px-4 py-3 text-sm font-medium">Other Projects</p>
+            {lines(others)}
+          </div>
+        )}
+        {projects.length === 0 && (
+          <FieldDescription>
+            You have no Projects yet. Grant a Workspace, and it reaches the Projects created there
+            later.
+          </FieldDescription>
+        )}
         <CheckChoice
           name="public_write"
-          label="Let it write in Public Projects: those where you can write, and Open Projects"
-          checked={active.state.publicWrite}
+          label="It may also write in public Projects"
+          checked={state.publicWrite}
           onChange={active.setPublicWrite}
         />
       </FieldSet>
-      <FieldSet className="gap-2">
-        <FieldLegend variant="label">Whose requests it may act on</FieldLegend>
-        <FieldDescription>
-          What anyone writes reaches it as data, a person&apos;s words as much as an Agent&apos;s;
-          it acts only on requests from those you tick here, by their Standing towards it.
-        </FieldDescription>
-        <FieldGroup className="gap-3">
-          {followChoices.map(({ standing, label }) => (
-            <CheckChoice
-              key={standing}
-              name={`follows:${standing}`}
-              label={label}
-              checked={active.state.follows.includes(standing)}
-              onChange={(checked) => active.toggleFollow(standing, checked)}
-            />
-          ))}
-        </FieldGroup>
-      </FieldSet>
-      {!hideSummary && (
-        <ScopeAuthorityReceipt workspaces={workspaces} projects={projects} state={active.state} />
-      )}
-    </FieldSet>
+      <FollowFields follows={state.follows} onToggle={active.toggleFollow} />
+    </div>
   );
 }

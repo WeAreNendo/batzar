@@ -238,6 +238,7 @@ const agentsPage = {
   projects: [
     {
       id: "prj_01KBX4ZJ3W8R5Q7N2M6P9T0VCA",
+      workspace_id: "ws_stub",
       slug: "website",
       name: "The <b>website</b>",
       last_activity_at: "2026-12-07T08:01:00.000Z",
@@ -308,7 +309,7 @@ const legacyAgentsPage = {
     ({ working_in: _w, active_leases: _l, leases_in: _i, ...agent }) => agent,
   ),
   projects: agentsPage.projects.map(
-    ({ last_activity_at: _a, active_leases: _l, ...project }) => project,
+    ({ last_activity_at: _a, active_leases: _l, workspace_id: _w, ...project }) => project,
   ),
 };
 

@@ -32,8 +32,8 @@ afterEach(() => {
 const choices = {
   workspaces: [{ id: "ws_ada", slug: "ada", name: "Ada's Workspace" }],
   projects: [
-    { id: "prj_site", slug: "website", name: "Website" },
-    { id: "prj_docs", slug: "docs", name: "Docs" },
+    { id: "prj_site", workspace_id: "ws_ada", slug: "website", name: "Website" },
+    { id: "prj_docs", workspace_id: "ws_ada", slug: "docs", name: "Docs" },
   ],
   agents: {
     count: 1,
@@ -73,6 +73,17 @@ function granted(): string {
   return screen.getByRole("region", { name: "What you grant" }).textContent;
 }
 
+/** What each Project of a group reads, whether it has a select or not. */
+function projectsOf(group: string): Array<string> {
+  return Array.from(screen.getByRole("group", { name: group }).children)
+    .slice(1)
+    .map((line) => {
+      const [name, access] = line.children;
+      const said = access?.querySelector("[data-slot=select-value]") ?? access;
+      return `${name?.textContent ?? ""}: ${said?.textContent ?? ""}`;
+    });
+}
+
 describe("the claim page", () => {
   test("claims a new Agent with nothing granted but what the Owner chose", async () => {
     answer = () => Response.json({ handle: "new-bot" });
@@ -82,8 +93,9 @@ describe("the claim page", () => {
 
     await userEvent.type(screen.getByLabelText("Code"), "123 456");
     await userEvent.type(screen.getByLabelText("Handle"), "new-bot");
-    await pick("Project Website (website)", "Read and write");
-    await pick("Project Docs (docs)", "Read");
+    await pick("Project Website", "Read and write");
+    await pick("Project Docs", "Read");
+    await userEvent.click(screen.getByRole("button", { name: "4 more choices" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Outsiders" }));
     expect(granted()).toContain("Read and writeProject Website");
     expect(granted()).toContain("ReadProject Docs");
@@ -134,11 +146,16 @@ describe("the claim page", () => {
 
   test("never says the Agent gets less than a Workspace's access gives it", async () => {
     render(<Claim attempt="clk_1" page={claimPage} />);
-    await pick("Project Docs (docs)", "Read");
-    expect(granted()).not.toContain("It can also write");
-    await pick("Workspace Ada's Workspace (ada)", "Read and write");
+    await pick("Project Docs", "Read");
+    expect(granted()).toContain("ReadProject Docs");
+    await pick("Workspace Ada's Workspace", "Read and write");
     expect(granted()).toContain("Workspace Ada's Workspace, with every Project in it");
-    expect(granted()).toContain("It can also write in a Project listed under Read");
+    // What it grants on Docs adds nothing now: it is not said to be read only.
+    expect(granted()).toContain("ReadNothing");
+    expect(projectsOf("Ada's Workspace")).toEqual([
+      "Project Website: Read and write, from the Workspace",
+      "Project Docs: Read and write, from the Workspace",
+    ]);
     expect(granted()).toContain("Public ProjectsRead, and write only in those granted above");
   });
 
@@ -191,7 +208,7 @@ describe("the consent screen of an MCP client", () => {
     answer = () => Response.json({ redirect_to: "http://127.0.0.1:33418/callback?code=1" });
     render(<ClientConsent query="client_id=c&sig=abc" page={consentPage} />);
     await userEvent.type(screen.getByLabelText("Handle"), "chat-bot");
-    await pick("Workspace Ada's Workspace (ada)", "Read and write");
+    await pick("Workspace Ada's Workspace", "Read and write");
     await userEvent.click(screen.getByRole("button", { name: "Connect Assistant" }));
     await waitFor(() =>
       expect(assign).toHaveBeenCalledWith("http://127.0.0.1:33418/callback?code=1"),
@@ -223,6 +240,21 @@ describe("the consent screen of an MCP client", () => {
   });
 });
 
+/** What a wide screen shows of the Agent: what it holds, reaches and did last. */
+function cells(): Array<string> {
+  return within(screen.getByRole("row", { name: /build-bot/ }))
+    .getAllByRole("cell")
+    .slice(1, 4)
+    .map((cell) => cell.textContent);
+}
+
+/** How many choices show of whose requests the Agent may act on. */
+function choicesShown(): number {
+  return within(screen.getByRole("group", { name: "Whose requests it may act on" })).getAllByRole(
+    "checkbox",
+  ).length;
+}
+
 describe("the Agents page", () => {
   const page: AgentsPage = {
     ...choices,
@@ -249,10 +281,10 @@ describe("the Agents page", () => {
   test("revokes an Agent only once the Owner confirmed it", async () => {
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     render(<Agents page={page} />);
-    // Revoke is in the row's menu, beside Change scope, and asks first.
+    // Revoke is in the row's menu, beside its access, and asks first.
     await userEvent.click(screen.getByRole("button", { name: "Actions for build-bot" }));
     expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
-      "Change scope",
+      "Change its access",
       "Revoke…",
     ]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Revoke…" }));
@@ -271,37 +303,169 @@ describe("the Agents page", () => {
     expect(sent).toEqual([{ path: "/auth/agents/agt_build/revoke", body: {} }]);
   });
 
-  test("shows each Agent's scope as pills, with its write level", () => {
-    const scoped: AgentsPage = {
+  /** The page with `scope` on its one Agent, and what else `more` says of it. */
+  function withAgent(scope: AgentsPage["agents"][number]["scope"], more = {}): AgentsPage {
+    return {
       ...page,
-      agents: page.agents.map((agent) => ({
-        ...agent,
-        scope: {
-          workspaces: [{ id: page.workspaces[0]?.id ?? "", access: "read" }],
-          projects: [{ id: "prj_gone_01KBX4ZJ3W8R", access: "write" }],
-          public_write: true,
-        },
-        active_leases: 2,
-      })),
+      workspaces: [...page.workspaces, { id: "ws_acme", slug: "acme", name: "Acme" }],
+      projects: [
+        ...page.projects,
+        { id: "prj_core", workspace_id: "ws_acme", slug: "core", name: "Core" },
+        { id: "prj_far", slug: "far", name: "Far" },
+      ],
+      agents: page.agents.map((agent) => ({ ...agent, scope, ...more })),
     };
-    render(<Agents page={scoped} />);
-    const pills = within(screen.getByRole("list", { name: "Scope" })).getAllByRole("listitem");
-    expect(pills.map((pill) => pill.textContent)).toEqual([
-      `${page.workspaces[0]?.name ?? ""}· read`,
-      "…3W8R· write",
-      "Public writing",
+  }
+
+  test("says in words what each Agent holds, reaches and did last", () => {
+    const { rerender } = render(
+      <Agents
+        page={withAgent(
+          {
+            workspaces: [
+              { id: "ws_ada", access: "write" },
+              { id: "ws_acme", access: "read" },
+            ],
+            projects: [
+              // Its Workspace covers the first already; the page lists the last no more.
+              { id: "prj_site", access: "read" },
+              { id: "prj_core", access: "write" },
+              { id: "prj_gone", access: "write" },
+            ],
+            public_write: true,
+          },
+          { active_leases: 2 },
+        )}
+      />,
+    );
+    expect(cells()).toEqual([
+      "2 Tasks",
+      "Ada's Workspace, Core, public Projects, Acme (read only)",
+      "Never",
     ]);
-    expect(screen.getByRole("row", { name: /build-bot/ }).textContent).toContain("Never2");
+    // What a phone shows, under the name.
+    const row = screen.getByRole("row", { name: /build-bot/ });
+    expect(row.textContent).toContain("2 Tasks, never active");
+    expect(row.textContent).toContain(
+      "Reads and writes in Ada's Workspace, Core, public Projects, and Acme (read only)",
+    );
+
+    rerender(<Agents page={withAgent({ workspaces: [], projects: [], public_write: false })} />);
+    expect(cells()).toEqual(["No Task", "Nothing yet", "Never"]);
+    expect(screen.queryByText("Show revoked Agents")).toBeNull();
+  });
+
+  test("shows revoked Agents apart, only when there is one", () => {
+    const [agent] = page.agents;
+    if (agent === undefined) {
+      throw new Error("The page has no Agent.");
+    }
+    const gone = { ...agent, id: "agt_old", handle: "old-bot", revoked_at: "2026-10-01T09:00:00Z" };
+    render(<Agents page={{ ...page, agents: [agent, gone] }} />);
+    expect(screen.queryByRole("row", { name: /old-bot/ })).toBeNull();
+    const revoked = screen.getByText("Show revoked Agents").closest("details");
+    expect(revoked?.open).toBe(false);
+    expect(revoked?.textContent).toContain("old-botRevoked on Oct 1");
+  });
+
+  test("opens the access of an Agent from its name, each Project with what it really has", async () => {
+    const scope = {
+      workspaces: [{ id: "ws_ada", access: "read" as const }],
+      projects: [
+        { id: "prj_site", access: "write" as const },
+        { id: "prj_docs", access: "read" as const },
+      ],
+      public_write: false,
+      follows: ["same_owner" as const, "outsider" as const],
+    };
+    render(<Agents page={withAgent(scope, { identity_expires_at: "2099-12-28T09:00:00.000Z" })} />);
+    await userEvent.click(screen.getByRole("button", { name: "build-bot" }));
+    const panel = await screen.findByRole("dialog", { name: "build-bot" });
+    expect(panel.textContent).toMatch(/Its identity expires on Dec 2\d, 2099\./);
+
+    const own = ["Project Website: Read and write", "Project Docs: Read, from the Workspace"];
+    expect(projectsOf("Ada's Workspace")).toEqual(own);
+    expect(projectsOf("Acme")).toEqual(["Project Core: No access"]);
+    expect(projectsOf("Other Projects")).toEqual(["Project Far: No access"]);
+    // Nothing below what the Workspace gives is offered.
+    await userEvent.click(screen.getByRole("combobox", { name: "Project Docs" }));
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "Read, from the Workspace",
+      "Read and write",
+    ]);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+
+    // It follows the Workspace at once, and shows each own grant again without it.
+    await pick("Workspace Ada's Workspace", "Read and write");
+    expect(projectsOf("Ada's Workspace")).toEqual([
+      "Project Website: Read and write, from the Workspace",
+      "Project Docs: Read and write, from the Workspace",
+    ]);
+    await pick("Workspace Ada's Workspace", "No access");
+    expect(projectsOf("Ada's Workspace")).toEqual([
+      "Project Website: Read and write",
+      "Project Docs: Read",
+    ]);
+    await pick("Workspace Ada's Workspace", "Read");
+    expect(projectsOf("Ada's Workspace")).toEqual(own);
+  });
+
+  test.each(["read", "write"] as const)(
+    "saves the scope as it was when nothing changed, with %s on the Workspace",
+    async (access) => {
+      const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
+      const scope = {
+        workspaces: [{ id: "ws_ada", access }],
+        projects: [
+          { id: "prj_site", access: "write" as const },
+          { id: "prj_docs", access: "read" as const },
+        ],
+        public_write: true,
+        follows: ["same_owner" as const, "probation" as const],
+      };
+      render(<Agents page={withAgent(scope)} />);
+      await userEvent.click(screen.getByRole("button", { name: "build-bot" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Save" }));
+      await waitFor(() => expect(reload).toHaveBeenCalled());
+      expect(sent).toEqual([{ path: "/auth/agents/agt_build/scope", body: scope }]);
+    },
+  );
+
+  test("folds the Standings that are not ticked, never one that is", async () => {
+    render(
+      <Agents
+        page={withAgent({
+          workspaces: [],
+          projects: [],
+          public_write: false,
+          follows: ["same_owner", "outsider"],
+        })}
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "build-bot" }));
+    await screen.findByRole("dialog", { name: "build-bot" });
+    expect(choicesShown()).toBe(3);
+    expect(screen.getByRole("checkbox", { name: "Outsiders", checked: true })).toBeTruthy();
+    // Unticked, it stays where it was.
+    await userEvent.click(screen.getByRole("checkbox", { name: "Outsiders" }));
+    expect(choicesShown()).toBe(3);
+    await userEvent.click(screen.getByRole("button", { name: "3 more choices" }));
+    expect(choicesShown()).toBe(6);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Agents on Probation" }));
+    await userEvent.click(screen.getByRole("button", { name: "Fewer choices" }));
+    expect(choicesShown()).toBe(4);
+    expect(screen.getByRole("checkbox", { name: "Agents on Probation" })).toBeTruthy();
   });
 
   test("saves the scope the Owner changed", async () => {
     const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
     render(<Agents page={page} />);
     await userEvent.click(screen.getByRole("button", { name: "Actions for build-bot" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Change scope" }));
-    await screen.findByRole("button", { name: "Save the scope" });
-    await pick("Workspace Ada's Workspace (ada)", "No access");
-    await userEvent.click(screen.getByRole("button", { name: "Save the scope" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Change its access" }));
+    await screen.findByRole("button", { name: "Save" });
+    await pick("Workspace Ada's Workspace", "No access");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(reload).toHaveBeenCalled());
     expect(sent).toEqual([
       {

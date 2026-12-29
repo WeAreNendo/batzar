@@ -64,9 +64,9 @@ describe("the panel that connects an Agent", () => {
     // Closed, it asks for nothing.
     expect(asked).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Connect Agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connect an Agent" }));
     await wait();
-    const panel = screen.getByRole("dialog");
+    const panel = screen.getByRole("dialog", { name: "Connect an Agent" });
     expect(panel.textContent).toContain("Follow https://batzar.test/setup to set up Batzar");
     expect(screen.getByRole("button", { name: "Copy the prompt" })).toBeTruthy();
     const commands = panel.querySelector("details");

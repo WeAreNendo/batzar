@@ -977,7 +977,7 @@ describe("the sign-in area", () => {
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Claim"[^>]*\bclient="load"/);
     expect(html).toMatch(/<input[^>]*\bname="code"/);
     expect(html).toMatch(/<input[^>]*\bname="handle"/);
-    expect(textOf(html)).toContain("Workspace Ada&#x27;s Workspace (w-abcd2345)");
+    expect(textOf(html)).toContain("Workspace Ada&#x27;s Workspace");
     // Nothing is granted to a new Agent until the Owner chooses it.
     expect(html).toMatch(/<input\b[^>]*\bname="workspace:ws_stub"[^>]*\bvalue="none"/);
     expect(html).toMatch(
@@ -1296,7 +1296,7 @@ describe("the sign-in area", () => {
     expect(response.headers.get("Location")).toBe("/sign-in?next=%2Fagents");
   });
 
-  test("shows a signed-in Owner their Agents: active directory, scope as pills, last activity, Leases held", async () => {
+  test("shows a signed-in Owner their Agents in one table, and those revoked under it", async () => {
     const response = await get(site, "/agents", {
       headers: { cookie: "batzar.session_token=signed-in" },
     });
@@ -1305,13 +1305,15 @@ describe("the sign-in area", () => {
     expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
     const html = await response.text();
     expect(html).toMatch(/<astro-island\b[^>]*\bcomponent-export="Agents"[^>]*\bclient="load"/);
-    expect(spacedTextOf(html)).toContain("Active (1)");
-    expect(spacedTextOf(html)).toContain("Revoked (1)");
-    expect(spacedTextOf(html)).toContain("All (2)");
-    expect(html).toContain("build-bot");
-    expect(spacedTextOf(html)).toContain(
-      "build-bot Active in The &lt;b&gt;website&lt;/b&gt; Ada&#x27;s Workspace · read",
-    );
+    const text = spacedTextOf(html);
+    expect(text).toContain("You have 1 Agent, and may have up to 25.");
+    expect(text).toContain("Agent Holds Reads and writes in Last active");
+    expect(text).toContain("1 Task Ada&#x27;s Workspace (read only)");
+    expect(text).toContain("Only reads in Ada&#x27;s Workspace");
+    expect(text).toContain(", in The &lt;b&gt;website&lt;/b&gt;");
+    expect(text).toContain("Show revoked Agents");
+    expect(text).toMatch(/old-bot Revoked/);
+    expect(html).not.toContain('role="tab"');
     expect(html).toMatch(/<time\b[^>]*\bdate[Tt]ime="2026-12-06T18:30:00\.000Z"/);
     expect(spacedTextOf(html)).not.toMatch(/\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/);
     expect(html).toContain('aria-label="Actions for build-bot"');

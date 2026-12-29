@@ -96,7 +96,6 @@ export function ClientConsent({
               workspaces={page.workspaces}
               projects={page.projects}
               controller={scopeController}
-              hideSummary
             />
           </FormCard>
         </div>

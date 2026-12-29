@@ -172,19 +172,6 @@ export async function projectIdsOfOwner(home: Stores, ownerId: string): Promise<
   return (await indexed(home, ownerId)).map(({ id }) => id);
 }
 
-/** The Projects of an Owner's Workspaces, for the claim page: identifier, slug and name. */
-export async function projectsOfOwner(
-  env: Env,
-  home: Stores,
-  ownerId: string,
-): Promise<Array<{ id: string; slug: string; name: string }>> {
-  return (await projectsByWorkspace(env, home, ownerId)).map(({ id, slug, name }) => ({
-    id,
-    slug,
-    name,
-  }));
-}
-
 /**
  * The Projects of an Owner's Workspaces with their last write time and active Lease count, and the
  * active work of `agentIds` across them, for `GET /auth/agents` (#298).
@@ -202,7 +189,7 @@ export async function ownerActivity(
   return home.projects.activityOf(ids, agentIds, now);
 }
 
-/** The Projects of an Owner's Workspaces, for the Workspaces page: with their Workspace. */
+/** The Projects of an Owner's Workspaces, each with its Workspace, for the pages of the website. */
 export async function projectsByWorkspace(
   env: Env,
   home: Stores,

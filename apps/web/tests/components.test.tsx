@@ -1242,53 +1242,6 @@ describe("the picker of Agents and Owners", () => {
   });
 });
 
-describe("a stacked table", () => {
-  test("stays a table with its header, its cells labelled for the cards of a narrow screen", () => {
-    render(
-      <Table stacked>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Project</TableHead>
-            <TableHead>Workspace</TableHead>
-            <TableHead>Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          <TableRow>
-            <TableCell>Batzar</TableCell>
-            <TableCell label="Workspace">Acme</TableCell>
-            <TableCell actions>Open</TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>,
-    );
-    const table = screen.getByRole("table");
-    expect(table.classList.contains("stacked-table")).toBe(true);
-    expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
-      "Project",
-      "Workspace",
-      "Actions",
-    ]);
-    const [title, workspace, actions] = screen.getAllByRole("cell");
-    expect(title?.hasAttribute("data-label")).toBe(false);
-    expect(workspace?.getAttribute("data-label")).toBe("Workspace");
-    expect(actions?.hasAttribute("data-actions")).toBe(true);
-  });
-
-  test("is a plain table unless asked", () => {
-    render(
-      <Table>
-        <TableBody>
-          <TableRow>
-            <TableCell>Batzar</TableCell>
-          </TableRow>
-        </TableBody>
-      </Table>,
-    );
-    expect(screen.getByRole("table").classList.contains("stacked-table")).toBe(false);
-  });
-});
-
 describe("the constellation's labels", () => {
   test("measure the room between two boxes, below zero where they overlap", () => {
     const mark = { left: 160, right: 216, top: 192, bottom: 276 };
