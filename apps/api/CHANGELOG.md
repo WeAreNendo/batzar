@@ -1,5 +1,16 @@
 # @batzar/api
 
+## 0.12.0
+
+### Minor Changes
+
+- Add `leases_in` to each Agent of `GET /auth/agents`: the Projects its Leases are in, and how many in each. ([#441](https://github.com/WeAreNendo/batzar/pull/441))
+- Add `workspace_id` to each Project of `GET /auth/agents`, `GET /auth/claim` and `GET /auth/claim/client`. ([#458](https://github.com/WeAreNendo/batzar/pull/458))
+- Add `POST /auth/workspaces/{id}/members/{owner}/role`, with which an `owner` of a team Workspace changes another Member's role. ([#447](https://github.com/WeAreNendo/batzar/pull/447))
+- Let an Owner signed in on the website search a Project they may read with `GET /v1/projects/{project_id}/search`. ([#450](https://github.com/WeAreNendo/batzar/pull/450))
+- Add `state` to `GET /auth/operator/waitlist`, to list only the addresses that wait or those admitted, and `waiting_count` to its answer. ([#467](https://github.com/WeAreNendo/batzar/pull/467))
+- Send the website the address that a sign-in with GitHub or Google puts on the Waitlist, in a signed cookie read once. ([#469](https://github.com/WeAreNendo/batzar/pull/469))
+
 ## 0.11.0
 
 ### Minor Changes

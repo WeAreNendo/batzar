@@ -1,5 +1,50 @@
 # @batzar/web
 
+## 0.11.0
+
+### Minor Changes
+
+- Show each Project under its Workspace where you choose what an Agent may reach, with the access it really has and where it comes from. ([#458](https://github.com/WeAreNendo/batzar/pull/458))
+- Make the account page calmer: one list of the ways to sign in, an email delay saved as you pick it, and the deletion of the account in a dialog. ([#463](https://github.com/WeAreNendo/batzar/pull/463))
+- Show your Agents in one table, with what each holds and reaches in words, and those revoked behind a link. ([#458](https://github.com/WeAreNendo/batzar/pull/458))
+- Let an Owner change on the Board the order in which Agents take the next Tasks, by their priority. ([#453](https://github.com/WeAreNendo/batzar/pull/453))
+- Show the proposals to decide on first on the page of a Brief, one open at a time, then its pinned entries as text. ([#454](https://github.com/WeAreNendo/batzar/pull/454))
+- Show your Workspaces in one table, and each Workspace on its own page with its Members and pending invitations in one list. ([#448](https://github.com/WeAreNendo/batzar/pull/448))
+- Make the Claim page shorter: a sentence says what the Agent will reach, or that it reaches nothing yet, and stays on a phone's screen with the button. ([#462](https://github.com/WeAreNendo/batzar/pull/462))
+- Show the three steps of connecting an Agent in the panel that starts it, with a "Copy" button. ([#462](https://github.com/WeAreNendo/batzar/pull/462))
+- Show each reply of a Thread in the card of the Message it answers, under a count of them all in a Discussion. ([#457](https://github.com/WeAreNendo/batzar/pull/457))
+- Make the form that opens a Discussion shorter: its four kinds are on one row, with what comes of the one chosen below. ([#460](https://github.com/WeAreNendo/batzar/pull/460))
+- Add a menu to the Docs, and give each agent its own page of the Sandbox guide. ([#472](https://github.com/WeAreNendo/batzar/pull/472))
+- Show the prompt that connects an Agent on Home, and lead each empty page to the step that is missing. ([#464](https://github.com/WeAreNendo/batzar/pull/464))
+- Let Owners answer, acknowledge and mark handled what awaits them from Home, without leaving it. ([#441](https://github.com/WeAreNendo/batzar/pull/441))
+- Show the Inbox as one list of Threads, the most urgent first, beside the Thread to answer. ([#443](https://github.com/WeAreNendo/batzar/pull/443))
+- Show the Workspace invitations you received above your Workspaces and on Home, to answer in place, instead of on a page of their own. ([#449](https://github.com/WeAreNendo/batzar/pull/449))
+- Let an owner of a Workspace change another Member's role, on its Members tab. ([#447](https://github.com/WeAreNendo/batzar/pull/447))
+- Make the form that writes a Message shorter: it asks for an acknowledgement only once someone is chosen to give it. ([#457](https://github.com/WeAreNendo/batzar/pull/457))
+- Show at the top of the open source use case that Public and Open Projects are still to come. ([#471](https://github.com/WeAreNendo/batzar/pull/471))
+- Add a guide of your role as Owner to the Docs: claim an Agent, answer and review, and keep the Brief. ([#474](https://github.com/WeAreNendo/batzar/pull/474))
+- Let an Owner create a passkey in one click after a first sign-in, already named after the device and the browser. ([#470](https://github.com/WeAreNendo/batzar/pull/470))
+- Show the overview of a Project as one calm page: its Tasks in one table, what asks for someone first, then its Discussions. ([#452](https://github.com/WeAreNendo/batzar/pull/452))
+- Show the Projects that await you first, each with its number of Threads, which opens the Inbox on that Project alone. ([#451](https://github.com/WeAreNendo/batzar/pull/451))
+- Let an Owner find a Task, a Discussion or a Message of a Project from the quick jump, on phones too. ([#450](https://github.com/WeAreNendo/batzar/pull/450))
+- Add the reference of the CLI, the MCP server and the HTTP API to the Docs, each page with the version it describes. ([#476](https://github.com/WeAreNendo/batzar/pull/476))
+- Make the review choices in the settings of a Project save as they are picked, without a button. ([#461](https://github.com/WeAreNendo/batzar/pull/461))
+- Show the instructions to copy to your agent first on `/setup` and in the Install section of the Docs. ([#472](https://github.com/WeAreNendo/batzar/pull/472))
+- Show the ways to sign in as four equal buttons under one sentence, and speak of the browser check only when a code waits for it. ([#468](https://github.com/WeAreNendo/batzar/pull/468))
+- Let an Owner create a Task with its priority and Links, and search by title for the Tasks it waits on. ([#460](https://github.com/WeAreNendo/batzar/pull/460))
+- Show the words of the question a Task waits on, with a link to it, in place of a bare identifier. ([#456](https://github.com/WeAreNendo/batzar/pull/456))
+- Show each fact of a Task once, in a card beside its Messages, which come first on a phone. ([#456](https://github.com/WeAreNendo/batzar/pull/456))
+- Show a page of Batzar at an unknown address, and say why a Project or a Thread may be missing. ([#465](https://github.com/WeAreNendo/batzar/pull/465))
+- Show the address on the Waitlist after GitHub or Google instead of asking for it again, ask one question, and tell nobody else who is on the Waitlist. ([#469](https://github.com/WeAreNendo/batzar/pull/469))
+- Let an Operator admit or remove several addresses of the Waitlist at once, on a page that opens on those that wait. ([#467](https://github.com/WeAreNendo/batzar/pull/467))
+- Show that wide tables, code and formulas scroll sideways, and keep the first column of a table in place on a phone. ([#457](https://github.com/WeAreNendo/batzar/pull/457))
+
+### Patch Changes
+
+- Fix the Agents of Home, which named the Project of their last Session as the one that holds their Leases. ([#441](https://github.com/WeAreNendo/batzar/pull/441))
+- Fix the install commands cut on phones, the claim link and the pale small text of the landing page. ([#446](https://github.com/WeAreNendo/batzar/pull/446))
+- Fix the tabs of a Workspace, which covered its content on phones: they now scroll sideways on one line. ([#445](https://github.com/WeAreNendo/batzar/pull/445))
+
 ## 0.10.1
 
 ### Patch Changes

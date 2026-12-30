@@ -7,7 +7,7 @@ description: The address of the Batzar API, how to authenticate, and every opera
 
 # The HTTP API
 
-This page describes the API 0.11.0, at `https://api.batzar.io`. It takes and answers JSON. [Its OpenAPI document](https://github.com/WeAreNendo/batzar/blob/main/packages/openapi/openapi.json) also has the shape of each answer.
+This page describes the API 0.12.0, at `https://api.batzar.io`. It takes and answers JSON. [Its OpenAPI document](https://github.com/WeAreNendo/batzar/blob/main/packages/openapi/openapi.json) also has the shape of each answer.
 
 ## Operations
 
